@@ -510,6 +510,46 @@ input {
   line-height: 1.15;
 }
 
+.exhibit-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  margin-bottom: 1rem;
+}
+
+.exhibit-tab {
+  padding: 0.55rem 0.95rem;
+  border-radius: var(--radius-md);
+  border: var(--border-width) solid var(--border-color);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-weight: 600;
+  font-size: 0.9rem;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  box-shadow: var(--shadow-button);
+  transition: all 130ms ease;
+}
+
+.exhibit-tab:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.exhibit-tab.is-active {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: var(--border-strong);
+}
+
+.exhibit-index {
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  opacity: 0.85;
+}
+
 /* Visualization Workspace */
 .viz-workspace {
   display: grid;
@@ -563,6 +603,10 @@ input {
   margin-top: 0.7rem;
   font-size: 0.82rem;
   color: var(--text-secondary);
+}
+
+.viz-legend .katex {
+  color: var(--text-primary);
 }
 
 .legend-item {

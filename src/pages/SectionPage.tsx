@@ -1,6 +1,7 @@
+import { Suspense, useEffect, useState } from 'react';
 import { findSection, openStaxSectionUrl } from '../data/catalog';
 import { Link } from '../lib/router';
-import { getVisualization } from '../visualizations/registry';
+import { getVisualizations } from '../visualizations/registry';
 
 interface SectionPageProps {
   volumeSlug: string;
@@ -9,6 +10,11 @@ interface SectionPageProps {
 
 export function SectionPage({ volumeSlug, sectionSlug }: SectionPageProps) {
   const match = findSection(volumeSlug, sectionSlug);
+  const [activeIndex, setActiveIndex] = useState(0);
+
+  useEffect(() => {
+    setActiveIndex(0);
+  }, [volumeSlug, sectionSlug]);
 
   if (!match) {
     return (
@@ -27,8 +33,10 @@ export function SectionPage({ volumeSlug, sectionSlug }: SectionPageProps) {
   }
 
   const { volume, chapter, section, prev, next } = match;
-  const viz = getVisualization(section.visualizationId);
-  const VizComponent = viz?.component;
+  const exhibits = getVisualizations(section.visualizationIds);
+  const safeIndex = activeIndex < exhibits.length ? activeIndex : 0;
+  const activeExhibit = exhibits[safeIndex];
+  const ActiveComponent = activeExhibit?.component;
   const openStaxUrl = openStaxSectionUrl(volume.slug, section.slug);
 
   return (
@@ -52,8 +60,8 @@ export function SectionPage({ volumeSlug, sectionSlug }: SectionPageProps) {
           </span>
           <h1 className="section-page-title">{section.title}</h1>
           <p style={{ margin: 0, color: 'var(--text-secondary)', maxWidth: '68ch' }}>
-            {section.intuitionPrompt ??
-              viz?.subtitle ??
+            {activeExhibit?.subtitle ??
+              section.intuitionPrompt ??
               'Interactive intuition stub mapped to this OpenStax section.'}
           </p>
         </div>
@@ -61,7 +69,9 @@ export function SectionPage({ volumeSlug, sectionSlug }: SectionPageProps) {
         <div style={{ display: 'flex', gap: '0.55rem', flexWrap: 'wrap', alignItems: 'center' }}>
           <span className={`status-badge status-${section.status}`}>
             {section.status === 'interactive'
-              ? 'Live Interactive'
+              ? exhibits.length > 1
+                ? `${exhibits.length} Live Exhibits`
+                : 'Live Interactive'
               : section.status === 'stub'
                 ? 'Queued Stub'
                 : 'Planned Stub'}
@@ -72,8 +82,37 @@ export function SectionPage({ volumeSlug, sectionSlug }: SectionPageProps) {
         </div>
       </section>
 
-      {VizComponent ? (
-        <VizComponent />
+      {exhibits.length > 1 && (
+        <div className="exhibit-tabs" role="tablist" aria-label="Section visualizations">
+          {exhibits.map((exhibit, idx) => (
+            <button
+              key={exhibit.id}
+              type="button"
+              role="tab"
+              aria-selected={idx === safeIndex}
+              className={`exhibit-tab ${idx === safeIndex ? 'is-active' : ''}`}
+              onClick={() => setActiveIndex(idx)}
+            >
+              <span className="exhibit-index">Exhibit {idx + 1}</span>
+              <span>{exhibit.title}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {ActiveComponent ? (
+        <Suspense
+          fallback={
+            <div
+              className="surface-card"
+              style={{ padding: '2.5rem', textAlign: 'center', color: 'var(--text-muted)' }}
+            >
+              Loading interactive visualization…
+            </div>
+          }
+        >
+          <ActiveComponent key={activeExhibit.id} />
+        </Suspense>
       ) : (
         <section className="surface-card stub-panel">
           <div>
@@ -108,7 +147,7 @@ export function SectionPage({ volumeSlug, sectionSlug }: SectionPageProps) {
             </div>
             <p style={{ margin: 0, fontSize: '0.9rem', color: 'var(--text-muted)' }}>
               Add a module under <code>src/visualizations/</code> and map{' '}
-              <code>visualizationId</code> in <code>src/data/catalog.ts</code> to light up this
+              <code>visualizationIds</code> in <code>src/data/catalog.ts</code> to light up this
               section.
             </p>
           </div>

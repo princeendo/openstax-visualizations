@@ -714,3 +714,5 @@ export function SecantToTangentViz() {
     </div>
   );
 }
+
+export default SecantToTangentViz;

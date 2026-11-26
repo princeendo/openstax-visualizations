@@ -13,7 +13,8 @@ describe('OpenStax Calculus catalog', () => {
     expect(stats.volumes).toBe(3);
     expect(stats.chapters).toBe(20);
     expect(stats.sections).toBe(131);
-    expect(stats.interactive).toBeGreaterThanOrEqual(2);
+    expect(stats.interactive).toBe(61);
+    expect(stats.totalVisualizations).toBe(46);
   });
 
   test('has unique section slugs per volume and valid visualization IDs', () => {
@@ -27,11 +28,13 @@ describe('OpenStax Calculus catalog', () => {
           const url = openStaxSectionUrl(volume.slug, section.slug);
           expect(url.startsWith(`https://openstax.org/books/${volume.slug}/pages/`)).toBe(true);
 
-          if (section.visualizationId) {
-            expect(getVisualization(section.visualizationId)).toBeDefined();
+          if (section.visualizationIds) {
+            for (const vizId of section.visualizationIds) {
+              expect(getVisualization(vizId)).toBeDefined();
+            }
           }
           if (section.status === 'interactive') {
-            expect(section.visualizationId).toBeDefined();
+            expect(section.visualizationIds?.length ?? 0).toBeGreaterThanOrEqual(1);
           }
         }
       }

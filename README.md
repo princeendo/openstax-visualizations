@@ -11,7 +11,7 @@ The goal is **geometric and conceptual intuition**—letting students poke, drag
 ## Current State
 
 - **Full OpenStax Vol. 1–3 Catalog (`131` sections across `20` chapters):** Browseable by volume, search term, or status (`Live`, `Next Up`, `Planned`), with deep links to matching OpenStax pages.
-- **Playable Starter Visualization (`§2.1` & `§3.1`):** *Secant → Tangent & Local Linearity*—drag points $P$ and $Q$ directly on the curve, animate $h \to 0$, zoom up to `40×` to watch smooth curves flatten into lines, and test where differentiability breaks on $|x|$.
+- **46 Playable Visualizations Covering 100% of Volume 1 (45/45 Sections) & Volume 2 Ch. 1–2 (16/16 Sections):** Complete interactive coverage across Limits, Derivatives, Applications of Derivatives, Integration, and Applications of Integration (with multi-exhibit sections on `§1.1`, `§2.1`, and `§6.4`), code-split via `React.lazy`.
 - **Dual-Theme Studio:** Warm editorial **Drafting Table** default with a first-class **Dark Studio** header toggle sharing synchronized semantic math tokens.
 
 ## Local Development
@@ -48,18 +48,19 @@ src/
     themes.css              # Semantic UI + math color/typography tokens per theme
     global.css              # Responsive layout and interactive canvas styles
   visualizations/
-    registry.ts             # Maps visualizationId -> React component
-    secantToTangent/        # First interactive module + pure math unit tests
+    registry.ts             # Maps visualizationId -> React.lazy component chunk
+    shared/                 # Shared SVG coordinate transform + adaptive PlotGrid
+    <topic>/                # Self-contained visualization + pure math + unit tests
   pages/
     HomePage.tsx            # Volume browser and section index
-    SectionPage.tsx         # Live visualization or intuition stub blueprint
+    SectionPage.tsx         # Multi-exhibit visualization stage or stub blueprint
 ```
 
 ### Adding a New Visualization
 
 1. Create a folder under `src/visualizations/<topic>/` with pure math helpers (plus `.test.ts` unit tests) and an interactive React component using CSS variables from `themes.css` (`--math-curve`, `--math-secant`, `--math-tangent`, `--math-area`, `--math-handle-*`).
-2. Register the component in `src/visualizations/registry.ts`.
-3. Point one or more sections in `src/data/catalog.ts` to that `visualizationId` and mark `status: 'interactive'`.
+2. Register the lazy-loaded component in `src/visualizations/registry.ts`.
+3. Add its ID to `visualizationIds` on one or more sections in `src/data/catalog.ts` and mark `status: 'interactive'`.
 
 ## Homelab Static Hosting (Caddy)
 

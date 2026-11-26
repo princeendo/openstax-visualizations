@@ -12,7 +12,7 @@ function s(
     title,
     slug,
     status: overrides.status ?? 'planned',
-    visualizationId: overrides.visualizationId,
+    visualizationIds: overrides.visualizationIds,
     intuitionPrompt: overrides.intuitionPrompt,
     plannedInteraction: overrides.plannedInteraction,
   };
@@ -32,97 +32,241 @@ export const CALCULUS_VOLUMES: VolumeSpec[] = [
     summary: 'Limits, derivatives, local linearity, optimization, and the bridge to integration.',
     chapters: [
       ch(1, 'Functions and Graphs', [
-        s('1.1', 'Review of Functions', '1-1-review-of-functions'),
-        s('1.2', 'Basic Classes of Functions', '1-2-basic-classes-of-functions'),
-        s('1.3', 'Trigonometric Functions', '1-3-trigonometric-functions'),
-        s('1.4', 'Inverse Functions', '1-4-inverse-functions'),
-        s('1.5', 'Exponential and Logarithmic Functions', '1-5-exponential-and-logarithmic-functions'),
+        s('1.1', 'Review of Functions', '1-1-review-of-functions', {
+          status: 'interactive',
+          visualizationIds: ['function-domain-range', 'function-transformations'],
+          intuitionPrompt: 'Explore domain shadows, the vertical line test, and how shifts/stretches transform a parent graph.',
+        }),
+        s('1.2', 'Basic Classes of Functions', '1-2-basic-classes-of-functions', {
+          status: 'interactive',
+          visualizationIds: ['function-families'],
+          intuitionPrompt: 'Sculpt cubic polynomials by dragging their roots and race function families as x grows.',
+        }),
+        s('1.3', 'Trigonometric Functions', '1-3-trigonometric-functions', {
+          status: 'interactive',
+          visualizationIds: ['unit-circle-trig'],
+          intuitionPrompt: 'Unroll circular height and width directly into sine and cosine waves.',
+        }),
+        s('1.4', 'Inverse Functions', '1-4-inverse-functions', {
+          status: 'interactive',
+          visualizationIds: ['inverse-reflection'],
+          intuitionPrompt: 'Reflect points across y = x and see why non-one-to-one curves need domain restrictions.',
+        }),
+        s('1.5', 'Exponential and Logarithmic Functions', '1-5-exponential-and-logarithmic-functions', {
+          status: 'interactive',
+          visualizationIds: ['exp-log-duality'],
+          intuitionPrompt: 'Pivot base b to see bˣ and log_b(x) mirror across y = x and hit unit slope at b = e.',
+        }),
       ]),
       ch(2, 'Limits', [
         s('2.1', 'A Preview of Calculus', '2-1-a-preview-of-calculus', {
           status: 'interactive',
-          visualizationId: 'secant-to-tangent',
-          intuitionPrompt: 'Watch average slopes between two points collapse into an instantaneous slope.',
+          visualizationIds: ['secant-to-tangent', 'riemann-sums'],
+          intuitionPrompt: 'Explore the twin engines of calculus: secant slopes collapsing to tangents and rectangles converging to area.',
         }),
         s('2.2', 'The Limit of a Function', '2-2-the-limit-of-a-function', {
-          status: 'stub',
-          intuitionPrompt: 'Why does the value AT a point not matter for the limit NEAR that point?',
-          plannedInteraction: 'Approach a removable hole and a jump discontinuity from left and right simultaneously.',
+          status: 'interactive',
+          visualizationIds: ['limit-explorer'],
+          intuitionPrompt: 'Approach x = a from both sides and move f(a) independently to see why the limit ignores the dot.',
         }),
-        s('2.3', 'The Limit Laws', '2-3-the-limit-laws'),
-        s('2.4', 'Continuity', '2-4-continuity'),
+        s('2.3', 'The Limit Laws', '2-3-the-limit-laws', {
+          status: 'interactive',
+          visualizationIds: ['squeeze-theorem'],
+          intuitionPrompt: 'Pinch an oscillating curve between two smooth envelopes to trap its limit.',
+        }),
+        s('2.4', 'Continuity', '2-4-continuity', {
+          status: 'interactive',
+          visualizationIds: ['continuity-ivt'],
+          intuitionPrompt: 'See why a continuous curve cannot cross from below L to above L without hitting L.',
+        }),
         s('2.5', 'The Precise Definition of a Limit', '2-5-the-precise-definition-of-a-limit', {
-          status: 'stub',
-          intuitionPrompt: 'Turn the epsilon-delta challenge into a game: tighten the horizontal band until every output stays inside the target corridor.',
-          plannedInteraction: 'Drag the epsilon band vertically and discover the tightest valid delta window.',
+          status: 'interactive',
+          visualizationIds: ['epsilon-delta-game'],
+          intuitionPrompt: 'Tighten the horizontal ε corridor and discover how small δ must be to trap every point inside.',
         }),
       ]),
       ch(3, 'Derivatives', [
         s('3.1', 'Defining the Derivative', '3-1-defining-the-derivative', {
           status: 'interactive',
-          visualizationId: 'secant-to-tangent',
+          visualizationIds: ['secant-to-tangent'],
           intuitionPrompt: 'Zoom in until a smooth curve becomes indistinguishable from its tangent line—and see where a sharp corner refuses to flatten.',
         }),
         s('3.2', 'The Derivative as a Function', '3-2-the-derivative-as-a-function', {
-          status: 'stub',
-          intuitionPrompt: 'Trace the slope of a tangent slider-by-slider to watch f\'(x) draw itself below f(x).',
-          plannedInteraction: 'Scrub x across peaks, valleys, and inflections while the slope trace builds f\'(x) live.',
+          status: 'interactive',
+          visualizationIds: ['derivative-grapher'],
+          intuitionPrompt: 'Scrub along f(x) and watch its tangent slope draw f\'(x) live underneath.',
         }),
-        s('3.3', 'Differentiation Rules', '3-3-differentiation-rules'),
-        s('3.4', 'Derivatives as Rates of Change', '3-4-derivatives-as-rates-of-change'),
-        s('3.5', 'Derivatives of Trigonometric Functions', '3-5-derivatives-of-trigonometric-functions'),
+        s('3.3', 'Differentiation Rules', '3-3-differentiation-rules', {
+          status: 'interactive',
+          visualizationIds: ['product-rule-geometry'],
+          intuitionPrompt: 'See why (uv)\' equals two edge strips u·v\' + v·u\' as the corner term vanishes.',
+        }),
+        s('3.4', 'Derivatives as Rates of Change', '3-4-derivatives-as-rates-of-change', {
+          status: 'interactive',
+          visualizationIds: ['position-velocity-accel'],
+          intuitionPrompt: 'Connect motion along a line with s(t), v(t), and a(t) to see when velocity and acceleration agree.',
+        }),
+        s('3.5', 'Derivatives of Trigonometric Functions', '3-5-derivatives-of-trigonometric-functions', {
+          status: 'interactive',
+          visualizationIds: ['trig-derivative-compass'],
+          intuitionPrompt: 'Spin around the unit circle and read the perpendicular tangent velocity (−sin θ, cos θ).',
+        }),
         s('3.6', 'The Chain Rule', '3-6-the-chain-rule', {
-          status: 'stub',
-          intuitionPrompt: 'See coupled gears or nested number lines multiply their local stretch factors.',
-          plannedInteraction: 'Nudge x, watch u = g(x) stretch by g\'(x), and watch y = f(u) amplify that stretch by f\'(u).',
+          status: 'interactive',
+          visualizationIds: ['chain-rule-gears'],
+          intuitionPrompt: 'Watch nested number lines multiply their local stretch factors g\'(x) and f\'(u).',
         }),
-        s('3.7', 'Derivatives of Inverse Functions', '3-7-derivatives-of-inverse-functions'),
-        s('3.8', 'Implicit Differentiation', '3-8-implicit-differentiation'),
-        s('3.9', 'Derivatives of Exponential and Logarithmic Functions', '3-9-derivatives-of-exponential-and-logarithmic-functions'),
+        s('3.7', 'Derivatives of Inverse Functions', '3-7-derivatives-of-inverse-functions', {
+          status: 'interactive',
+          visualizationIds: ['inverse-derivative-reciprocal'],
+          intuitionPrompt: 'Flip a rise/run slope triangle across y = x to see why (f⁻¹)\'(b) = 1 / f\'(a).',
+        }),
+        s('3.8', 'Implicit Differentiation', '3-8-implicit-differentiation', {
+          status: 'interactive',
+          visualizationIds: ['implicit-curves'],
+          intuitionPrompt: 'Slide around closed loops and find tangents without ever solving for y = f(x).',
+        }),
+        s('3.9', 'Derivatives of Exponential and Logarithmic Functions', '3-9-derivatives-of-exponential-and-logarithmic-functions', {
+          status: 'interactive',
+          visualizationIds: ['exp-self-derivative'],
+          intuitionPrompt: 'Slide base b until (ln b)·bˣ snaps directly onto bˣ at b = e.',
+        }),
       ]),
       ch(4, 'Applications of Derivatives', [
-        s('4.1', 'Related Rates', '4-1-related-rates'),
-        s('4.2', 'Linear Approximations and Differentials', '4-2-linear-approximations-and-differentials'),
-        s('4.3', 'Maxima and Minima', '4-3-maxima-and-minima'),
-        s('4.4', 'The Mean Value Theorem', '4-4-the-mean-value-theorem', {
-          status: 'stub',
-          intuitionPrompt: 'If your average trip speed was 60 mph, your speedometer had to hit 60 mph at least once.',
-          plannedInteraction: 'Drag endpoints a and b and slide a parallel tangent line until it kisses the curve.',
+        s('4.1', 'Related Rates', '4-1-related-rates', {
+          status: 'interactive',
+          visualizationIds: ['related-rates'],
+          intuitionPrompt: 'Drag a sliding ladder or conical water level to feel coupled rates diverge nonlinearly.',
         }),
-        s('4.5', 'Derivatives and the Shape of a Graph', '4-5-derivatives-and-the-shape-of-a-graph'),
-        s('4.6', 'Limits at Infinity and Asymptotes', '4-6-limits-at-infinity-and-asymptotes'),
-        s('4.7', 'Applied Optimization Problems', '4-7-applied-optimization-problems'),
-        s('4.8', 'L’Hôpital’s Rule', '4-8-lhopitals-rule'),
-        s('4.9', 'Newton’s Method', '4-9-newtons-method'),
-        s('4.10', 'Antiderivatives', '4-10-antiderivatives'),
+        s('4.2', 'Linear Approximations and Differentials', '4-2-linear-approximations-and-differentials', {
+          status: 'interactive',
+          visualizationIds: ['linear-approximation'],
+          intuitionPrompt: 'Compare tangent differential dy against exact rise Δy and watch error shrink quadratically.',
+        }),
+        s('4.3', 'Maxima and Minima', '4-3-maxima-and-minima', {
+          status: 'interactive',
+          visualizationIds: ['maxima-minima'],
+          intuitionPrompt: 'Drag interval bounds [a, b] to see global extrema swap between critical points and endpoints—or open the interval to break EVT.',
+        }),
+        s('4.4', 'The Mean Value Theorem', '4-4-the-mean-value-theorem', {
+          status: 'interactive',
+          visualizationIds: ['mean-value-theorem'],
+          intuitionPrompt: 'Tilt the secant chord across [a, b] and hunt for a parallel tangent inside (a, b).',
+        }),
+        s('4.5', 'Derivatives and the Shape of a Graph', '4-5-derivatives-and-the-shape-of-a-graph', {
+          status: 'interactive',
+          visualizationIds: ['graph-shape-concavity'],
+          intuitionPrompt: 'See why tangent lines sit below concave-up bowls and above concave-down arches.',
+        }),
+        s('4.6', 'Limits at Infinity and Asymptotes', '4-6-limits-at-infinity-and-asymptotes', {
+          status: 'interactive',
+          visualizationIds: ['limits-infinity-asymptotes'],
+          intuitionPrompt: 'Zoom out horizontally to ±60 and watch low-degree noise vanish onto the asymptote.',
+        }),
+        s('4.7', 'Applied Optimization Problems', '4-7-applied-optimization-problems', {
+          status: 'interactive',
+          visualizationIds: ['applied-optimization'],
+          intuitionPrompt: 'Reshape a physical box, river fence, or inscribed rectangle while riding the objective peak.',
+        }),
+        s('4.8', 'L’Hôpital’s Rule', '4-8-lhopitals-rule', {
+          status: 'interactive',
+          visualizationIds: ['lhopitals-rule'],
+          intuitionPrompt: 'Zoom 30× into a 0/0 point to watch f(x) and g(x) straighten into tangent lines with ratio f\'(a)/g\'(a).',
+        }),
+        s('4.9', 'Newton’s Method', '4-9-newtons-method', {
+          status: 'interactive',
+          visualizationIds: ['newtons-method'],
+          intuitionPrompt: 'Slide down successive tangent lines to converge quadratically toward a root—or trap near a flat peak.',
+        }),
+        s('4.10', 'Antiderivatives', '4-10-antiderivatives', {
+          status: 'interactive',
+          visualizationIds: ['antiderivatives-family'],
+          intuitionPrompt: 'Drag initial point (x₀, y₀) through a slope field to pick one curve F(x) + C out of the vertical family.',
+        }),
       ]),
       ch(5, 'Integration', [
         s('5.1', 'Approximating Areas', '5-1-approximating-areas', {
-          status: 'stub',
-          intuitionPrompt: 'Watch chunky rectangles tighten into a smooth curtain as n increases.',
-          plannedInteraction: 'Switch Left, Right, and Midpoint sums and drag n from 2 to 100.',
+          status: 'interactive',
+          visualizationIds: ['riemann-sums'],
+          intuitionPrompt: 'Watch chunky Riemann rectangles tighten into true signed area as n increases.',
         }),
-        s('5.2', 'The Definite Integral', '5-2-the-definite-integral'),
+        s('5.2', 'The Definite Integral', '5-2-the-definite-integral', {
+          status: 'interactive',
+          visualizationIds: ['definite-integral-signed'],
+          intuitionPrompt: 'Drag bounds a, b (even swapping b < a) and split point c to feel signed cancellation.',
+        }),
         s('5.3', 'The Fundamental Theorem of Calculus', '5-3-the-fundamental-theorem-of-calculus', {
-          status: 'stub',
-          intuitionPrompt: 'Why does the rate at which area accumulates equal the height of the boundary curve?',
-          plannedInteraction: 'Drag the upper limit x and watch the thin area sliver dA = f(x) dx appear.',
+          status: 'interactive',
+          visualizationIds: ['ftc-accumulation'],
+          intuitionPrompt: 'Watch the thin area sliver dA = f(x) dx drive the slope of accumulated area A(x).',
         }),
-        s('5.4', 'Integration Formulas and the Net Change Theorem', '5-4-integration-formulas-and-the-net-change-theorem'),
-        s('5.5', 'Substitution', '5-5-substitution'),
-        s('5.6', 'Integrals Involving Exponential and Logarithmic Functions', '5-6-integrals-involving-exponential-and-logarithmic-functions'),
-        s('5.7', 'Integrals Resulting in Inverse Trigonometric Functions', '5-7-integrals-resulting-in-inverse-trigonometric-functions'),
+        s('5.4', 'Integration Formulas and the Net Change Theorem', '5-4-integration-formulas-and-the-net-change-theorem', {
+          status: 'interactive',
+          visualizationIds: ['net-change-theorem'],
+          intuitionPrompt: 'Compare signed net displacement against folded |v(t)| total distance traveled.',
+        }),
+        s('5.5', 'Substitution', '5-5-substitution', {
+          status: 'interactive',
+          visualizationIds: ['u-substitution-stretch'],
+          intuitionPrompt: 'Watch u = g(x) warp the horizontal axis while 1/g\'(x) rescales height so area stays unchanged.',
+        }),
+        s('5.6', 'Integrals Involving Exponential and Logarithmic Functions', '5-6-integrals-involving-exponential-and-logarithmic-functions', {
+          status: 'interactive',
+          visualizationIds: ['exp-log-integrals'],
+          intuitionPrompt: 'Sweep signed area under 1/t from 1 to x (including backward into 0 < x < 1) to trace ln(x).',
+        }),
+        s('5.7', 'Integrals Resulting in Inverse Trigonometric Functions', '5-7-integrals-resulting-in-inverse-trigonometric-functions', {
+          status: 'interactive',
+          visualizationIds: ['inverse-trig-integrals'],
+          intuitionPrompt: 'Match shaded area under 1/√(1−t²) or 1/(1+t²) to an exact geometric angle θ.',
+        }),
       ]),
       ch(6, 'Applications of Integration', [
-        s('6.1', 'Areas between Curves', '6-1-areas-between-curves'),
-        s('6.2', 'Determining Volumes by Slicing', '6-2-determining-volumes-by-slicing'),
-        s('6.3', 'Volumes of Revolution: Cylindrical Shells', '6-3-volumes-of-revolution-cylindrical-shells'),
-        s('6.4', 'Arc Length of a Curve and Surface Area', '6-4-arc-length-of-a-curve-and-surface-area'),
-        s('6.5', 'Physical Applications', '6-5-physical-applications'),
-        s('6.6', 'Moments and Centers of Mass', '6-6-moments-and-centers-of-mass'),
-        s('6.7', 'Integrals, Exponential Functions, and Logarithms', '6-7-integrals-exponential-functions-and-logarithms'),
-        s('6.8', 'Exponential Growth and Decay', '6-8-exponential-growth-and-decay'),
-        s('6.9', 'Calculus of the Hyperbolic Functions', '6-9-calculus-of-the-hyperbolic-functions'),
+        s('6.1', 'Areas between Curves', '6-1-areas-between-curves', {
+          status: 'interactive',
+          visualizationIds: ['areas-between-curves'],
+          intuitionPrompt: 'Slide a vertical slice (y_top − y_bot) across crossing curves to see why intersections split the integral.',
+        }),
+        s('6.2', 'Determining Volumes by Slicing', '6-2-determining-volumes-by-slicing', {
+          status: 'interactive',
+          visualizationIds: ['volumes-slicing-disks'],
+          intuitionPrompt: 'Pull out a 2.5D disk, washer, or square cross-section along a solid.',
+        }),
+        s('6.3', 'Volumes of Revolution: Cylindrical Shells', '6-3-volumes-of-revolution-cylindrical-shells', {
+          status: 'interactive',
+          visualizationIds: ['cylindrical-shells'],
+          intuitionPrompt: 'Unroll a cylindrical shell 0% → 100% into a flat 2πx · f(x) · dx slab.',
+        }),
+        s('6.4', 'Arc Length of a Curve and Surface Area', '6-4-arc-length-of-a-curve-and-surface-area', {
+          status: 'interactive',
+          visualizationIds: ['arc-length-polygonal', 'surface-area-frustums'],
+          intuitionPrompt: 'Unbend polygonal chords onto a ruler and compare tapered frustums against flat cylinders.',
+        }),
+        s('6.5', 'Physical Applications', '6-5-physical-applications', {
+          status: 'interactive',
+          visualizationIds: ['physical-work-force'],
+          intuitionPrompt: 'Stretch Hooke\'s spring or lift water slices up a tank to integrate variable force.',
+        }),
+        s('6.6', 'Moments and Centers of Mass', '6-6-moments-and-centers-of-mass', {
+          status: 'interactive',
+          visualizationIds: ['moments-center-of-mass'],
+          intuitionPrompt: 'Slide a fulcrum beneath a 2D lamina until left and right torques snap level at x̄.',
+        }),
+        s('6.7', 'Integrals, Exponential Functions, and Logarithms', '6-7-integrals-exponential-functions-and-logarithms', {
+          status: 'interactive',
+          visualizationIds: ['log-integral-definition'],
+          intuitionPrompt: 'Stretch [1, b] by factor a into [a, ab] under 1/t to prove ln(ab) = ln a + ln b by area.',
+        }),
+        s('6.8', 'Exponential Growth and Decay', '6-8-exponential-growth-and-decay', {
+          status: 'interactive',
+          visualizationIds: ['exponential-growth-decay'],
+          intuitionPrompt: 'See constant doubling-time / half-life intervals and Newton cooling approach ambient temperature.',
+        }),
+        s('6.9', 'Calculus of the Hyperbolic Functions', '6-9-calculus-of-the-hyperbolic-functions', {
+          status: 'interactive',
+          visualizationIds: ['hyperbolic-functions'],
+          intuitionPrompt: 'Sweep a hyperbolic sector of area t/2 on x² − y² = 1 and decompose the catenary cosh(t).',
+        }),
       ]),
     ],
   },
@@ -136,31 +280,87 @@ export const CALCULUS_VOLUMES: VolumeSpec[] = [
     chapters: [
       ch(1, 'Integration', [
         s('1.1', 'Approximating Areas', '1-1-approximating-areas', {
-          status: 'stub',
-          intuitionPrompt: 'Watch Riemann rectangles converge toward true signed area.',
-          plannedInteraction: 'Compare Left, Right, Midpoint, and Trapezoid slices live.',
+          status: 'interactive',
+          visualizationIds: ['riemann-sums'],
+          intuitionPrompt: 'Watch Riemann rectangles and trapezoids converge toward true signed area.',
         }),
-        s('1.2', 'The Definite Integral', '1-2-the-definite-integral'),
-        s('1.3', 'The Fundamental Theorem of Calculus', '1-3-the-fundamental-theorem-of-calculus'),
-        s('1.4', 'Integration Formulas and the Net Change Theorem', '1-4-integration-formulas-and-the-net-change-theorem'),
-        s('1.5', 'Substitution', '1-5-substitution'),
-        s('1.6', 'Integrals Involving Exponential and Logarithmic Functions', '1-6-integrals-involving-exponential-and-logarithmic-functions'),
-        s('1.7', 'Integrals Resulting in Inverse Trigonometric Functions', '1-7-integrals-resulting-in-inverse-trigonometric-functions'),
+        s('1.2', 'The Definite Integral', '1-2-the-definite-integral', {
+          status: 'interactive',
+          visualizationIds: ['definite-integral-signed'],
+          intuitionPrompt: 'Drag bounds a, b (even swapping b < a) and split point c to feel signed cancellation.',
+        }),
+        s('1.3', 'The Fundamental Theorem of Calculus', '1-3-the-fundamental-theorem-of-calculus', {
+          status: 'interactive',
+          visualizationIds: ['ftc-accumulation'],
+          intuitionPrompt: 'Watch the thin area sliver dA = f(x) dx drive the slope of accumulated area A(x).',
+        }),
+        s('1.4', 'Integration Formulas and the Net Change Theorem', '1-4-integration-formulas-and-the-net-change-theorem', {
+          status: 'interactive',
+          visualizationIds: ['net-change-theorem'],
+          intuitionPrompt: 'Compare signed net displacement against folded |v(t)| total distance traveled.',
+        }),
+        s('1.5', 'Substitution', '1-5-substitution', {
+          status: 'interactive',
+          visualizationIds: ['u-substitution-stretch'],
+          intuitionPrompt: 'Watch u = g(x) warp the horizontal axis while 1/g\'(x) rescales height so area stays unchanged.',
+        }),
+        s('1.6', 'Integrals Involving Exponential and Logarithmic Functions', '1-6-integrals-involving-exponential-and-logarithmic-functions', {
+          status: 'interactive',
+          visualizationIds: ['exp-log-integrals'],
+          intuitionPrompt: 'Sweep signed area under 1/t from 1 to x (including backward into 0 < x < 1) to trace ln(x).',
+        }),
+        s('1.7', 'Integrals Resulting in Inverse Trigonometric Functions', '1-7-integrals-resulting-in-inverse-trigonometric-functions', {
+          status: 'interactive',
+          visualizationIds: ['inverse-trig-integrals'],
+          intuitionPrompt: 'Match shaded area under 1/√(1−t²) or 1/(1+t²) to an exact geometric angle θ.',
+        }),
       ]),
       ch(2, 'Applications of Integration', [
-        s('2.1', 'Areas between Curves', '2-1-areas-between-curves'),
-        s('2.2', 'Determining Volumes by Slicing', '2-2-determining-volumes-by-slicing', {
-          status: 'stub',
-          intuitionPrompt: 'Spin a 2D silhouette and pull out a single disk/washer cross-section.',
-          plannedInteraction: 'Scrub the slice position along the axis and inspect its cross-sectional radius.',
+        s('2.1', 'Areas between Curves', '2-1-areas-between-curves', {
+          status: 'interactive',
+          visualizationIds: ['areas-between-curves'],
+          intuitionPrompt: 'Slide a vertical slice (y_top − y_bot) across crossing curves to see why intersections split the integral.',
         }),
-        s('2.3', 'Volumes of Revolution: Cylindrical Shells', '2-3-volumes-of-revolution-cylindrical-shells'),
-        s('2.4', 'Arc Length of a Curve and Surface Area', '2-4-arc-length-of-a-curve-and-surface-area'),
-        s('2.5', 'Physical Applications', '2-5-physical-applications'),
-        s('2.6', 'Moments and Centers of Mass', '2-6-moments-and-centers-of-mass'),
-        s('2.7', 'Integrals, Exponential Functions, and Logarithms', '2-7-integrals-exponential-functions-and-logarithms'),
-        s('2.8', 'Exponential Growth and Decay', '2-8-exponential-growth-and-decay'),
-        s('2.9', 'Calculus of the Hyperbolic Functions', '2-9-calculus-of-the-hyperbolic-functions'),
+        s('2.2', 'Determining Volumes by Slicing', '2-2-determining-volumes-by-slicing', {
+          status: 'interactive',
+          visualizationIds: ['volumes-slicing-disks'],
+          intuitionPrompt: 'Pull out a 2.5D disk, washer, or square cross-section along a solid.',
+        }),
+        s('2.3', 'Volumes of Revolution: Cylindrical Shells', '2-3-volumes-of-revolution-cylindrical-shells', {
+          status: 'interactive',
+          visualizationIds: ['cylindrical-shells'],
+          intuitionPrompt: 'Unroll a cylindrical shell 0% → 100% into a flat 2πx · f(x) · dx slab.',
+        }),
+        s('2.4', 'Arc Length of a Curve and Surface Area', '2-4-arc-length-of-a-curve-and-surface-area', {
+          status: 'interactive',
+          visualizationIds: ['arc-length-polygonal', 'surface-area-frustums'],
+          intuitionPrompt: 'Unbend polygonal chords onto a ruler and compare tapered frustums against flat cylinders.',
+        }),
+        s('2.5', 'Physical Applications', '2-5-physical-applications', {
+          status: 'interactive',
+          visualizationIds: ['physical-work-force'],
+          intuitionPrompt: 'Stretch Hooke\'s spring or lift water slices up a tank to integrate variable force.',
+        }),
+        s('2.6', 'Moments and Centers of Mass', '2-6-moments-and-centers-of-mass', {
+          status: 'interactive',
+          visualizationIds: ['moments-center-of-mass'],
+          intuitionPrompt: 'Slide a fulcrum beneath a 2D lamina until left and right torques snap level at x̄.',
+        }),
+        s('2.7', 'Integrals, Exponential Functions, and Logarithms', '2-7-integrals-exponential-functions-and-logarithms', {
+          status: 'interactive',
+          visualizationIds: ['log-integral-definition'],
+          intuitionPrompt: 'Stretch [1, b] by factor a into [a, ab] under 1/t to prove ln(ab) = ln a + ln b by area.',
+        }),
+        s('2.8', 'Exponential Growth and Decay', '2-8-exponential-growth-and-decay', {
+          status: 'interactive',
+          visualizationIds: ['exponential-growth-decay'],
+          intuitionPrompt: 'See constant doubling-time / half-life intervals and Newton cooling approach ambient temperature.',
+        }),
+        s('2.9', 'Calculus of the Hyperbolic Functions', '2-9-calculus-of-the-hyperbolic-functions', {
+          status: 'interactive',
+          visualizationIds: ['hyperbolic-functions'],
+          intuitionPrompt: 'Sweep a hyperbolic sector of area t/2 on x² − y² = 1 and decompose the catenary cosh(t).',
+        }),
       ]),
       ch(3, 'Techniques of Integration', [
         s('3.1', 'Integration by Parts', '3-1-integration-by-parts', {
@@ -355,11 +555,13 @@ export function getCatalogStats(): {
   sections: number;
   interactive: number;
   stub: number;
+  totalVisualizations: number;
 } {
   let chapters = 0;
   let sections = 0;
   let interactive = 0;
   let stub = 0;
+  const uniqueVizIds = new Set<string>();
 
   for (const vol of CALCULUS_VOLUMES) {
     chapters += vol.chapters.length;
@@ -368,6 +570,9 @@ export function getCatalogStats(): {
       for (const sec of chapter.sections) {
         if (sec.status === 'interactive') interactive += 1;
         if (sec.status === 'stub') stub += 1;
+        for (const id of sec.visualizationIds ?? []) {
+          uniqueVizIds.add(id);
+        }
       }
     }
   }
@@ -378,5 +583,6 @@ export function getCatalogStats(): {
     sections,
     interactive,
     stub,
+    totalVisualizations: uniqueVizIds.size,
   };
 }

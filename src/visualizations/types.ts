@@ -10,7 +10,7 @@ export interface SectionSpec {
   title: string;
   slug: string;
   status: SectionStatus;
-  visualizationId?: string;
+  visualizationIds?: string[];
   intuitionPrompt?: string;
   plannedInteraction?: string;
 }

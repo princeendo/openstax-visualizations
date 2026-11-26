@@ -88,8 +88,8 @@ export function HomePage({ initialVolumeSlug }: HomePageProps) {
             <div className="stat-label">Mapped Sections</div>
           </div>
           <div className="stat-tile">
-            <div className="stat-value">{stats.interactive + stats.stub}</div>
-            <div className="stat-label">Live &amp; Queued</div>
+            <div className="stat-value">{stats.totalVisualizations}</div>
+            <div className="stat-label">Live Exhibits</div>
           </div>
         </div>
       </section>
@@ -114,7 +114,7 @@ export function HomePage({ initialVolumeSlug }: HomePageProps) {
           <input
             type="search"
             className="search-input"
-            placeholder="Filter sections (e.g. 3.1, gradient)…"
+            placeholder="Filter sections (e.g. 3.1, limit)…"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             aria-label="Filter sections"
@@ -178,7 +178,11 @@ export function HomePage({ initialVolumeSlug }: HomePageProps) {
                         <span className="section-name">{section.title}</span>
                       </span>
                       <span className={`status-badge status-${section.status}`}>
-                        {STATUS_LABELS[section.status]}
+                        {section.status === 'interactive' &&
+                        section.visualizationIds &&
+                        section.visualizationIds.length > 1
+                          ? `${section.visualizationIds.length} Live`
+                          : STATUS_LABELS[section.status]}
                       </span>
                     </Link>
                   </li>
