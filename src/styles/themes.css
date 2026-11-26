@@ -1,0 +1,128 @@
+/* Semantic tokens for Dual-Theme Studio:
+ * - drafting: Illuminated Drafting Table (default warm editorial light theme)
+ * - chalkboard: Dark Studio (luminous dark theme for 3D surfaces and projection)
+ */
+
+[data-theme='drafting'] {
+  --font-display: 'Newsreader', Georgia, 'Times New Roman', serif;
+  --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+  --bg-page: #faf7f2;
+  --bg-surface: #ffffff;
+  --bg-elevated: #fffdf9;
+  --bg-subtle: #f2ece1;
+  --bg-accent-soft: #e8eef9;
+
+  --text-primary: #1b1e23;
+  --text-secondary: #374151;
+  --text-muted: #5a606a;
+
+  --border-color: #e4dacb;
+  --border-strong: #cbbba4;
+  --border-width: 1px;
+
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+
+  --shadow-card: 0 1px 2px rgba(27, 30, 35, 0.04), 0 8px 20px rgba(68, 53, 30, 0.05);
+  --shadow-button: 0 1px 2px rgba(27, 30, 35, 0.06);
+  --button-hover-transform: translateY(-1px);
+
+  --accent: #1d4ed8;
+  --accent-ink: #ffffff;
+  --accent-hover: #1e40af;
+
+  --status-interactive-bg: #dcfce7;
+  --status-interactive-text: #166534;
+  --status-interactive-border: #86efac;
+  --status-stub-bg: #fef3c7;
+  --status-stub-text: #92400e;
+  --status-stub-border: #fcd34d;
+  --status-planned-bg: #f3efe6;
+  --status-planned-text: #5a606a;
+  --status-planned-border: #ddd3c3;
+
+  --math-canvas-bg: #fffdf8;
+  --math-grid-minor: #efe7d8;
+  --math-grid-major: #ddd2bf;
+  --math-axis: #4b5563;
+  --math-axis-label: #374151;
+  --math-curve: #1d4ed8;
+  --math-curve-width: 2.8;
+  --math-secant: #b45309;
+  --math-tangent: #c83e2b;
+  --math-area: #0f766e;
+  --math-delta-fill: rgba(180, 83, 9, 0.09);
+  --math-delta-stroke: rgba(180, 83, 9, 0.55);
+  --math-handle-p: #1d4ed8;
+  --math-handle-q: #d97706;
+  --math-handle-ring: #fffdf8;
+  --math-handle-label: #ffffff;
+  --math-callout-bg: rgba(255, 253, 248, 0.94);
+  --math-callout-border: #cbbba4;
+  --math-glow: none;
+}
+
+[data-theme='chalkboard'] {
+  --font-display: 'Space Grotesk', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+  --bg-page: #0b101b;
+  --bg-surface: #111827;
+  --bg-elevated: #172133;
+  --bg-subtle: #151e30;
+  --bg-accent-soft: rgba(56, 189, 248, 0.14);
+
+  --text-primary: #eef2f7;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+
+  --border-color: #26334a;
+  --border-strong: #3b4e6e;
+  --border-width: 1px;
+
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+
+  --shadow-card: 0 10px 30px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --shadow-button: 0 2px 8px rgba(0, 0, 0, 0.35);
+  --button-hover-transform: translateY(-1px);
+
+  --accent: #38bdf8;
+  --accent-ink: #07111e;
+  --accent-hover: #7dd3fc;
+
+  --status-interactive-bg: rgba(52, 211, 153, 0.15);
+  --status-interactive-text: #6ee7b7;
+  --status-interactive-border: rgba(52, 211, 153, 0.38);
+  --status-stub-bg: rgba(251, 191, 36, 0.14);
+  --status-stub-text: #fcd34d;
+  --status-stub-border: rgba(251, 191, 36, 0.35);
+  --status-planned-bg: rgba(148, 163, 184, 0.1);
+  --status-planned-text: #94a3b8;
+  --status-planned-border: #26334a;
+
+  --math-canvas-bg: #0d1422;
+  --math-grid-minor: #152033;
+  --math-grid-major: #213049;
+  --math-axis: #64748b;
+  --math-axis-label: #94a3b8;
+  --math-curve: #38bdf8;
+  --math-curve-width: 3;
+  --math-secant: #fbbf24;
+  --math-tangent: #fb7185;
+  --math-area: #34d399;
+  --math-delta-fill: rgba(251, 191, 36, 0.13);
+  --math-delta-stroke: rgba(251, 191, 36, 0.68);
+  --math-handle-p: #38bdf8;
+  --math-handle-q: #fbbf24;
+  --math-handle-ring: #0b101b;
+  --math-handle-label: #07111e;
+  --math-callout-bg: rgba(17, 24, 39, 0.92);
+  --math-callout-border: #3b4e6e;
+  --math-glow: drop-shadow(0 0 6px rgba(56, 189, 248, 0.35));
+}
