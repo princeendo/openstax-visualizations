@@ -14,6 +14,8 @@ The goal is **geometric and conceptual intuition**—letting students poke, drag
 - **112 Playable Visualizations Covering 100% of Volumes 1, 2, & 3 (`131/131` Sections):** Complete interactive coverage across Limits, Derivatives, Integration, Differential Equations, Infinite Sequences & Series, Taylor Polynomials, Parametric & Polar Curves, 3D Vectors & Quadric Surfaces, Space Curves & TNB Motion, Multivariable Gradients & Lagrange Multipliers, Multiple Integration & Jacobians, Vector Calculus (Green's, Stokes', & Divergence Theorems), and Second-Order ODEs (with multi-exhibit sections on Vol. 1 `§1.1`, `§2.1`, `§6.4`, Vol. 2 `§2.4`, `§7.4`, and Vol. 3 `§1.4`), code-split via `React.lazy`.
 - **Dual-Theme Studio:** Warm editorial **Drafting Table** default with a first-class **Dark Studio** header toggle sharing synchronized semantic math tokens.
 
+The [visualization review task list](docs/visualization-review-tasks.md) records open corrections and teaching improvements for all 112 exhibits.
+
 ## Local Development
 
 The project uses standard `package.json` scripts (`vite`, `tsc --noEmit`) for Node/Docker portability. Pass `--bun` if you want Bun to execute script binaries without relying on a local `node` binary:
