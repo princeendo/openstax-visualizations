@@ -50,10 +50,21 @@ describe('nonhomogeneous-resonance math', () => {
     expect(peak).toBeGreaterThanOrEqual(dampedAtW0);
   });
 
+  test('one damping step or one frequency step removes exact resonance', () => {
+    expect(classifyResonanceRegime(OMEGA_0, 0.01)).toBe('damped-forced');
+    expect(evaluateSteadyStateGain(OMEGA_0, 0.01)).toBeCloseTo(9.6, 8);
+    expect(solveForcedOscillationRK4(OMEGA_0, 0.01).every((s) => s.envelope === null)).toBe(true);
+
+    const detuned = OMEGA_0 + 0.02;
+    expect(classifyResonanceRegime(detuned, 0)).toBe('beats');
+    const beatPeriod = (2 * Math.PI) / (detuned - OMEGA_0);
+    expect(evaluateBeatOrResonanceEnvelope(beatPeriod, detuned, 0)).toBeCloseTo(0, 8);
+  });
+
   test('classifies pure-resonance, beats, and damped-forced regimes', () => {
     expect(classifyResonanceRegime(OMEGA_0, 0)).toBe('pure-resonance');
     expect(classifyResonanceRegime(2.2, 0)).toBe('beats');
     expect(classifyResonanceRegime(OMEGA_0, 0.08)).toBe('damped-forced');
-    expect(classifyResonanceRegime(1.0, 0)).toBe('damped-forced');
+    expect(classifyResonanceRegime(1.0, 0)).toBe('undamped-forced');
   });
 });

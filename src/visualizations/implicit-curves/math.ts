@@ -36,11 +36,16 @@ export interface SamplePoint {
   t: number;
 }
 
+export const IMPLICIT_PLOT_WIDTH = 800;
+export const IMPLICIT_PLOT_HEIGHT = 550;
+const yExtent = 3.4;
+const xExtent = (yExtent * IMPLICIT_PLOT_WIDTH) / IMPLICIT_PLOT_HEIGHT;
+
 export const IMPLICIT_VIEWPORT: ViewportBounds = {
-  xMin: -4.2,
-  xMax: 4.2,
-  yMin: -3.4,
-  yMax: 3.4,
+  xMin: -xExtent,
+  xMax: xExtent,
+  yMin: -yExtent,
+  yMax: yExtent,
 };
 
 export const IMPLICIT_PRESETS: ImplicitPresetMeta[] = [

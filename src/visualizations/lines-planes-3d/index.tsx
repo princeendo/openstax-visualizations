@@ -6,6 +6,7 @@ import {
   add3,
   arrowHead2D,
   build3DPolylinePath,
+  dot3,
   norm3,
   normalize3,
   project3D,
@@ -56,13 +57,13 @@ const DISCOVERY_PROMPTS: DiscoveryPrompt[] = [
   },
   {
     id: 'parallel-line',
-    title: '2. Line parallel to plane (n · v = 0) never intersects',
+    title: '2. When does the plane contain the line?',
     description:
-      'When direction v is perpendicular to normal n (n · v = 0), the line glides parallel to the plane with no solution t for n · (r0 + t v) = d.',
+      'Keep n and v fixed. Move Plane offset d one step from 1.0 to 1.1. Does the shifted plane meet any point on the line?',
     mode: 'line-plane',
     normal: { x: 0.4, y: 0.3, z: 1.0 },
-    d: 0.4,
-    r0: { x: -1.4, y: -1.1, z: 2.0 },
+    d: 1.0,
+    r0: { x: -1.5, y: -1.0, z: 2.0 },
     v: { x: 1.0, y: 0.8, z: -0.64 },
     t: 0.8,
     q: { x: 1.5, y: 0.6, z: 2.8 },
@@ -360,14 +361,15 @@ export function LinesPlanes3DViz() {
     }
     if (mode === 'line-plane') {
       if (lineEval.isParallel) {
-        return lineEval.liesInPlane
-          ? 'n · v = 0 and r0 satisfies the plane equation — the entire line lies flat inside the plane!'
-          : 'Because n · v = 0, the line moves perpendicular to n and stays parallel to the plane without ever piercing it.';
+        const outcome = lineEval.liesInPlane
+          ? 'The plane has the same offset, so it contains the entire line.'
+          : 'The plane has a different offset, so it misses the entire line.';
+        return `Since n · v = 0, every point on the line has n · r(t) = n · r₀ = ${formatNum(dot3(basis.nSafe, r0), 2)}. ${outcome}`;
       }
       return `Solving n · (r0 + t v) = d gives t = ${formatNum(lineEval.tInt ?? 0, 2)}. Slide t toward ${formatNum(lineEval.tInt ?? 0, 2)} to land right on the piercing point P_int!`;
     }
     return `Dropping perpendicular from Q parallel to n gives the shortest possible distance D = |n · (Q − P0)| / |n| = ${formatNum(pointEval.distance, 3)} at foot F.`;
-  }, [mode, basis.nSafe, lineEval, pointEval.distance]);
+  }, [mode, basis.nSafe, lineEval, r0, pointEval.distance]);
 
   return (
     <div className="viz-workspace">
@@ -827,7 +829,9 @@ export function LinesPlanes3DViz() {
                   tex={
                     lineEval.intersection && lineEval.tInt !== null
                       ? String.raw`t = ${formatNum(lineEval.tInt, 2)},\; (${formatNum(lineEval.intersection.x, 2)}, ${formatNum(lineEval.intersection.y, 2)}, ${formatNum(lineEval.intersection.z, 2)})`
-                      : String.raw`\text{Parallel (no intersection)}`
+                      : lineEval.liesInPlane
+                        ? String.raw`\text{Entire line}`
+                        : String.raw`\text{No intersection}`
                   }
                 />
               </div>

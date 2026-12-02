@@ -55,9 +55,9 @@ const DISCOVERY_PROMPTS: DiscoveryPrompt[] = [
   },
   {
     id: 'growth-race',
-    title: '3. Growth race: 0 < x < 1 vs x > 1',
+    title: '3. Where does the cubic overtake the rational curve?',
     description:
-      'Inside 0 < x < 1, fractional powers like √x and 1/(1 + x²) beat x³! Drag x past 1 to watch the ranking invert completely.',
+      'Start at x = 0.45 and drag toward 1. Watch where x³ passes the rational function 1/(1 + x²). Then watch what happens to the power curves at x = 1.',
     mode: 'growth',
     xProbe: 0.45,
   },
@@ -204,15 +204,18 @@ export function FunctionFamiliesViz() {
       return 'Drag any root r₁, r₂, or r₃ along the x-axis. Slide two roots together until they snap to see a crossing turn into a tangent bounce.';
     }
 
-    const absX = Math.abs(xProbe);
-    if (absX < 1) {
-      return `At x = ${formatNum(xProbe)} (|x| < 1), taking higher powers shrinks numbers toward zero—so ${growthRankings[0].label} leads while x³ trails at the bottom!`;
+    const leader = growthRankings[0];
+    const leaders = growthRankings.filter((row) => row.absY === leader.absY);
+    const rank = leaders.length === 1
+      ? `${leader.label} leads by magnitude.`
+      : `${leaders.map((row) => row.label).join(', ')} tie for the lead by magnitude.`;
+    const cubicIndex = growthRankings.findIndex((row) => row.id === 'cubic');
+    const rationalIndex = growthRankings.findIndex((row) => row.id === 'rational');
+    if (growthRankings[cubicIndex].absY === growthRankings[rationalIndex].absY) {
+      return `${rank} The cubic and the rational function have the same magnitude here.`;
     }
-    if (Math.abs(absX - 1) < 0.04) {
-      return 'At |x| = 1, the power curves x, x², x³, and √|x| all cross paths at |y| = 1 before trading places.';
-    }
-    return `For |x| = ${formatNum(absX)} > 1, higher exponents pull away fast: x³ outruns x² and x, while 1/(1 + x²) decays toward 0.`;
-  }, [mode, clusters, coeffC, xProbe, growthRankings]);
+    return `${rank} The cubic has ${cubicIndex < rationalIndex ? 'greater' : 'smaller'} magnitude than the rational function 1/(1 + x²).`;
+  }, [mode, clusters, coeffC, growthRankings]);
 
   return (
     <div className="viz-workspace">
@@ -438,7 +441,7 @@ export function FunctionFamiliesViz() {
                   const yVal = evaluateGrowthFamily(fam.id, xProbe);
                   const sy = transform.toScreenY(yVal);
                   if (sy < -12 || sy > SVG_HEIGHT + 12) return null;
-                  const isLeader = growthRankings[0].id === fam.id;
+                  const isLeader = growthRankings[0].absY === Math.abs(yVal);
                   return (
                     <circle
                       key={`dot-${fam.id}`}
@@ -623,10 +626,10 @@ export function FunctionFamiliesViz() {
               <span>Magnitude ranking at x = {formatNum(xProbe)}</span>
               <span className="mono-val">y(x)</span>
             </div>
-            {growthRankings.map((row, idx) => (
+            {growthRankings.map((row) => (
               <div key={row.id} className="readout-row">
                 <span>
-                  #{idx + 1} {row.label}
+                  #{growthRankings.findIndex((entry) => entry.absY === row.absY) + 1} {row.label}
                 </span>
                 <span className="mono-val">{formatNum(row.y, 3)}</span>
               </div>

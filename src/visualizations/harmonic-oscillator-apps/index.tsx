@@ -42,6 +42,13 @@ const PHASE_Y = 295;
 const PHASE_W = 515;
 const PHASE_H = 210;
 
+const PHASE_CAPTIONS = {
+  undamped: 'Closed energy orbit',
+  underdamped: 'Inward energy-decay spiral',
+  critical: 'Nonoscillatory return (critical damping)',
+  overdamped: 'Nonoscillatory return (overdamped)',
+} as const;
+
 interface DiscoveryPrompt {
   id: string;
   title: string;
@@ -66,10 +73,16 @@ const DISCOVERY_PROMPTS: DiscoveryPrompt[] = [
   },
   {
     id: 'inward-spiral',
-    title: '3. Dashpot c > 0 drains energy along an inward spiral',
+    title: '3. Underdamping drains energy along an inward spiral',
     description:
       'Set c = 0.65 with m = 1.2, k = 4.5. Friction opposes velocity at every instant, pulling the (x, v) trajectory smoothly inward toward the equilibrium origin (0, 0).',
     params: { m: 1.2, k: 4.5, c: 0.65, x0: 1.6 },
+  },
+  {
+    id: 'overdamped-return',
+    title: '4. Overdamping gives a nonoscillatory return',
+    description: 'Set m = k = 1 and c = 3. Follow the phase point as it approaches (0, 0) without winding around it.',
+    params: { m: 1, k: 1, c: 3, x0: 1.6 },
   },
 ];
 
@@ -251,7 +264,10 @@ export function HarmonicOscillatorAppsViz() {
     if (summary.regime === 'underdamped') {
       return `Underdamped (c = ${formatNum(c, 2)} < c_crit = ${formatNum(summary.criticalC, 2)}): the dashpot steadily bleeds mechanical energy, spiraling (x, v) inward toward (0, 0).`;
     }
-    return `Overdamped / Critical (c ≥ ${formatNum(summary.criticalC, 2)}): strong damping suppresses oscillation completely, gliding straight toward equilibrium.`;
+    if (summary.regime === 'critical') {
+      return `Critically damped (c = ${formatNum(summary.criticalC, 2)}): the phase point approaches equilibrium without oscillating.`;
+    }
+    return `Overdamped (c = ${formatNum(c, 2)} > c_crit = ${formatNum(summary.criticalC, 2)}): the phase point approaches equilibrium without oscillating.`;
   }, [summary, state.totalEnergy, c]);
 
   const timeTicks = [0, 2, 4, 6, 8, 10, 12];
@@ -756,7 +772,7 @@ export function HarmonicOscillatorAppsViz() {
               fontSize={10.5}
               fontFamily="var(--font-mono)"
             >
-              {summary.regime === 'undamped' ? 'Closed energy orbit' : 'Inward energy-decay spiral'}
+              {PHASE_CAPTIONS[summary.regime]}
             </text>
 
             {/* Right Bottom Pane: Phase Portrait (x, v) */}

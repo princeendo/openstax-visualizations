@@ -12,7 +12,7 @@ export const SPECTRUM_W_MIN = 0.5;
 export const SPECTRUM_W_MAX = 5.0;
 export const SPECTRUM_GAIN_MAX = 3.2;
 
-export type ResonanceRegime = 'pure-resonance' | 'beats' | 'damped-forced';
+export type ResonanceRegime = 'pure-resonance' | 'beats' | 'damped-forced' | 'undamped-forced';
 
 export interface ForcedSample {
   t: number;
@@ -31,13 +31,13 @@ export function clampResonanceParams(omega: number, zeta: number): { omega: numb
 
 export function classifyResonanceRegime(omega: number, zeta: number): ResonanceRegime {
   const { omega: w, zeta: z } = clampResonanceParams(omega, zeta);
-  if (z <= 0.01 && Math.abs(w - OMEGA_0) <= 0.03) {
-    return 'pure-resonance';
-  }
-  if (z <= 0.025 && Math.abs(w - OMEGA_0) <= 0.75) {
-    return 'beats';
-  }
-  return 'damped-forced';
+  return getResonanceRegime(w, z, OMEGA_0);
+}
+
+function getResonanceRegime(omega: number, zeta: number, omega0: number): ResonanceRegime {
+  if (zeta > 0) return 'damped-forced';
+  if (omega === omega0) return 'pure-resonance';
+  return Math.abs(omega - omega0) <= 0.75 ? 'beats' : 'undamped-forced';
 }
 
 export function evaluateSteadyStateGain(
@@ -49,7 +49,7 @@ export function evaluateSteadyStateGain(
   const diff = omega0 * omega0 - omega * omega;
   const damp = 2 * zeta * omega0 * omega;
   const denom = Math.hypot(diff, damp);
-  if (denom < 1e-10) return Number.POSITIVE_INFINITY;
+  if (denom === 0) return Number.POSITIVE_INFINITY;
   return f0 / denom;
 }
 
@@ -60,13 +60,12 @@ export function evaluateBeatOrResonanceEnvelope(
   omega0 = OMEGA_0,
   f0 = FORCE_F0,
 ): number | null {
-  if (zeta > 0.015) return null;
-  const diff = Math.abs(omega - omega0);
-  if (diff <= 0.025) {
+  const regime = getResonanceRegime(omega, zeta, omega0);
+  if (regime === 'pure-resonance') {
     // Pure resonance growth envelope: (F0 / (2 * w0)) * t
     return (f0 / (2 * omega0)) * t;
   }
-  if (diff <= 0.8) {
+  if (regime === 'beats') {
     // Undamped beat envelope: |2 F0 / (w0^2 - w^2)| * |sin((w0 - w) t / 2)|
     const amp = Math.abs((2 * f0) / (omega0 * omega0 - omega * omega));
     return amp * Math.abs(Math.sin(((omega0 - omega) * t) / 2));
@@ -184,7 +183,7 @@ export function sampleGainSpectrum(
 
 export function computePeakResponseGain(zeta: number, omega0 = OMEGA_0, f0 = FORCE_F0): number {
   const safeZeta = clamp(zeta, ZETA_MIN, ZETA_MAX);
-  if (safeZeta <= 1e-6) return Number.POSITIVE_INFINITY;
+  if (safeZeta === 0) return Number.POSITIVE_INFINITY;
   if (safeZeta >= Math.SQRT1_2) {
     return f0 / (omega0 * omega0);
   }

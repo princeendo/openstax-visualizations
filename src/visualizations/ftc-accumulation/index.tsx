@@ -10,7 +10,7 @@ import {
   computeAccumulationBounds,
   evaluateAccumulation,
   evaluateFtcIntegrand,
-  findFtcZeroCrossings,
+  findFtcStationaryPoints,
   getFtcPreset,
   sampleFtcCurves,
   type FtcPresetId,
@@ -36,7 +36,7 @@ interface DiscoveryPrompt {
 const DISCOVERY_PROMPTS: DiscoveryPrompt[] = [
   {
     id: 'zero-extremum',
-    title: '1. Where f(x) = 0, A(x) hits a peak or valley!',
+    title: '1. A sign change in f makes A turn',
     description:
       'At x ≈ 1.33 on the parabola, f(x) crosses 0 from negative to positive—so the sliver height vanishes and A(x) hits a smooth local valley.',
     preset: 'parabola',
@@ -44,8 +44,16 @@ const DISCOVERY_PROMPTS: DiscoveryPrompt[] = [
     x: 4 / 3,
   },
   {
+    id: 'flat-crossing',
+    title: '2. A horizontal tangent with no turn',
+    description: 'Compare f(t) = t² at zero. Drag x across zero and see whether A keeps rising on both sides.',
+    preset: 'square',
+    a: -2,
+    x: 0,
+  },
+  {
     id: 'negative-drains',
-    title: '2. Negative f(t) drains A(x) downward',
+    title: '3. Negative f(t) drains A(x) downward',
     description:
       'Where 1.6 sin(t) dips below the axis (−2.2 to 0), each new sliver adds negative area, pulling A(x) steadily downward with a negative tangent slope.',
     preset: 'sine',
@@ -54,7 +62,7 @@ const DISCOVERY_PROMPTS: DiscoveryPrompt[] = [
   },
   {
     id: 'linear-builds-quadratic',
-    title: '3. Linear f(t) builds quadratic A(x)',
+    title: '4. Linear f(t) builds quadratic A(x)',
     description:
       'Integrating the straight line 0.6t + 1 accumulates a parabolic curve A(x) = 0.3x² + x − C whose tangent slope at every x matches f(x) above.',
     preset: 'linear',
@@ -174,9 +182,10 @@ export function FtcAccumulationViz() {
     return { abovePoints: above.join(' '), belowPoints: below.join(' ') };
   }, [preset, a, x, topTransform]);
 
-  const fx = evaluateFtcIntegrand(preset, x);
+  const stationaryPoints = useMemo(() => findFtcStationaryPoints(preset), [preset]);
+  const stationaryPoint = stationaryPoints.find((point) => point.x === x);
+  const fx = stationaryPoint ? 0 : evaluateFtcIntegrand(preset, x);
   const ax = evaluateAccumulation(preset, a, x);
-  const zeroCrossings = useMemo(() => findFtcZeroCrossings(preset), [preset]);
 
   const reversed = x < a;
   const aboveFill = reversed ? 'var(--math-tangent)' : 'var(--math-area)';
@@ -206,12 +215,15 @@ export function FtcAccumulationViz() {
     return clamp(topTransform.toWorldX(localX), FTC_X_MIN, FTC_X_MAX);
   };
 
+  const snapXToStationaryPoint = (wx: number) =>
+    stationaryPoints.find((point) => Math.abs(point.x - wx) < 0.025)?.x ?? wx;
+
   const handleSvgPointerDown = (event: React.PointerEvent<SVGSVGElement>) => {
     stopSweep();
     event.currentTarget.setPointerCapture(event.pointerId);
     setDragging('x');
     setActivePromptId('');
-    setX(clientToWorldX(event.clientX));
+    setX(snapXToStationaryPoint(clientToWorldX(event.clientX)));
   };
 
   const handleAnchorPointerDown = (event: React.PointerEvent<SVGGElement>) => {
@@ -226,7 +238,7 @@ export function FtcAccumulationViz() {
     if (!dragging) return;
     const wx = clientToWorldX(event.clientX);
     if (dragging === 'x') {
-      setX(wx);
+      setX(snapXToStationaryPoint(wx));
     } else {
       setA(clamp(wx, -2.5, 1.5));
     }
@@ -264,8 +276,17 @@ export function FtcAccumulationViz() {
   const xPillY = topZeroY + 12;
 
   const insightMessage = useMemo(() => {
+    if (stationaryPoint?.kind === 'minimum') {
+      return 'Here f(x) changes from negative to positive. A(x) goes from decreasing to increasing, so its horizontal tangent marks a local minimum.';
+    }
+    if (stationaryPoint?.kind === 'maximum') {
+      return 'Here f(x) changes from positive to negative. A(x) goes from increasing to decreasing, so its horizontal tangent marks a local maximum.';
+    }
+    if (stationaryPoint?.kind === 'flat') {
+      return 'A(x) has a horizontal tangent at zero and keeps increasing through it because f(x) stays positive on both sides.';
+    }
     if (Math.abs(fx) < 0.08) {
-      return `Right at f(x) ≈ 0, the sliver has zero height (dA ≈ 0)—so A(x) flattens out at a peak or valley with tangent slope 0!`;
+      return `A(x) is ${fx > 0 ? 'increasing' : 'decreasing'} slowly here because f(x) is small and ${fx > 0 ? 'positive' : 'negative'}.`;
     }
     if (reversed) {
       return `With x < a, moving rightward decreases the backward interval [x, a]—yet A'(x) = f(x) = ${formatNum(fx, 2)} STILL holds!`;
@@ -274,7 +295,7 @@ export function FtcAccumulationViz() {
       return `Positive integrand f(${formatNum(x, 2)}) = ${formatNum(fx, 2)} adds a sliver dA ≈ ${formatNum(fx * SLIVER_DX, 3)}, lifting A(x) upward at slope ${formatNum(fx, 2)}.`;
     }
     return `Negative integrand f(${formatNum(x, 2)}) = ${formatNum(fx, 2)} subtracts area dA ≈ ${formatNum(fx * SLIVER_DX, 3)}, pulling A(x) downward at slope ${formatNum(fx, 2)}.`;
-  }, [fx, x, reversed]);
+  }, [fx, x, reversed, stationaryPoint]);
 
   return (
     <div className="viz-workspace">
@@ -393,8 +414,8 @@ export function FtcAccumulationViz() {
                   style={{ filter: 'var(--math-glow)' }}
                 />
 
-                {/* Zero-crossing markers on f(t) */}
-                {zeroCrossings.map((zx) => (
+                {/* Zeros of f(t) */}
+                {stationaryPoints.map(({ x: zx }) => (
                   <circle
                     key={`fz-${zx}`}
                     cx={topTransform.toScreenX(zx)}
@@ -505,8 +526,8 @@ export function FtcAccumulationViz() {
                   strokeLinejoin="round"
                 />
 
-                {/* Extremum dots aligned with f(t) = 0 */}
-                {zeroCrossings.map((zx) => {
+                {/* Stationary points aligned with f(t) = 0 */}
+                {stationaryPoints.map(({ x: zx }) => {
                   const az = evaluateAccumulation(preset, a, zx);
                   return (
                     <circle
@@ -534,8 +555,8 @@ export function FtcAccumulationViz() {
               </g>
             </g>
 
-            {/* Alignment lines at zero crossings of f(t) */}
-            {zeroCrossings.map((zx) => {
+            {/* Alignment lines at zeros of f(t) */}
+            {stationaryPoints.map(({ x: zx }) => {
               const gx = PANEL_X + topTransform.toScreenX(zx);
               const gyTop = TOP_PANEL_Y + topZeroY;
               const gyBot = BOTTOM_PANEL_Y + botTransform.toScreenY(evaluateAccumulation(preset, a, zx));
@@ -657,7 +678,7 @@ export function FtcAccumulationViz() {
                 fontFamily="var(--font-mono)"
                 fill="var(--math-tangent)"
               >
-                slope = {formatNum(fx, 2)}
+                slope = {formatNum(fx, 3)}
               </text>
             </g>
           </svg>

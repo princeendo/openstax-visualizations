@@ -18,6 +18,7 @@ import {
   FLUX_FIELDS,
   FLUX_SURFACES,
   type FluxFieldId,
+  type FluxQuad,
   type FluxSurfaceId,
 } from './math';
 
@@ -37,10 +38,10 @@ interface DiscoveryPrompt {
 
 const DISCOVERY_PROMPTS: DiscoveryPrompt[] = [
   {
-    id: 'zero-flux-perp',
-    title: '1. Perpendicular wind produces zero flux',
+    id: 'zero-flux-tangent',
+    title: '1. Wind along the surface gives zero flux',
     description:
-      'Set Plane Tilt m = 1.0 and Wind Angle α = 45°. Then F = ⟨√2/2, 0, √2/2⟩ slides strictly parallel to the plane (n · F = 0), so zero fluid crosses S.',
+      'At α = 45°, the wind lies in the plane and is perpendicular to its normal. Its projection onto the normal is zero.',
     surfaceId: 'tilted-plane',
     fieldId: 'angled-wind',
     tilt: 1.0,
@@ -48,8 +49,19 @@ const DISCOVERY_PROMPTS: DiscoveryPrompt[] = [
     orientation: 1,
   },
   {
+    id: 'maximum-flux-normal',
+    title: '2. Wind along the normal gives maximum flux',
+    description:
+      'Turn the same wind from 45° to −45°. The speed and area stay fixed. The full wind vector now points through the surface.',
+    surfaceId: 'tilted-plane',
+    fieldId: 'angled-wind',
+    tilt: 1.0,
+    windAngleDeg: -45,
+    orientation: 1,
+  },
+  {
     id: 'flip-orientation',
-    title: '2. Flipping orientation (−n) negates flux',
+    title: '3. Flipping orientation (−n) negates flux',
     description:
       'Reverse the unit normal to −n on the Hemisphere in Radial Outflow: every outward tile flips to negative inward flux, negating ∬_S F · dS while area stays unchanged.',
     surfaceId: 'hemisphere',
@@ -60,7 +72,7 @@ const DISCOVERY_PROMPTS: DiscoveryPrompt[] = [
   },
   {
     id: 'disk-shadow',
-    title: '3. Curved cap matches flat disk shadow',
+    title: '4. Curved cap matches flat disk shadow',
     description:
       'In Vertical Updraft ⟨0, 0, 1.2⟩, the curved Paraboloid Cap intercepts 1.2 · π(2)² = 4.8π ≈ 15.08—the exact same flux as its flat circular z = 0 shadow!',
     surfaceId: 'paraboloid',
@@ -70,6 +82,50 @@ const DISCOVERY_PROMPTS: DiscoveryPrompt[] = [
     orientation: 1,
   },
 ];
+
+function WindProjection({ quad, camera, vectorScale }: {
+  quad: FluxQuad;
+  camera: Camera3D;
+  vectorScale: number;
+}) {
+  const { center, normal, fieldVec, fluxDensity } = quad;
+  const length = 1.1 * vectorScale;
+  const start = project3D(center, camera);
+  const windTip = project3D(add3(center, scale3(fieldVec, length)), camera);
+  const normalTip = project3D(add3(center, scale3(normal, length * 1.4)), camera);
+  const projectionTip = project3D(add3(center, scale3(normal, length * fluxDensity)), camera);
+  const hasComponent = Math.abs(fluxDensity) > 1e-10;
+
+  return (
+    <g pointerEvents="none">
+      <line x1={start.x} y1={start.y} x2={normalTip.x} y2={normalTip.y}
+        stroke="var(--math-curve)" strokeWidth={3.8} strokeDasharray="5 3" />
+      <polygon points={arrowHead2D(start, normalTip, 9)} fill="var(--math-curve)" />
+      <line x1={start.x} y1={start.y} x2={windTip.x} y2={windTip.y}
+        stroke="var(--math-secant)" strokeWidth={2.7} />
+      <polygon points={arrowHead2D(start, windTip, 8)} fill="var(--math-secant)" />
+      <line x1={windTip.x} y1={windTip.y} x2={projectionTip.x} y2={projectionTip.y}
+        stroke="var(--text-secondary)" strokeWidth={1.5} strokeDasharray="4 4" />
+      {hasComponent && (
+        <>
+          <line x1={start.x} y1={start.y} x2={projectionTip.x} y2={projectionTip.y}
+            stroke="var(--math-tangent)" strokeWidth={1.5} strokeDasharray="3 3" />
+          <circle cx={projectionTip.x} cy={projectionTip.y} r={4} fill="var(--math-tangent)" />
+        </>
+      )}
+      <circle cx={start.x} cy={start.y} r={4} fill="var(--text-primary)" />
+      <g fontSize={13} fontWeight={700} fontFamily="var(--font-sans)" paintOrder="stroke"
+        stroke="var(--math-canvas-bg)" strokeWidth={4} strokeLinejoin="round">
+        <text x={start.x - 10} y={start.y + 17} textAnchor="end" fill="var(--text-primary)">Surface S</text>
+        <text x={normalTip.x} y={normalTip.y - 10} textAnchor="middle" fill="var(--math-curve)">Normal n</text>
+        <text x={windTip.x + 8} y={windTip.y + 5} fill="var(--math-secant)">Wind F</text>
+        <text x={start.x - 10} y={start.y + 34} textAnchor="end" fill="var(--text-primary)">
+          Normal component F · n = {hasComponent ? formatNum(fluxDensity, 3) : '0'}
+        </text>
+      </g>
+    </g>
+  );
+}
 
 export function SurfaceIntegralsFluxViz() {
   const [surfaceId, setSurfaceId] = useState<FluxSurfaceId>('paraboloid');
@@ -116,6 +172,10 @@ export function SurfaceIntegralsFluxViz() {
       ),
     [surfaceId, fieldId, tilt, windAngleDeg, orientation, camera],
   );
+
+  const windSample = surfaceId === 'tilted-plane' && fieldId === 'angled-wind'
+    ? ev.quads.find((quad) => quad.i === 4 && quad.j === 4)
+    : undefined;
 
   // Flat z = 0 shadow outline beneath surface
   const shadowOutlinePath = useMemo(() => {
@@ -274,7 +334,7 @@ export function SurfaceIntegralsFluxViz() {
                       strokeWidth={0.65}
                       strokeOpacity={0.75}
                     />
-                    {quad.showVectorPair && (
+                    {quad.showVectorPair && !windSample && (
                       <g>
                         <line
                           x1={pCenter.x}
@@ -307,6 +367,8 @@ export function SurfaceIntegralsFluxViz() {
                 );
               })}
             </g>
+
+            {windSample && <WindProjection quad={windSample} camera={camera} vectorScale={vectorScale} />}
 
             {/* Floating status pill */}
             <g style={{ pointerEvents: 'none' }}>

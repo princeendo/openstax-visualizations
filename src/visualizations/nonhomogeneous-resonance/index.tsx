@@ -50,6 +50,7 @@ interface PresetItem {
 const PRESETS: PresetItem[] = [
   { id: 'beats', label: 'Beats (ω = 2.2, ζ = 0)', omega: 2.2, zeta: 0 },
   { id: 'resonance', label: 'Pure Resonance (ω = ω₀, ζ = 0)', omega: OMEGA_0, zeta: 0 },
+  { id: 'lightly-damped', label: 'Small Damping (ω = ω₀, ζ = 0.01)', omega: OMEGA_0, zeta: 0.01 },
   { id: 'damped', label: 'Damped Peak (ω = ω₀, ζ = 0.08)', omega: OMEGA_0, zeta: 0.08 },
 ];
 
@@ -82,9 +83,9 @@ const DISCOVERY_PROMPTS: DiscoveryPrompt[] = [
     id: 'damped-cap',
     title: '3. Even tiny damping caps resonance to a finite peak',
     description:
-      'Add ζ = 0.08 at ω = ω₀. Dragging the cursor across the bottom spectrum shows |H(ω)| peaking cleanly instead of shooting to infinity.',
+      'Keep ω = ω₀ and move ζ one slider step above zero. Compare the long-term amplitude at ζ = 0 and ζ = 0.01.',
     omega: OMEGA_0,
-    zeta: 0.08,
+    zeta: 0.01,
   },
 ];
 
@@ -205,8 +206,11 @@ export function NonhomogeneousResonanceViz() {
       return `Pure resonance! Driving at ω = ω₀ = ${OMEGA_0} with ζ = 0 makes |H(ω₀)| → ∞, so displacement grows linearly inside ±(F₀/2ω₀)t.`;
     }
     if (regime === 'beats') {
-      const beatPeriod = (2 * Math.PI) / Math.max(0.01, Math.abs(OMEGA_0 - omega));
+      const beatPeriod = (2 * Math.PI) / Math.abs(OMEGA_0 - omega);
       return `Beat interference: ω = ${formatNum(omega, 2)} is close to ω₀ = ${OMEGA_0}. Amplitude swells and vanishes every ${formatNum(beatPeriod, 1)} s as the two waves drift in and out of phase.`;
+    }
+    if (regime === 'undamped-forced') {
+      return `Undamped and off resonance: oscillations at ω₀ and ω both persist, with bounded displacement. The driven component has amplitude ${formatNum(gain, 2)}.`;
     }
     return `Damped forced response (ζ = ${formatNum(zeta, 2)}): transients decay away, leaving steady oscillation at driving frequency ω = ${formatNum(omega, 2)} with gain |H(ω)| = ${formatNum(gain, 2)}.`;
   }, [regime, omega, zeta, gain]);

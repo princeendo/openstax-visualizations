@@ -4,6 +4,8 @@ import { PlotGrid } from '../shared/PlotGrid';
 import { buildPolylinePath, clamp, createPlotTransform, formatNum } from '../shared/plot';
 import {
   IMPLICIT_PRESETS,
+  IMPLICIT_PLOT_HEIGHT as SVG_HEIGHT,
+  IMPLICIT_PLOT_WIDTH as SVG_WIDTH,
   IMPLICIT_VIEWPORT,
   computeTangentSegment,
   evaluateImplicitPoint,
@@ -16,8 +18,6 @@ import {
   type ImplicitPresetId,
 } from './math';
 
-const SVG_WIDTH = 800;
-const SVG_HEIGHT = 550;
 
 interface DiscoveryPrompt {
   id: string;

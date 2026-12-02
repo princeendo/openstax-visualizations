@@ -1,14 +1,14 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  FTC_PRESETS,
   computeAccumulationBounds,
   evaluateAccumulation,
   evaluateFtcIntegrand,
-  findFtcZeroCrossings,
-  type FtcPresetId,
+  findFtcStationaryPoints,
 } from './math';
 
 describe('ftc-accumulation math', () => {
-  const presets: FtcPresetId[] = ['linear', 'sine', 'parabola', 'step-bell'];
+  const presets = FTC_PRESETS.map(({ id }) => id);
 
   test('A(a) = 0 for every preset and starting bound a', () => {
     for (const preset of presets) {
@@ -41,20 +41,19 @@ describe('ftc-accumulation math', () => {
     expect(acc).toBeCloseTo(-evaluateAccumulation('step-bell', x, a), 12);
   });
 
-  test('zero crossings of f(t) match extrema of A(x)', () => {
+  test('zeros of f(t) distinguish extrema from a flat tangent of A(x)', () => {
     for (const preset of presets) {
-      const zeros = findFtcZeroCrossings(preset);
-      for (const z of zeros) {
+      for (const { x: z, kind } of findFtcStationaryPoints(preset)) {
         expect(evaluateFtcIntegrand(preset, z)).toBeCloseTo(0, 10);
-        // Check local extremum sign change in A(x) around z
         const az = evaluateAccumulation(preset, -2, z);
         const left = evaluateAccumulation(preset, -2, z - 0.1);
         const right = evaluateAccumulation(preset, -2, z + 0.1);
-        const isMin = az <= left && az <= right;
-        const isMax = az >= left && az >= right;
-        expect(isMin || isMax).toBe(true);
+        const observed = az < left && az < right ? 'minimum' : az > left && az > right ? 'maximum' : 'flat';
+        expect(kind).toBe(observed);
       }
     }
+    expect(findFtcStationaryPoints('square')).toEqual([{ x: 0, kind: 'flat' }]);
+    expect(findFtcStationaryPoints('step-bell')).toEqual([]);
   });
 
   test('accumulation bounds always include 0 and enclose sampled A(x)', () => {

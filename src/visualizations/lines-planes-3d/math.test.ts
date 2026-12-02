@@ -56,18 +56,22 @@ describe('lines-planes-3d math', () => {
     }
   });
 
-  test('line parallel to plane (n . v = 0) reports no intersection', () => {
+  test('an offset step changes a parallel line from disjoint to contained', () => {
     const n = { x: 0.4, y: 0.3, z: 1.0 };
-    const d = 0.6;
-    const r0 = { x: -1.6, y: -1.2, z: 2.0 };
-    // n . v = 0.4*1.0 + 0.3*0.8 + 1.0*(-0.64) = 0
+    const r0 = { x: -1.5, y: -1.0, z: 2.0 };
     const v = { x: 1.0, y: 0.8, z: -0.64 };
 
-    const res = evaluateLinePlaneIntersection(n, d, r0, v, 0);
-    expect(res.nDotV).toBeCloseTo(0, 6);
-    expect(res.isParallel).toBe(true);
-    expect(res.tInt).toBeNull();
-    expect(res.intersection).toBeNull();
+    const disjoint = evaluateLinePlaneIntersection(n, 1.0, r0, v, 0.8);
+    expect(disjoint.nDotV).toBeCloseTo(0, 6);
+    expect(disjoint.isParallel).toBe(true);
+    expect(disjoint.liesInPlane).toBe(false);
+    expect(disjoint.intersection).toBeNull();
+
+    const contained = evaluateLinePlaneIntersection(n, 1.1, r0, v, 0.8);
+    expect(contained.isParallel).toBe(true);
+    expect(contained.liesInPlane).toBe(true);
+    expect(contained.tInt).toBeNull();
+    expect(dot3(n, contained.pointAtT)).toBeCloseTo(1.1, 6);
   });
 
   test('point-to-plane foot lies on plane and Q - foot is parallel to n', () => {

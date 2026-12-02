@@ -205,7 +205,7 @@ export function sampleGrowthFamily(
   }));
 }
 
-/** Rank all 5 families at xProbe from largest to smallest |y| (or signed y). */
+/** Rank all 5 families at xProbe from largest to smallest |y|. */
 export function evaluateGrowthRace(xProbe: number): GrowthProbeRow[] {
   return GROWTH_FAMILIES.map((fam) => {
     const y = evaluateGrowthFamily(fam.id, xProbe);

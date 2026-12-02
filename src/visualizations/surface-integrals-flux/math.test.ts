@@ -28,15 +28,25 @@ describe('surface-integrals-flux math', () => {
     expect(ev.totalFlux).toBeCloseTo(9 * (Math.cos(rad) - tilt * Math.sin(rad)), 8);
   });
 
-  test('tilting wind perpendicular to normal drops flux to zero', () => {
-    const ev = evaluateSurfaceFlux(
+  test('turning the same wind from tangential to normal moves flux from zero to maximum', () => {
+    const tangent = evaluateSurfaceFlux(
       'tilted-plane',
       'angled-wind',
       { tilt: 1.0, windAngleDeg: 45, orientation: 1 },
       TEST_CAMERA,
     );
-    expect(Math.abs(ev.totalFlux)).toBeLessThan(1e-10);
-    expect(Math.abs(ev.averageAlignment)).toBeLessThan(1e-10);
+    expect(tangent.totalFlux).toBeCloseTo(0, 10);
+    expect(tangent.averageAlignment).toBeCloseTo(0, 10);
+
+    const aligned = evaluateSurfaceFlux(
+      'tilted-plane',
+      'angled-wind',
+      { tilt: 1.0, windAngleDeg: -45, orientation: 1 },
+      TEST_CAMERA,
+    );
+    expect(aligned.totalArea).toBeCloseTo(tangent.totalArea, 10);
+    expect(aligned.totalFlux).toBeCloseTo(tangent.totalArea, 10);
+    expect(aligned.averageAlignment).toBeCloseTo(1, 10);
   });
 
   test('flipping orientation negates total flux and normal alignment while preserving area', () => {

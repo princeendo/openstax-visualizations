@@ -1,6 +1,6 @@
 import type { ViewportBounds } from '../shared/plot';
 
-export type FtcPresetId = 'linear' | 'sine' | 'parabola' | 'step-bell';
+export type FtcPresetId = 'linear' | 'sine' | 'parabola' | 'square' | 'step-bell';
 
 export interface FtcPresetMeta {
   id: FtcPresetId;
@@ -45,6 +45,15 @@ export const FTC_PRESETS: FtcPresetMeta[] = [
     fBounds: { xMin: FTC_X_MIN, xMax: FTC_X_MAX, yMin: -1.4, yMax: 3.5 },
   },
   {
+    id: 'square',
+    label: 'Square (t²)',
+    formulaTex: String.raw`f(t) = t^2`,
+    accumulationTex: String.raw`A(x) = \frac{x^3-a^3}{3}`,
+    defaultA: -2,
+    defaultX: 0,
+    fBounds: { xMin: FTC_X_MIN, xMax: FTC_X_MAX, yMin: -1, yMax: 10 },
+  },
+  {
     id: 'step-bell',
     label: 'Gaussian Bell',
     formulaTex: String.raw`f(t) = 2.2e^{-0.8t^2}`,
@@ -67,6 +76,8 @@ export function evaluateFtcIntegrand(preset: FtcPresetId, t: number): number {
       return 1.6 * Math.sin(t);
     case 'parabola':
       return 0.45 * t * t - 0.8;
+    case 'square':
+      return t * t;
     case 'step-bell':
       return 2.2 * Math.exp(-0.8 * t * t);
   }
@@ -127,6 +138,8 @@ export function evaluateFtcAntiderivativeBase(preset: FtcPresetId, x: number): n
       return -1.6 * Math.cos(x);
     case 'parabola':
       return 0.15 * x * x * x - 0.8 * x;
+    case 'square':
+      return (x * x * x) / 3;
     case 'step-bell':
       return integrateGaussianBell(0, x);
   }
@@ -139,17 +152,28 @@ export function evaluateAccumulation(preset: FtcPresetId, a: number, x: number):
   return evaluateFtcAntiderivativeBase(preset, x) - evaluateFtcAntiderivativeBase(preset, a);
 }
 
-export function findFtcZeroCrossings(preset: FtcPresetId): number[] {
+function findFtcZeros(preset: FtcPresetId): number[] {
   switch (preset) {
     case 'linear':
       return [-5 / 3];
     case 'sine':
+    case 'square':
       return [0];
     case 'parabola':
       return [-4 / 3, 4 / 3];
     case 'step-bell':
       return [];
   }
+}
+
+export function findFtcStationaryPoints(preset: FtcPresetId) {
+  return findFtcZeros(preset).map((x) => {
+    // Each known zero has at least this much room on either side before another zero.
+    const left = evaluateFtcIntegrand(preset, x - 0.1);
+    const right = evaluateFtcIntegrand(preset, x + 0.1);
+    const kind = left < 0 && right > 0 ? 'minimum' : left > 0 && right < 0 ? 'maximum' : 'flat';
+    return { x, kind } as const;
+  });
 }
 
 export function computeAccumulationBounds(preset: FtcPresetId, a: number): ViewportBounds {
