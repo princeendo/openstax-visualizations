@@ -1,0 +1,112 @@
+import { describe, expect, test } from 'bun:test';
+import { type Camera3D } from '../shared/projection3d';
+import { evaluateSurfaceFlux, type FluxFieldId, type FluxSurfaceId } from './math';
+
+const TEST_CAMERA: Camera3D = {
+  yaw: 0.65,
+  pitch: 0.45,
+  scale: 78,
+  cx: 400,
+  cy: 300,
+  distance: 18,
+};
+
+describe('surface-integrals-flux math', () => {
+  test('tilted plane area and wind flux match exact analytical formulas', () => {
+    const tilt = 0.6;
+    const windDeg = 20;
+    const rad = (windDeg * Math.PI) / 180;
+    const ev = evaluateSurfaceFlux(
+      'tilted-plane',
+      'angled-wind',
+      { tilt, windAngleDeg: windDeg, orientation: 1 },
+      TEST_CAMERA,
+    );
+
+    expect(ev.quads.length).toBe(100);
+    expect(ev.totalArea).toBeCloseTo(9 * Math.sqrt(1 + tilt * tilt), 8);
+    expect(ev.totalFlux).toBeCloseTo(9 * (Math.cos(rad) - tilt * Math.sin(rad)), 8);
+  });
+
+  test('tilting wind perpendicular to normal drops flux to zero', () => {
+    const ev = evaluateSurfaceFlux(
+      'tilted-plane',
+      'angled-wind',
+      { tilt: 1.0, windAngleDeg: 45, orientation: 1 },
+      TEST_CAMERA,
+    );
+    expect(Math.abs(ev.totalFlux)).toBeLessThan(1e-10);
+    expect(Math.abs(ev.averageAlignment)).toBeLessThan(1e-10);
+  });
+
+  test('flipping orientation negates total flux and normal alignment while preserving area', () => {
+    const surfaces: FluxSurfaceId[] = ['tilted-plane', 'paraboloid', 'hemisphere'];
+    const fields: FluxFieldId[] = ['angled-wind', 'radial', 'updraft'];
+
+    for (const s of surfaces) {
+      for (const f of fields) {
+        const pos = evaluateSurfaceFlux(
+          s,
+          f,
+          { tilt: 0.5, windAngleDeg: 30, orientation: 1 },
+          TEST_CAMERA,
+        );
+        const neg = evaluateSurfaceFlux(
+          s,
+          f,
+          { tilt: 0.5, windAngleDeg: 30, orientation: -1 },
+          TEST_CAMERA,
+        );
+        expect(pos.totalArea).toBeCloseTo(neg.totalArea, 10);
+        expect(pos.totalFlux).toBeCloseTo(-neg.totalFlux, 10);
+        expect(pos.averageAlignment).toBeCloseTo(-neg.averageAlignment, 10);
+      }
+    }
+  });
+
+  test('vertical updraft flux depends only on horizontal shadow disk area', () => {
+    const planeTilt0 = evaluateSurfaceFlux(
+      'tilted-plane',
+      'updraft',
+      { tilt: 0, windAngleDeg: 0, orientation: 1 },
+      TEST_CAMERA,
+    );
+    const planeTilt1 = evaluateSurfaceFlux(
+      'tilted-plane',
+      'updraft',
+      { tilt: 1.1, windAngleDeg: 0, orientation: 1 },
+      TEST_CAMERA,
+    );
+    expect(planeTilt0.totalFlux).toBeCloseTo(10.8, 8);
+    expect(planeTilt1.totalFlux).toBeCloseTo(10.8, 8);
+
+    const paraboloid = evaluateSurfaceFlux(
+      'paraboloid',
+      'updraft',
+      { tilt: 0, windAngleDeg: 0, orientation: 1 },
+      TEST_CAMERA,
+    );
+    expect(paraboloid.totalFlux).toBeCloseTo(1.2 * Math.PI * 4, 6);
+
+    const hemisphere = evaluateSurfaceFlux(
+      'hemisphere',
+      'updraft',
+      { tilt: 0, windAngleDeg: 0, orientation: 1 },
+      TEST_CAMERA,
+    );
+    expect(hemisphere.totalFlux).toBeCloseTo(1.2 * Math.PI * 1.8 * 1.8, 6);
+  });
+
+  test('hemisphere radial outflow matches exact 0.6*R * 2*pi*R^2', () => {
+    const R = 1.8;
+    const hemi = evaluateSurfaceFlux(
+      'hemisphere',
+      'radial',
+      { tilt: 0, windAngleDeg: 0, orientation: 1 },
+      TEST_CAMERA,
+    );
+    expect(hemi.totalArea).toBeCloseTo(2 * Math.PI * R * R, 6);
+    expect(hemi.totalFlux).toBeCloseTo(1.2 * Math.PI * R * R * R, 5);
+    expect(hemi.averageAlignment).toBeCloseTo(0.6 * R, 6);
+  });
+});

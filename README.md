@@ -11,7 +11,7 @@ The goal is **geometric and conceptual intuition**—letting students poke, drag
 ## Current State
 
 - **Full OpenStax Vol. 1–3 Catalog (`131` sections across `20` chapters):** Browseable by volume, search term, or status (`Live`, `Next Up`, `Planned`), with deep links to matching OpenStax pages.
-- **46 Playable Visualizations Covering 100% of Volume 1 (45/45 Sections) & Volume 2 Ch. 1–2 (16/16 Sections):** Complete interactive coverage across Limits, Derivatives, Applications of Derivatives, Integration, and Applications of Integration (with multi-exhibit sections on `§1.1`, `§2.1`, and `§6.4`), code-split via `React.lazy`.
+- **112 Playable Visualizations Covering 100% of Volumes 1, 2, & 3 (`131/131` Sections):** Complete interactive coverage across Limits, Derivatives, Integration, Differential Equations, Infinite Sequences & Series, Taylor Polynomials, Parametric & Polar Curves, 3D Vectors & Quadric Surfaces, Space Curves & TNB Motion, Multivariable Gradients & Lagrange Multipliers, Multiple Integration & Jacobians, Vector Calculus (Green's, Stokes', & Divergence Theorems), and Second-Order ODEs (with multi-exhibit sections on Vol. 1 `§1.1`, `§2.1`, `§6.4`, Vol. 2 `§2.4`, `§7.4`, and Vol. 3 `§1.4`), code-split via `React.lazy`.
 - **Dual-Theme Studio:** Warm editorial **Drafting Table** default with a first-class **Dark Studio** header toggle sharing synchronized semantic math tokens.
 
 ## Local Development
@@ -49,7 +49,7 @@ src/
     global.css              # Responsive layout and interactive canvas styles
   visualizations/
     registry.ts             # Maps visualizationId -> React.lazy component chunk
-    shared/                 # Shared SVG coordinate transform + adaptive PlotGrid
+    shared/                 # Shared SVG transform, adaptive PlotGrid, & 3D projection engine
     <topic>/                # Self-contained visualization + pure math + unit tests
   pages/
     HomePage.tsx            # Volume browser and section index

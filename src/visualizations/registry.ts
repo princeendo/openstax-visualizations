@@ -324,6 +324,468 @@ export const VISUALIZATION_REGISTRY: Record<string, VisualizationMeta> = {
       'Slide parameter t along x² − y² = 1 to sweep a hyperbolic sector of area t/2—and peel cosh(t) into its hanging catenary components.',
     component: lazy(() => import('./hyperbolic-functions')),
   },
+  'integration-by-parts': {
+    id: 'integration-by-parts',
+    title: 'Integration by Parts: Complementary Areas',
+    subtitle:
+      'Drag parameter t along (u(t), v(t)) and watch the uv rectangle split cleanly into ∫u dv + ∫v du.',
+    component: lazy(() => import('./integration-by-parts')),
+  },
+  'trigonometric-integrals': {
+    id: 'trigonometric-integrals',
+    title: 'Trigonometric Integrals: Power Reduction vs. Peeling',
+    subtitle:
+      'See why even powers oscillate around a positive average (half-angle) while odd powers peel off one factor for u-substitution.',
+    component: lazy(() => import('./trigonometric-integrals')),
+  },
+  'trig-substitution': {
+    id: 'trig-substitution',
+    title: 'Trigonometric Substitution & The Reference Triangle',
+    subtitle:
+      'Drag x on the integrand curve and watch the synced right triangle convert algebraic radicals into clean angle θ geometry.',
+    component: lazy(() => import('./trig-substitution')),
+  },
+  'partial-fractions': {
+    id: 'partial-fractions',
+    title: 'Partial Fractions: Pole Decomposition Lab',
+    subtitle:
+      'Tune residues A and B on two simple poles until A/(x−r₁) + B/(x−r₂) reconstructs the target rational curve height-for-height.',
+    component: lazy(() => import('./partial-fractions')),
+  },
+  'integration-strategies': {
+    id: 'integration-strategies',
+    title: 'Integration Strategy Spotlight',
+    subtitle:
+      'Compare look-alike integrands side-by-side and see why one small tweak flips a problem from u-sub to arctan, partial fractions, or parts.',
+    component: lazy(() => import('./integration-strategies')),
+  },
+  'numerical-integration': {
+    id: 'numerical-integration',
+    title: 'Numerical Integration: Midpoint, Trapezoid & Simpson',
+    subtitle:
+      "Watch Simpson's Rule replace flat tops and straight chords with osculating parabolas—crushing error at O(n⁻⁴).",
+    component: lazy(() => import('./numerical-integration')),
+  },
+  'improper-integrals': {
+    id: 'improper-integrals',
+    title: 'Improper Integrals: The p = 1 Knife-Edge',
+    subtitle:
+      'Slide exponent p across 1.0 for both infinite tails ∫₁^∞ x⁻ᵖ dx and vertical blow-ups ∫₀¹ x⁻ᵖ dx to see why convergence flips sides.',
+    component: lazy(() => import('./improper-integrals')),
+  },
+  'diff-eq-basics': {
+    id: 'diff-eq-basics',
+    title: 'Differential Equations: Slope Verification & Solution Families',
+    subtitle:
+      "Drag initial point (x₀, y₀) anywhere on the plane and watch y'(x₀) match F(x₀, y₀) tangent tick for tangent tick.",
+    component: lazy(() => import('./diff-eq-basics')),
+  },
+  'direction-fields-euler': {
+    id: 'direction-fields-euler',
+    title: "Direction Fields & Euler's Method",
+    subtitle:
+      'Drag initial point (x₀, y₀) and adjust Euler step size h to watch discrete tangent hops hug—or drift off—the true flow curve.',
+    component: lazy(() => import('./direction-fields-euler')),
+  },
+  'separable-equations': {
+    id: 'separable-equations',
+    title: 'Separable ODEs: Equilibria & Finite-Time Blow-Up',
+    subtitle:
+      "Drag initial height y₀ across equilibrium barriers where dy/dx = 0—and see why y' = k y² escapes to infinity in finite time.",
+    component: lazy(() => import('./separable-equations')),
+  },
+  'logistic-equation': {
+    id: 'logistic-equation',
+    title: 'The Logistic Equation & Phase Line',
+    subtitle:
+      'Connect the phase parabola dy/dt = r·y(1 − y/K) on the left to S-curves on the right—and see why growth peaks at K/2.',
+    component: lazy(() => import('./logistic-equation')),
+  },
+  'first-order-linear': {
+    id: 'first-order-linear',
+    title: 'First-Order Linear ODEs: Transient + Steady State',
+    subtitle:
+      'Watch every initial value y₀ shed its transient C·e^(−at) and funnel onto the single particular forcing response.',
+    component: lazy(() => import('./first-order-linear')),
+  },
+  'sequences-convergence': {
+    id: 'sequences-convergence',
+    title: 'Sequences & The ε-Tail Corridor',
+    subtitle:
+      'Tighten the horizontal ε-band around limit L and find threshold N beyond which every discrete term (n, aₙ) lives inside the band.',
+    component: lazy(() => import('./sequences-convergence')),
+  },
+  'infinite-series-partials': {
+    id: 'infinite-series-partials',
+    title: 'Infinite Series: Terms aₙ vs. Partial Sums S_N',
+    subtitle:
+      'Compare term size aₙ against running partial sums S_N—tile a unit square for geometric series, watch telescoping cancel, and see harmonic diverge.',
+    component: lazy(() => import('./infinite-series-partials')),
+  },
+  'divergence-integral-tests': {
+    id: 'divergence-integral-tests',
+    title: 'Divergence & Integral Tests: Staircase Sandwich',
+    subtitle:
+      'Slide rectangles left vs. right against ∫₁ᴺ x⁻ᵖ dx to trap the p-series sum between exact integrals—and spot non-zero tails.',
+    component: lazy(() => import('./divergence-integral-tests')),
+  },
+  'comparison-tests': {
+    id: 'comparison-tests',
+    title: 'Direct & Limit Comparison Tests',
+    subtitle:
+      'Trap target terms aₙ beneath a convergent benchmark bₙ—or use Limit Comparison when Direct Comparison points the wrong way.',
+    component: lazy(() => import('./comparison-tests')),
+  },
+  'alternating-series': {
+    id: 'alternating-series',
+    title: 'Alternating Series & Ping-Pong Error Bounds',
+    subtitle:
+      'Watch partial sums hop left and right by shrinking steps bₙ, trapping the true infinite sum inside [S₂ₖ, S₂ₖ₋₁].',
+    component: lazy(() => import('./alternating-series')),
+  },
+  'ratio-root-tests': {
+    id: 'ratio-root-tests',
+    title: 'Ratio & Root Tests: The L = 1 Threshold',
+    subtitle:
+      'Plot |a_{n+1}/aₙ| and |aₙ|^(1/n) across n against the horizontal L = 1 line to see why factorials beat exponentials while p-series hit L = 1.',
+    component: lazy(() => import('./ratio-root-tests')),
+  },
+  'power-series-convergence': {
+    id: 'power-series-convergence',
+    title: 'Power Series & Interval of Convergence',
+    subtitle:
+      'Increase polynomial degree N while dragging x across the interval (a − R, a + R) to see convergence inside, divergence outside, and boundary drama.',
+    component: lazy(() => import('./power-series-convergence')),
+  },
+  'power-series-operations': {
+    id: 'power-series-operations',
+    title: 'Term-by-Term Power Series Operations',
+    subtitle:
+      'Start from 1/(1−x) = ∑ xⁿ and watch substitution, differentiation, and integration generate arctan(x), ln(1−x), and 1/(1−x)².',
+    component: lazy(() => import('./power-series-operations')),
+  },
+  'taylor-polynomials': {
+    id: 'taylor-polynomials',
+    title: 'Taylor & Maclaurin Polynomial Approximations',
+    subtitle:
+      'Add one derivative-matched term at a time (degree 0 → 11) and drag the expansion center a to watch Tₙ(x) hug the curve.',
+    component: lazy(() => import('./taylor-polynomials')),
+  },
+  'working-with-taylor-series': {
+    id: 'working-with-taylor-series',
+    title: 'Taylor Remainder & Non-Elementary Integrals',
+    subtitle:
+      'Design a polynomial meeting a target tolerance ε on [−M, M], or integrate e^(−t²) and sin(t)/t where no elementary antiderivative exists.',
+    component: lazy(() => import('./working-with-taylor-series')),
+  },
+  'parametric-curves': {
+    id: 'parametric-curves',
+    title: 'Parametric Curves: Motion & Lissajous Painter',
+    subtitle:
+      'Scrub time t to watch x(t) and y(t) trace a 2D trajectory simultaneously—turning simple waves into loops, cycloids, and Lissajous knots.',
+    component: lazy(() => import('./parametric-curves')),
+  },
+  'parametric-calculus': {
+    id: 'parametric-calculus',
+    title: 'Calculus of Parametric Curves: Velocity & Tangents',
+    subtitle:
+      'Watch velocity components (dx/dt, dy/dt) flip sign along loops and astroids—spotting horizontal tangents (dy/dt = 0) vs. vertical tangents (dx/dt = 0).',
+    component: lazy(() => import('./parametric-calculus')),
+  },
+  'polar-coordinates': {
+    id: 'polar-coordinates',
+    title: 'Polar Coordinates: Cartesian Wave to Polar Spoke',
+    subtitle:
+      'Watch r(θ) on the left paint a rose, cardioid, or limaçon on the right—and see negative r reflect backward across the origin.',
+    component: lazy(() => import('./polar-coordinates')),
+  },
+  'polar-area-wedges': {
+    id: 'polar-area-wedges',
+    title: 'Polar Area: Sweeping Pie Wedges ½ r² dθ',
+    subtitle:
+      'Tile a cardioid, rose petal, or inner loop with circular sectors of area ½ r(θ)² Δθ instead of rectangular strips.',
+    component: lazy(() => import('./polar-area-wedges')),
+  },
+  'polar-arc-length': {
+    id: 'polar-arc-length',
+    title: 'Polar Arc Length: Radial + Angular Decomposition',
+    subtitle:
+      'Zoom into a tiny step along a polar curve to see ds split orthogonally into radial stretch dr and angular swing r·dθ.',
+    component: lazy(() => import('./polar-arc-length')),
+  },
+  'conic-sections': {
+    id: 'conic-sections',
+    title: 'Conic Sections: Eccentricity & Focus-Directrix Lab',
+    subtitle:
+      'Slide eccentricity e from 0 to 2 to watch a circle morph seamlessly into an ellipse, parabola (e = 1), and hyperbola while PF/PD = e.',
+    component: lazy(() => import('./conic-sections')),
+  },
+  'vectors-2d': {
+    id: 'vectors-2d',
+    title: '2D Vectors: Tip-to-Tail, Parallelogram & Unit Scaling',
+    subtitle:
+      'Drag vector heads u and v directly on the plane to see addition, subtraction, and scalar stretch geometrically.',
+    component: lazy(() => import('./vectors-2d')),
+  },
+  'vectors-3d': {
+    id: 'vectors-3d',
+    title: '3D Vectors, Coordinate Box & Sphere of Radius r',
+    subtitle:
+      'Orbit in 3D as x, y, z assemble a rectangular prism whose space diagonal √(x²+y²+z²) builds via two Pythagoras steps.',
+    component: lazy(() => import('./vectors-3d')),
+  },
+  'dot-product-projection': {
+    id: 'dot-product-projection',
+    title: 'Dot Product & Orthogonal Shadow Projection',
+    subtitle:
+      'Swing v past 90° from u to watch its orthogonal shadow shrink through zero and flip negative.',
+    component: lazy(() => import('./dot-product-projection')),
+  },
+  'cross-product-area': {
+    id: 'cross-product-area',
+    title: 'Cross Product: Oriented Area & Right-Hand Normal',
+    subtitle:
+      'Adjust u and v in 3D and swap their order to see |u × v| match parallelogram area while the normal flips sign.',
+    component: lazy(() => import('./cross-product-area')),
+  },
+  'lines-planes-3d': {
+    id: 'lines-planes-3d',
+    title: 'Lines, Planes & Normal Vectors in Space',
+    subtitle:
+      'Pivot normal n to tilt a plane in 3D, slide t along a line to pierce it, and drop the perpendicular distance to a point.',
+    component: lazy(() => import('./lines-planes-3d')),
+  },
+  'quadric-surfaces': {
+    id: 'quadric-surfaces',
+    title: 'Quadric Surfaces & Trace Cross-Sections',
+    subtitle:
+      'Orbit all six canonical quadric surfaces and slide a horizontal or vertical cutting plane to reveal their conic traces.',
+    component: lazy(() => import('./quadric-surfaces')),
+  },
+  'cylindrical-spherical-coords': {
+    id: 'cylindrical-spherical-coords',
+    title: 'Cylindrical (r, θ, z) vs. Spherical (ρ, θ, φ) Coordinates',
+    subtitle:
+      'Move a single point P in 3D space and toggle coordinate cages to see how cylinders and spheres address the same location.',
+    component: lazy(() => import('./cylindrical-spherical-coords')),
+  },
+  'space-curves-3d': {
+    id: 'space-curves-3d',
+    title: 'Space Curves & Coordinate-Plane Shadows',
+    subtitle:
+      'Trace a 3D space curve r(t) while projecting its shadows onto the floor (xy) and walls (xz, yz) to see 1D harmonics weave into 3D.',
+    component: lazy(() => import('./space-curves-3d')),
+  },
+  'vector-func-calculus': {
+    id: 'vector-func-calculus',
+    title: 'Calculus of Vector-Valued Functions: Secant Chord → Tangent',
+    subtitle:
+      "Shrink Δt toward 0 along a space curve and watch the scaled chord (r(t+Δt) − r(t))/Δt align with velocity r'(t).",
+    component: lazy(() => import('./vector-func-calculus')),
+  },
+  'curvature-osculating': {
+    id: 'curvature-osculating',
+    title: 'Arc Length & Curvature: The Osculating Circle',
+    subtitle:
+      'Slide along curves to feel tight bends shrink the kissing osculating circle radius R = 1/κ while straight stretches send R → ∞.',
+    component: lazy(() => import('./curvature-osculating')),
+  },
+  'motion-tnb-frame': {
+    id: 'motion-tnb-frame',
+    title: 'Motion in Space: Tangential vs. Normal Acceleration',
+    subtitle:
+      'Watch a moving particle split total acceleration a into speed-changing a_T T and path-bending a_N N inside its Frenet TNB frame.',
+    component: lazy(() => import('./motion-tnb-frame')),
+  },
+  'multivariable-surfaces-contours': {
+    id: 'multivariable-surfaces-contours',
+    title: 'Surfaces z = f(x, y) & Topographic Level Curves',
+    subtitle:
+      'Sweep a horizontal plane z = c through a 3D terrain and watch its intersection slice light up live on the 2D contour map.',
+    component: lazy(() => import('./multivariable-surfaces-contours')),
+  },
+  'multivariable-limits-paths': {
+    id: 'multivariable-limits-paths',
+    title: '2D Limits: Why Path-Dependence Breaks a Limit',
+    subtitle:
+      "Approach the origin along rays y = mx or parabolas y = kx² to discover why matching along every straight line still isn't enough.",
+    component: lazy(() => import('./multivariable-limits-paths')),
+  },
+  'partial-derivatives-slices': {
+    id: 'partial-derivatives-slices',
+    title: 'Partial Derivatives as Freeze-Frame Slope Slices',
+    subtitle:
+      'Freeze y = y₀ to slice a 3D surface lengthwise and measure f_x, or freeze x = x₀ to slice sideways for f_y.',
+    component: lazy(() => import('./partial-derivatives-slices')),
+  },
+  'tangent-plane-approx': {
+    id: 'tangent-plane-approx',
+    title: 'Tangent Planes & Linear Approximation dz vs. Δz',
+    subtitle:
+      'Compare exact surface jump Δz against tangent-plane prediction dz = f_x Δx + f_y Δy, then zoom in until curvature melts away.',
+    component: lazy(() => import('./tangent-plane-approx')),
+  },
+  'multivariable-chain-rule': {
+    id: 'multivariable-chain-rule',
+    title: 'Multivariable Chain Rule Along a Moving Path',
+    subtitle:
+      'Scrub parameter t along a path (x(t), y(t)) crossing level contours and split dz/dt into x-channel and y-channel contributions.',
+    component: lazy(() => import('./multivariable-chain-rule')),
+  },
+  'directional-derivative-gradient': {
+    id: 'directional-derivative-gradient',
+    title: 'Directional Derivatives & Steepest Ascent (Gradient)',
+    subtitle:
+      'Spin your compass heading u on the 2D contour map to slice the 3D terrain and feel why ∇f points straight up the steepest grade.',
+    component: lazy(() => import('./directional-derivative-gradient')),
+  },
+  'multivariable-extrema-saddle': {
+    id: 'multivariable-extrema-saddle',
+    title: 'Local Extrema, Saddle Points & Second Derivative Test D',
+    subtitle:
+      'Inspect curvature along two axes and watch how D = f_xx f_yy − f_xy² classifies bowls, domes, and saddle passes.',
+    component: lazy(() => import('./multivariable-extrema-saddle')),
+  },
+  'lagrange-multipliers': {
+    id: 'lagrange-multipliers',
+    title: 'Lagrange Multipliers: Tangent Contours & Collinear Gradients',
+    subtitle:
+      'Slide point P directly along a constraint curve g(x,y) = k until level contours kiss the path tangentially and ∇f = λ∇g.',
+    component: lazy(() => import('./lagrange-multipliers')),
+  },
+  'double-integral-rect': {
+    id: 'double-integral-rect',
+    title: 'Double Integrals & Fubini Riemann Volume Boxes',
+    subtitle:
+      "Subdivide a rectangle into m × n pillars under z = f(x,y) and slice along x vs. y to feel Fubini's iterated equality.",
+    component: lazy(() => import('./double-integral-rect')),
+  },
+  'double-integral-general': {
+    id: 'double-integral-general',
+    title: 'General Regions D: Flipping dy dx ↔ dx dy',
+    subtitle:
+      'Toggle Type I (vertical) and Type II (horizontal) scan strips across the same region D to see the bounds invert while the area/integral holds.',
+    component: lazy(() => import('./double-integral-general')),
+  },
+  'double-integral-polar': {
+    id: 'double-integral-polar',
+    title: 'Polar Double Integrals: Why dA = r dr dθ',
+    subtitle:
+      'Drag a polar sector patch radially outward to watch outer arcs stretch proportional to r—explaining the extra factor r in r dr dθ.',
+    component: lazy(() => import('./double-integral-polar')),
+  },
+  'triple-integral-box': {
+    id: 'triple-integral-box',
+    title: 'Triple Integrals: Slicing 3D Solids Into Slabs & Pillars',
+    subtitle:
+      'Peel a 3D tetrahedron, box, or parabolic dome with a movable z-slab and y-rib to watch nested bounds trace 3D → 2D → 1D.',
+    component: lazy(() => import('./triple-integral-box')),
+  },
+  'triple-integral-cyl-sph': {
+    id: 'triple-integral-cyl-sph',
+    title: '3D Volume Elements: Cylindrical vs. Spherical Voxels',
+    subtitle:
+      'Slide (r, θ, z) or (ρ, θ, φ) and watch why cylindrical voxels scale by r while spherical voxels pinch as ρ² sin φ.',
+    component: lazy(() => import('./triple-integral-cyl-sph')),
+  },
+  'center-of-mass-3d': {
+    id: 'center-of-mass-3d',
+    title: 'Lamina Centers of Mass & Moments of Inertia',
+    subtitle:
+      'Tilt the variable density ρ(x,y) across triangles, semicircles, and L-plates to pull the balance point (x̄, ȳ) and shift inertia.',
+    component: lazy(() => import('./center-of-mass-3d')),
+  },
+  'jacobian-change-of-vars': {
+    id: 'jacobian-change-of-vars',
+    title: 'Change of Variables & The Jacobian Area Stretch',
+    subtitle:
+      'Move a unit-grid square on the (u, v) plane and watch T(u, v) shear, rotate, and scale it into a parallelogram of area |det J|.',
+    component: lazy(() => import('./jacobian-change-of-vars')),
+  },
+  'vector-fields-flow': {
+    id: 'vector-fields-flow',
+    title: '2D Vector Fields & Interactive Flowline Tracers',
+    subtitle:
+      'Click anywhere in a vector field to release tracer particles riding F(x, y) and reveal sources, vortices, saddles, and gradients.',
+    component: lazy(() => import('./vector-fields-flow')),
+  },
+  'line-integrals-work': {
+    id: 'line-integrals-work',
+    title: 'Line Integrals ∫ F · dr as Cumulative Tailwind vs. Headwind',
+    subtitle:
+      'Shape a path C from A to B through a force field and watch where F helps (F·T > 0) versus fights (F·T < 0) motion.',
+    component: lazy(() => import('./line-integrals-work')),
+  },
+  'conservative-fields-potential': {
+    id: 'conservative-fields-potential',
+    title: 'Conservative Fields: Path Independence & Potential φ(B) − φ(A)',
+    subtitle:
+      'Bend two competing paths between A and B: work stays locked at φ(B) − φ(A) in conservative fields, but diverges in a vortex.',
+    component: lazy(() => import('./conservative-fields-potential')),
+  },
+  'greens-theorem-circulation': {
+    id: 'greens-theorem-circulation',
+    title: "Green's Theorem: Canceling Interior Loops → Boundary Circulation",
+    subtitle:
+      'Subdivide a region into N × N counter-clockwise micro-cells and watch shared interior edges cancel pair-for-pair until only ∂D remains.',
+    component: lazy(() => import('./greens-theorem-circulation')),
+  },
+  'divergence-curl-probe': {
+    id: 'divergence-curl-probe',
+    title: 'Divergence & Curl Interactive Probe Lab',
+    subtitle:
+      'Drag a tiny ring and spinning paddlewheel across sources, sinks, vortices, and shear flows to measure local outflow and spin.',
+    component: lazy(() => import('./divergence-curl-probe')),
+  },
+  'surface-integrals-flux': {
+    id: 'surface-integrals-flux',
+    title: 'Surface Integrals & Oriented Flux Across 3D Surfaces',
+    subtitle:
+      'Tilt wind F or curve a 3D surface patch and inspect every normal n · F tile to see how alignment drives total flux.',
+    component: lazy(() => import('./surface-integrals-flux')),
+  },
+  'stokes-theorem-curl-loop': {
+    id: 'stokes-theorem-curl-loop',
+    title: "Stokes' Theorem: Morph the Dome, Keep the Boundary Fixed",
+    subtitle:
+      'Inflate a flat disk into a tall dome above a fixed boundary loop C and watch ∬ (curl F)·dS stay locked to ∮ F·dr.',
+    component: lazy(() => import('./stokes-theorem-curl-loop')),
+  },
+  'divergence-theorem-flux': {
+    id: 'divergence-theorem-flux',
+    title: 'Divergence Theorem: Boundary Shell Flux = Interior Source Sum',
+    subtitle:
+      'Expand a closed 3D cube or sphere inside a vector field and watch net outward shell flux match the volume integral of div F.',
+    component: lazy(() => import('./divergence-theorem-flux')),
+  },
+  'second-order-homogeneous': {
+    id: 'second-order-homogeneous',
+    title: 'Second-Order Homogeneous ODEs & Characteristic Root Plane',
+    subtitle:
+      'Drag damping b from 0 upward and watch roots collide at critical damping b² = 4ac before splitting into underdamped spirals.',
+    component: lazy(() => import('./second-order-homogeneous')),
+  },
+  'nonhomogeneous-resonance': {
+    id: 'nonhomogeneous-resonance',
+    title: 'Forced Oscillations, Beats & Resonance Blow-Up',
+    subtitle:
+      'Sweep driving frequency ω toward natural frequency ω₀ to trigger rhythmic beats and unbounded resonance growth when damping vanishes.',
+    component: lazy(() => import('./nonhomogeneous-resonance')),
+  },
+  'harmonic-oscillator-apps': {
+    id: 'harmonic-oscillator-apps',
+    title: 'Spring-Mass-Damper Lab & Phase Portrait (x, v)',
+    subtitle:
+      'Pull mass m, spring k, and dashpot c while watching a live mechanical rig sync with displacement x(t) and its phase spiral.',
+    component: lazy(() => import('./harmonic-oscillator-apps')),
+  },
+  'series-solutions-ode': {
+    id: 'series-solutions-ode',
+    title: 'Power Series Solutions of ODEs: Recurrence Lock-On',
+    subtitle:
+      'Step degree N upward to watch coefficient recurrence a_{n+2} build Airy waves and oscillators polynomial-term by polynomial-term.',
+    component: lazy(() => import('./series-solutions-ode')),
+  },
 };
 
 export function getVisualization(id: string | undefined): VisualizationMeta | undefined {

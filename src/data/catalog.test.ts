@@ -13,8 +13,9 @@ describe('OpenStax Calculus catalog', () => {
     expect(stats.volumes).toBe(3);
     expect(stats.chapters).toBe(20);
     expect(stats.sections).toBe(131);
-    expect(stats.interactive).toBe(61);
-    expect(stats.totalVisualizations).toBe(46);
+    expect(stats.interactive).toBe(131);
+    expect(stats.stub).toBe(0);
+    expect(stats.totalVisualizations).toBe(112);
   });
 
   test('has unique section slugs per volume and valid visualization IDs', () => {

@@ -39,5 +39,12 @@ This document records significant architectural and project decisions. It is aut
 - **Decision:** Keep initial dependencies limited to React, React DOM, and KaTeX, deferring `three` (`@types/three`) until a Calculus Volume 3 3D module is built.
 - **Context:** The initial milestone focuses on the catalog, dual-theme studio setup, and 2D Secant → Tangent & Local Linearity visualization.
 - **Rationale:** Matches maintainer preference to add heavyweight dependencies only when an immediate use case requires them, keeping initial bundles fast and clean.
-- **Consequences:** 3D dependencies will be added cleanly alongside the first multivariable/vector visualization.
+- **Consequences:** 3D dependencies will be added cleanly alongside the first multivariable/vector visualization (superseded by ADR-005).
 - **Alternatives considered:** Pre-installing Three.js and React Three Fiber in the empty scaffold.
+
+### 2026-12-01: ADR-005 — Zero-dependency 3D SVG projection engine for Volume 3
+- **Decision:** Build Calculus Volume 3's interactive 3D visualizations using a shared zero-dependency right-handed Z-up 3D SVG projection utility suite (`src/visualizations/shared/projection3d.ts`, `Axes3D.tsx`, and `useOrbitCamera.ts`), superseding ADR-004's expectation to add `three`.
+- **Context:** Volume 3 adds ~38 new sections spanning 3D vectors, quadric surfaces, space curves, surfaces $z = f(x,y)$, multiple integrals, and vector calculus—many requiring synced dual-pane 3D + 2D SVG views inside Dual-Theme Studio (`drafting` and `chalkboard`).
+- **Rationale:** A lightweight painter's-algorithm SVG projector inherits semantic `--math-*` CSS custom properties automatically on theme switch, avoids WebGL context exhaustion across 131 section routes, combines seamlessly with 2D contour/slice subplots inside one responsive SVG `viewBox`, and keeps every lazy visualization chunk small (~15–20 kB).
+- **Consequences:** Visualization modules use `project3D`, `sampleParametricSurface`, `sampleHeightSurface`, `Axes3D`, and `useOrbitCamera` instead of WebGL; `three` remains an optional future choice only if high-polygon shaded meshes or custom WebGL shaders are later requested.
+- **Alternatives considered:** Installing `three` and managing dual WebGL + CSS theme synchronization across 25+ 3D scenes.
