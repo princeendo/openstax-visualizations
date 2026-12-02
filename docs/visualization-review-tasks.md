@@ -14,6 +14,8 @@ Follow-on work from the December 1, 2026 review of the 112 exhibits across 131 s
 
 ## Shared interface and teaching tasks
 
+The [method-choice activity briefs](method-choice-activities.md) give worked examples and fresh problems for the optional “How would you start?” activities.
+
 - [ ] **Reflow narrow-screen plots.** Stack the linked views in Multivariable Limits and wrap the angle landmarks in Polar Coordinates. In a 390-pixel browser window, the former rendered some plot text at 3.6 CSS pixels, and the latter needed 417 pixels of document width with 375 available. Check that a student can read the path limit and reach 2π without horizontal scrolling in both themes.
 - [ ] **Move discovery answers behind a reveal.** Start with Product Rule. Ask which piece vanishes fastest, let the student shrink Δx, then identify the corner term. Give instructors immediate access to the explanation.
 - [ ] **Label essential controls and support keyboard exploration.** Name both Integration by Parts sliders and the Secant to Tangent zoom slider. Give pointer-driven orbit scenes keyboard-accessible front, side and top views. Check the browser accessibility tree and complete the selected experiment with the keyboard.

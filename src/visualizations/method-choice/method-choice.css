@@ -1,0 +1,123 @@
+.method-choice {
+  margin-block: 1rem;
+  padding: 1rem;
+}
+
+.method-choice summary {
+  width: fit-content;
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.method-choice-body,
+.method-trial:not([hidden]) {
+  display: grid;
+  gap: .9rem;
+}
+
+.method-choice-body {
+  padding-block-start: 1rem;
+}
+
+.method-trial h3,
+.method-attempt p,
+.method-reasoning p {
+  margin: 0;
+}
+
+.method-trial h3 {
+  font-size: 1.1rem;
+  line-height: 1.55;
+}
+
+.method-feedback {
+  display: grid;
+  gap: .5rem;
+}
+
+.method-feedback:empty {
+  display: none;
+}
+
+.method-attempt,
+.method-reasoning {
+  padding: .7rem .9rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  overflow-wrap: anywhere;
+}
+
+.method-attempt[data-current="true"] {
+  border-inline-start: .22rem solid var(--accent);
+}
+
+.method-attempt p,
+.method-reasoning p {
+  margin-block-start: .25rem;
+}
+
+.method-trial .btn {
+  min-height: 2.75rem;
+  max-width: 100%;
+  white-space: normal;
+  text-align: start;
+}
+
+.method-preview {
+  min-width: 0;
+  width: min(100%, 27rem);
+  margin: 0;
+}
+
+.method-preview svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: var(--math-canvas-bg);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+}
+
+.method-preview [data-choice] {
+  cursor: pointer;
+}
+
+.method-preview figcaption {
+  margin-block-start: .3rem;
+  color: var(--text-secondary);
+}
+
+.method-parameter {
+  display: grid;
+  gap: .35rem;
+  margin-block-start: .5rem;
+}
+
+.method-note {
+  display: grid;
+  gap: .35rem;
+}
+
+.method-note textarea,
+.method-parameter select {
+  width: 100%;
+  padding: .55rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font: inherit;
+}
+
+.method-note textarea {
+  resize: vertical;
+}
+
+.method-parameter select {
+  min-height: 2.75rem;
+}
+
+.method-choice-body > .preset-pills .btn,
+.method-preview .range-slider {
+  min-height: 2.75rem;
+}

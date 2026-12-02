@@ -2,6 +2,8 @@ import { Suspense, useEffect, useState } from 'react';
 import { findSection, openStaxSectionUrl } from '../data/catalog';
 import { Link } from '../lib/router';
 import { getVisualizations } from '../visualizations/registry';
+import { SectionMethodChoice } from '../visualizations/method-choice/SectionMethodChoice';
+import { sectionActivity } from '../visualizations/method-choice/section-activity';
 
 interface SectionPageProps {
   volumeSlug: string;
@@ -81,6 +83,10 @@ export function SectionPage({ volumeSlug, sectionSlug }: SectionPageProps) {
           </a>
         </div>
       </section>
+
+      {section.status === 'interactive' && (
+        <SectionMethodChoice location={sectionActivity(volume, section)} />
+      )}
 
       {exhibits.length > 1 && (
         <div className="exhibit-tabs" role="tablist" aria-label="Section visualizations">

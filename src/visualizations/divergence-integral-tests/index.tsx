@@ -1,5 +1,6 @@
 import { useId, useMemo, useRef, useState } from 'react';
 import { MathTex } from '../../components/MathTex';
+import { SeriesChoice } from './SeriesChoice';
 import { PlotGrid } from '../shared/PlotGrid';
 import { buildPolylinePath, clamp, createPlotTransform, formatNum } from '../shared/plot';
 import {
@@ -59,7 +60,7 @@ const DISCOVERY_PROMPTS: DiscoveryPrompt[] = [
   },
 ];
 
-export function DivergenceIntegralTestsViz() {
+function StaircaseExplorer() {
   const [preset, setPreset] = useState<IntegralTestPresetId>('p-series');
   const [p, setP] = useState<number>(1.5);
   const [n, setN] = useState<number>(8);
@@ -668,6 +669,15 @@ export function DivergenceIntegralTestsViz() {
         </div>
       </aside>
     </div>
+  );
+}
+
+export function DivergenceIntegralTestsViz() {
+  return (
+    <>
+      <SeriesChoice />
+      <StaircaseExplorer />
+    </>
   );
 }
 
