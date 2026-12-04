@@ -19,7 +19,7 @@ Use `bun` locally (`--bun` runs package binaries under Bun's runtime even when s
 - Prioritize direct manipulation on the canvas and conceptual "aha!" intuition over calculator-style input forms.
 - Keep semantic math design tokens (`--math-curve`, `--math-secant`, `--math-tangent`, `--math-area`, `--math-handle-*`, etc.) synchronized across all themes in `src/styles/themes.css`.
 - Store each visualization module in its own directory under `src/visualizations/<topic>/` and register it in `src/visualizations/registry.ts` so overlapping OpenStax sections across volumes share one implementation.
-- Do not automatically create Git commits or push to `origin` unless the maintainer explicitly asks.
+- Commit and push completed, validated work to `origin` as needed, unless the maintainer directs otherwise.
 
 <!-- BEGIN AGENT PROFILE BOOTSTRAP -->
 <!-- SOURCE SHA256: d5a06d5c885fcd56aa5e3fed2e790cbb82b0e67ccdbb8f47e2c470763e7c8825 -->

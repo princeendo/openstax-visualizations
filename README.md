@@ -82,3 +82,12 @@ calc.example.com {
 
 - Code in this repository is licensed under the [MIT License](LICENSE).
 - Textbook structure and section references align with OpenStax *Calculus Volumes 1–3* (CC BY 4.0).
+
+## GitHub Pages Hosting
+
+The GitHub Actions workflow builds the site for `/openstax-visualizations/` and
+publishes `dist/` to GitHub Pages on pushes to `main`. In repository Settings →
+Pages, set the deployment source to **GitHub Actions**. The workflow creates
+an entry point for each catalog route so direct links and refreshes work on
+GitHub Pages. For a different repository name or a custom domain, update the
+`--base` argument in `.github/workflows/pages.yml`.

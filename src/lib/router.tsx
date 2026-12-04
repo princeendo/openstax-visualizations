@@ -24,18 +24,24 @@ interface RouterContextValue {
 
 const RouterContext = createContext<RouterContextValue | null>(null);
 
+const basePath = (import.meta.env.BASE_URL ?? '/').replace(/\/$/, '');
+const appPath = (path: string) => basePath && (path === basePath || path.startsWith(`${basePath}/`))
+  ? path.slice(basePath.length) || '/'
+  : path;
+const sitePath = (path: string) => `${basePath}${path}`;
+
 export function RouterProvider({ children }: { children: ReactNode }) {
-  const [pathname, setPathname] = useState<string>(() => window.location.pathname || '/');
+  const [pathname, setPathname] = useState<string>(() => appPath(window.location.pathname || '/'));
 
   useEffect(() => {
-    const onPopState = () => setPathname(window.location.pathname || '/');
+    const onPopState = () => setPathname(appPath(window.location.pathname || '/'));
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
   const navigate = (to: string) => {
-    if (to === window.location.pathname) return;
-    window.history.pushState({}, '', to);
+    if (to === appPath(window.location.pathname)) return;
+    window.history.pushState({}, '', sitePath(to));
     setPathname(to);
     window.scrollTo({ top: 0, behavior: 'auto' });
   };
@@ -66,7 +72,7 @@ export function Link({ to, onClick, children, ...rest }: LinkProps) {
 
   return (
     <a
-      href={to}
+      href={sitePath(to)}
       onClick={(event) => {
         onClick?.(event);
         if (
