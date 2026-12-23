@@ -1,78 +1,61 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  INVERSE_PRESETS,
-  INVERSE_VIEWPORT,
-  evaluateInversePair,
-  getInversePreset,
-  sampleInversePairCurves,
-} from './math';
+import { PRESETS, SPAN, clipToSheet, closestInput, readTangent, unitSteps } from './math';
+
+const preset = (id: string) => PRESETS.find((p) => p.id === id)!;
 
 describe('inverse-derivative-reciprocal math', () => {
-  test('viewport preserves 1:1 world aspect ratio and encloses [-3.5, 4.5] x [-3.0, 4.0]', () => {
-    const xPerPx = (INVERSE_VIEWPORT.xMax - INVERSE_VIEWPORT.xMin) / 800;
-    const yPerPx = (INVERSE_VIEWPORT.yMax - INVERSE_VIEWPORT.yMin) / 550;
-    expect(xPerPx).toBeCloseTo(yPerPx, 10);
-    expect(INVERSE_VIEWPORT.xMin).toBeLessThanOrEqual(-3.5);
-    expect(INVERSE_VIEWPORT.xMax).toBeGreaterThanOrEqual(4.5);
-    expect(INVERSE_VIEWPORT.yMin).toBeLessThanOrEqual(-3.0);
-    expect(INVERSE_VIEWPORT.yMax).toBeGreaterThanOrEqual(4.0);
+  test('the second reading is the slope of the inverse, measured on the inverse itself', () => {
+    const inverses = { square: Math.sqrt, sine: Math.asin, cosine: Math.acos };
+    for (const [id, inverse] of Object.entries(inverses)) {
+      const p = preset(id);
+      const { b, across } = readTangent(p, p.aMin + 0.4 * (p.aMax - p.aMin));
+      const h = 1e-5;
+      expect(across!).toBeCloseTo((inverse(b + h) - inverse(b - h)) / (2 * h), 5);
+    }
   });
 
-  test('fInv inverts f accurately across all presets', () => {
-    for (const preset of INVERSE_PRESETS) {
-      for (let i = 0; i <= 8; i += 1) {
-        const a = preset.aMin + ((preset.aMax - preset.aMin) * i) / 8;
-        const b = preset.f(a);
-        expect(preset.fInv(b)).toBeCloseTo(a, 9);
+  test('stated slopes match the curves', () => {
+    for (const p of PRESETS) {
+      const a = p.aMin + 0.7 * (p.aMax - p.aMin);
+      expect(p.slope(a)).toBeCloseTo((p.f(a + 1e-5) - p.f(a - 1e-5)) / 2e-5, 6);
+    }
+  });
+
+  test('a level tangent has no second reading', () => {
+    for (const p of PRESETS) if (p.level !== undefined) expect(readTangent(p, p.level)).toMatchObject({ rise: 0, across: null });
+  });
+
+  test('P and the reading one unit to the right always fit on the sheet', () => {
+    for (const p of PRESETS)
+      for (let i = 0; i <= 20; i += 1) {
+        const a = p.aMin + ((p.aMax - p.aMin) * i) / 20;
+        const { b, rise } = readTangent(p, a);
+        for (const v of [a, a + 1, b, b + 1, b + rise]) {
+          expect(v).toBeGreaterThanOrEqual(p.lo);
+          expect(v).toBeLessThanOrEqual(p.lo + SPAN);
+        }
       }
-    }
   });
 
-  test('slope product f\'(a) * (f^-1)\'(b) equals 1 and triangle swaps rise/run', () => {
-    const cases: Array<{ id: 'cubic' | 'exp' | 'sqrt'; a: number }> = [
-      { id: 'cubic', a: 1.45 },
-      { id: 'cubic', a: 0 },
-      { id: 'exp', a: 0.8 },
-      { id: 'sqrt', a: 1.3 },
-    ];
-
-    for (const c of cases) {
-      const ev = evaluateInversePair(c.id, c.a);
-      expect(ev.slopeInv).not.toBeNull();
-      expect(ev.slopeF * (ev.slopeInv as number)).toBeCloseTo(1, 10);
-      expect(ev.dxInv).toBeCloseTo(ev.dyF, 10);
-      expect(ev.dyInv).toBeCloseTo(ev.dxF, 10);
-    }
+  test('unit steps climb from P to the wall reading, and only for whole slopes above 1', () => {
+    const steps = unitSteps(1.5, 2.25, 3);
+    expect(steps).toHaveLength(6);
+    expect(steps[0]).toEqual([1.5, 2.25, 1.5, 3.25]);
+    expect(steps[5][2]).toBeCloseTo(2.5, 9);
+    expect(steps[5][3]).toBeCloseTo(5.25, 9);
+    for (const rise of [-2, 0.5, 1, 2.5]) expect(unitSteps(0, 0, rise)).toEqual([]);
   });
 
-  test('horizontal tangent at x = 0 on x^2 maps to vertical tangent on sqrt(x)', () => {
-    const ev = evaluateInversePair('sqrt', 0);
-    expect(ev.b).toBe(0);
-    expect(ev.slopeF).toBe(0);
-    expect(ev.slopeInv).toBeNull();
-    expect(ev.dyF).toBe(0);
-    expect(ev.dxF).toBeGreaterThan(0);
-    expect(ev.dxInv).toBe(0);
-    expect(ev.dyInv).toBeCloseTo(ev.dxF, 10);
+  test('clipToSheet stops at the first edge in each direction', () => {
+    expect(clipToSheet({ x: 1, y: 1 }, { x: 1, y: 2 }, 0, 5)).toEqual([{ x: 0.5, y: 0 }, { x: 3, y: 5 }]);
+    expect(clipToSheet({ x: 1, y: 1 }, { x: 1, y: 0 }, 0, 5)).toEqual([{ x: 0, y: 1 }, { x: 5, y: 1 }]);
+    expect(clipToSheet({ x: 1, y: 1 }, { x: 1, y: -1 }, 0, 5)).toEqual([{ x: 0, y: 2 }, { x: 2, y: 0 }]);
   });
 
-  test('cubic at a = 0 crosses y = x with reciprocal slopes 0.5 and 2', () => {
-    const preset = getInversePreset('cubic');
-    const ev = evaluateInversePair('cubic', 0);
-    expect(ev.a).toBe(0);
-    expect(ev.b).toBe(0);
-    expect(preset.fInv(0)).toBeCloseTo(0, 10);
-    expect(ev.slopeF).toBeCloseTo(0.5, 10);
-    expect(ev.slopeInv).toBeCloseTo(2, 10);
-  });
-
-  test('sampleInversePairCurves generates exact y = x mirror points', () => {
-    const { fPoints, invPoints } = sampleInversePairCurves('exp', 50);
-    expect(fPoints.length).toBe(51);
-    expect(invPoints.length).toBe(51);
-    for (let i = 0; i < fPoints.length; i += 1) {
-      expect(invPoints[i].x).toBeCloseTo(fPoints[i].y, 12);
-      expect(invPoints[i].y).toBeCloseTo(fPoints[i].x, 12);
-    }
+  test('closestInput follows the pointer along the curve and stops at its ends', () => {
+    const p = preset('square');
+    const place = (a: number) => ({ x: a, y: p.f(a) });
+    expect(closestInput(p, place, { x: 1.2, y: 1.44 })).toBeCloseTo(1.2, 2);
+    expect(closestInput(p, place, { x: -3, y: -1 })).toBe(0);
   });
 });

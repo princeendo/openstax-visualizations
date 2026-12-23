@@ -1,657 +1,655 @@
-import { useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { MathTex } from '../../components/MathTex';
-import { PlotGrid } from '../shared/PlotGrid';
-import {
-  buildPolylinePath,
-  clamp,
-  createPlotTransform,
-  formatNum,
-} from '../shared/plot';
-import {
-  INVERSE_PRESETS,
-  INVERSE_VIEWPORT,
-  evaluateInversePair,
-  getInversePreset,
-  sampleInversePairCurves,
-  type InversePresetId,
-} from './math';
+import { turnPoint, type Point } from '../inverse-reflection/math';
+import { formatPiUnits } from '../polar-area-wedges/math';
+import { clamp, formatNum } from '../shared/plot';
+import { PRESETS, SPAN, clipToSheet, closestInput, readTangent, unitSteps, type Preset, type PresetId } from './math';
 
-const SVG_WIDTH = 800;
-const SVG_HEIGHT = 550;
+const SIZE = 480;
+const PX = SIZE / SPAN;
+const BAR = 0.13;
+const PI_UNIT = Math.PI / 24;
 
-interface DiscoveryPrompt {
-  id: string;
-  title: string;
-  description: string;
-  preset: InversePresetId;
+const INPUT = 'var(--math-secant)';
+const OUTPUT = 'var(--math-area)';
+const CURVE = 'var(--math-curve)';
+const SLOPE = 'var(--math-tangent)';
+
+interface Quiz {
   a: number;
+  question: string;
+  options: string[];
+  /** Where P goes for the test, if it moves. */
+  testA?: number;
+  answer: string;
+  /** The question asks for the ceiling reading, so its number stays off the page until there is an answer. */
+  asksReading?: boolean;
+  /** The usual mistake, drawn on the back: a line at (x, y) with this slope, labeled at `at`. The note shows only with it. */
+  mistake?: { x: number; y: number; slope: number; label: string; at: [number, number]; note: string };
 }
 
-const DISCOVERY_PROMPTS: DiscoveryPrompt[] = [
-  {
-    id: 'steep-to-gentle',
-    title: '1. Steep slope on f becomes gentle on f⁻¹',
-    description:
-      'At a = 1.45 on the cubic, f is steep (slope ≈ 2.71) so the tall rise/run triangle at P flips into a wide, shallow triangle at Q with slope 1/2.71 ≈ 0.37.',
-    preset: 'cubic',
-    a: 1.45,
+/** Each curve asks one question. Choosing an answer turns the sheet over. */
+const QUIZZES: Record<PresetId, Quiz> = {
+  square: {
+    a: 1.5,
+    question: 'The slope of a² at a = 1.5 is 3. The back of the sheet is the graph of √b. At which input is its slope 1/3?',
+    options: ['At 1.5', 'At 2.25'],
+    answer:
+      'At 2.25. P was above 1.5 on the front, and it is above 2.25 on the back, because the axes changed places. At the input 1.5, √b has a different slope, 0.41.',
+    mistake: { x: 1.5, y: Math.sqrt(1.5), slope: 1 / (2 * Math.sqrt(1.5)), label: '0.41', at: [1.87, 0.6], note: 'That slope is the dashed line.' },
   },
-  {
-    id: 'cross-mirror',
-    title: '2. Cross y = x where slopes are reciprocals',
-    description:
-      'At a = 0 on 0.35x³ + 0.5x, P and Q meet right on y = x at (0, 0), yet f\'(0) = 0.5 and (f⁻¹)\'(0) = 2 are still exact mirror-image reciprocals.',
-    preset: 'cubic',
+  cubic: {
     a: 0,
+    question:
+      'At a = 0 the cubic passes through (0, 0), a point that stays in place when the sheet turns over. The slope there is 0.5. What is the slope on the back at that point?',
+    asksReading: true,
+    options: ['0.5', '2', '−0.5'],
+    answer:
+      'At (0, 0) it is 2. The point stays, but the line does not. On the front, 1 across gave 0.5 up. Turned over, 0.5 across gives 1 up, so 1 across gives 2 up.',
   },
-  {
-    id: 'vertical-tangent',
-    title: '3. Flat tangent at x = 0 on x² turns vertical on √x',
-    description:
-      'Drag P to a = 0 on f(x) = x². The horizontal tangent (slope 0) reflects across y = x into a vertical tangent at (0, 0) on √x (slope ∞).',
-    preset: 'sqrt',
+  sine: {
     a: 0,
+    testA: 9 * PI_UNIT,
+    question: 'On this piece, sine is steepest at a = 0, where its slope is 1. Where is arcsine, on the back, steepest?',
+    options: ['At b = 0', 'Near b = ±1'],
+    answer:
+      'Near b = ±1. Sine is nearly level there, so 1 up takes a long way across. At b = 0 the slope of arcsine is 1, the smallest it ever has. Drag P to check.',
   },
-];
+  cosine: {
+    a: 20 * PI_UNIT,
+    question: 'At a = 5π/6 the cosine curve falls, and its slope is −0.5. What is the slope on the back at that point?',
+    asksReading: true,
+    options: ['−2', '2'],
+    answer:
+      'At a = 5π/6 it is −2. On the front, 1 up is 2 to the left, so the reading was already negative.',
+    mistake: {
+      x: Math.cos(20 * PI_UNIT),
+      y: 20 * PI_UNIT,
+      slope: 2,
+      label: '2',
+      at: [-1.45, 1.75],
+      note: 'The dashed line has slope 2. It is at a right angle to the front tangent, so it comes from a quarter turn, not from turning the sheet over.',
+    },
+  },
+};
+
+const isTrig = (preset: Preset) => preset.circleX !== undefined;
+const num = (value: number) => formatNum(value).replace('-', '−');
+const short = (value: number) => num(value).replace('.00', '');
+const equals = (value: number) => (Math.abs(value * 100 - Math.round(value * 100)) < 1e-6 ? '=' : '≈');
+const HATCH: Record<string, string> = { [INPUT]: 'idr-hatch-input', [OUTPUT]: 'idr-hatch-output' };
+
+function formatInput(preset: Preset, a: number): string {
+  const units = a / PI_UNIT;
+  return isTrig(preset) && Math.abs(units - Math.round(units)) < 1e-6 ? formatPiUnits(Math.round(units)) : num(a);
+}
+
+type Handle = 'P' | 'a' | 'b';
 
 export function InverseDerivativeReciprocalViz() {
-  const [presetId, setPresetId] = useState<InversePresetId>('cubic');
-  const [a, setA] = useState<number>(1.35);
-  const [dragging, setDragging] = useState<'p' | 'q' | null>(null);
-  const [activePromptId, setActivePromptId] = useState<string>('');
-
+  const [preset, setPreset] = useState(PRESETS[0]);
+  const [a, setA] = useState(QUIZZES.square.a);
+  const [turn, setTurn] = useState(0);
+  const [turnGoal, setTurnGoal] = useState<number | null>(null);
+  const [guess, setGuess] = useState<number | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
-  const preset = getInversePreset(presetId);
-  const evalData = useMemo(
-    () => evaluateInversePair(presetId, a, 0.9),
-    [presetId, a],
-  );
+  const drag = useRef<{ handle: Handle; offset: Point } | null>(null);
 
-  const transform = useMemo(
-    () => createPlotTransform(INVERSE_VIEWPORT, SVG_WIDTH, SVG_HEIGHT),
-    [],
-  );
+  useEffect(() => {
+    if (turnGoal === null) return;
+    let last = performance.now();
+    let frame = requestAnimationFrame(function step(now) {
+      const dt = clamp((now - last) / 1000, 0, 0.05) * 0.45;
+      last = now;
+      setTurn((t) => (t < turnGoal ? Math.min(turnGoal, t + dt) : Math.max(turnGoal, t - dt)));
+      frame = requestAnimationFrame(step);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [turnGoal]);
+  useEffect(() => {
+    if (turn === turnGoal) setTurnGoal(null);
+  }, [turn, turnGoal]);
 
-  const { fPath, invPath } = useMemo(() => {
-    const { fPoints, invPoints } = sampleInversePairCurves(presetId, 200);
+  const quiz = QUIZZES[preset.id];
+  const { lo, circleX } = preset;
+  const hi = lo + SPAN;
+  const { b, rise, across } = readTangent(preset, a);
+  const down = rise < 0;
+  const isBack = turn > 0.5;
+  // Near edge-on the two axes lie on top of each other, so their labels would too.
+  const isReadable = Math.abs(turn - 0.5) > 0.2;
+  // Until the student answers or turns the sheet, the number that the question asks for reads "?".
+  const isHidden = quiz.asksReading && guess === null && turn === 0 && a === quiz.a;
+  const inputUnit = isTrig(preset) ? PI_UNIT : 0.05;
+
+  const turnTo = (goal: number) => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) setTurn(goal);
+    else setTurnGoal(goal);
+  };
+  const choosePreset = (next: Preset) => {
+    setPreset(next);
+    setA(QUIZZES[next.id].a);
+    setTurn(0);
+    setTurnGoal(null);
+    setGuess(null);
+  };
+  const testA = quiz.testA ?? quiz.a;
+  const answer = (i: number) => {
+    setGuess(i);
+    setA(testA);
+    setTurn(0);
+    turnTo(1);
+  };
+
+  const flat = (x: number, y: number): Point => ({ x: (x - lo) * PX, y: SIZE - (y - lo) * PX });
+  const at = (x: number, y: number): Point => {
+    const p = turnPoint({ x, y }, turn);
+    return flat(p.x, p.y);
+  };
+  const path = (points: Point[], place = at) =>
+    points
+      .map(({ x, y }, i) => {
+        const p = place(x, y);
+        return `${i ? 'L' : 'M'}${p.x.toFixed(2)} ${p.y.toFixed(2)}`;
+      })
+      .join('');
+  const box = (x0: number, y0: number, x1: number, y1: number) =>
+    `${path([{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }])}Z`;
+  const line = (x0: number, y0: number, x1: number, y1: number, place = at) => {
+    const p = place(x0, y0);
+    const q = place(x1, y1);
+    return { x1: p.x, y1: p.y, x2: q.x, y2: q.y };
+  };
+
+  const curve = Array.from({ length: 401 }, (_, i) => {
+    const x = preset.drawn[0] + ((preset.drawn[1] - preset.drawn[0]) * i) / 400;
+    return { x, y: preset.f(x) };
+  }).filter((p) => p.y >= lo && p.y <= hi);
+  const tangent = clipToSheet({ x: a, y: b }, { x: 1, y: rise }, lo, hi);
+
+  const place = (handle: Handle, input: number) =>
+    handle === 'a' ? at(input, 0) : handle === 'b' ? at(0, preset.f(input)) : at(input, preset.f(input));
+  const pointer = (event: React.PointerEvent): Point => {
+    const rect = svgRef.current!.getBoundingClientRect();
+    const unit = SIZE / rect.width;
+    return { x: (event.clientX - rect.left) * unit, y: (event.clientY - rect.top) * unit };
+  };
+  const handleProps = (handle: Handle) => ({
+    style: { cursor: 'grab', touchAction: 'none' },
+    onPointerDown: (event: React.PointerEvent) => {
+      svgRef.current!.setPointerCapture(event.pointerId);
+      setTurnGoal(null);
+      const p = pointer(event);
+      const mark = place(handle, a);
+      drag.current = { handle, offset: { x: mark.x - p.x, y: mark.y - p.y } };
+    },
+  });
+  const onPointerMove = (event: React.PointerEvent) => {
+    if (!drag.current) return;
+    const { handle, offset } = drag.current;
+    const p = pointer(event);
+    const next = closestInput(preset, (input) => place(handle, input), { x: p.x + offset.x, y: p.y + offset.y });
+    const snapped = Math.round(next / (2 * PI_UNIT)) * 2 * PI_UNIT;
+    setA(!isTrig(preset) ? Math.round(next * 100) / 100 : Math.abs(next - snapped) < 0.04 ? snapped : next);
+  };
+
+  const text = {
+    fontSize: 14,
+    fontFamily: 'var(--font-mono)',
+    fill: 'var(--math-axis-label)',
+    textAnchor: 'middle',
+    dominantBaseline: 'central',
+    stroke: 'var(--math-canvas-bg)',
+    strokeWidth: 4,
+    paintOrder: 'stroke',
+    pointerEvents: 'none',
+  } as const;
+
+  /** A label beside (x, y), pushed off in a direction that turns with the sheet. */
+  const label = (x: number, y: number, dx: number, dy: number, words: string, color: string) => {
+    const p = at(x, y);
+    const d = turnPoint({ x: dx, y: dy }, turn);
+    const half = words.length * 4.2;
     return {
-      fPath: buildPolylinePath(fPoints, transform),
-      invPath: buildPolylinePath(invPoints, transform),
-    };
-  }, [presetId, transform]);
-
-  const clientToWorld = (clientX: number, clientY: number) => {
-    const svg = svgRef.current;
-    if (!svg) return { wx: evalData.a, wy: evalData.b };
-    const rect = svg.getBoundingClientRect();
-    const sx = ((clientX - rect.left) / rect.width) * SVG_WIDTH;
-    const sy = ((clientY - rect.top) / rect.height) * SVG_HEIGHT;
-    return {
-      wx: transform.toWorldX(sx),
-      wy: transform.toWorldY(sy),
+      x: clamp(p.x + d.x * (12 + half), half + 4, SIZE - half - 4),
+      y: clamp(p.y - d.y * 17, 12, SIZE - 12),
+      half,
+      words,
+      color,
     };
   };
-
-  const handlePointerDown =
-    (which: 'p' | 'q') => (event: React.PointerEvent<SVGGElement>) => {
-      event.stopPropagation();
-      event.currentTarget.setPointerCapture(event.pointerId);
-      setDragging(which);
-      setActivePromptId('');
-    };
-
-  const handleSvgPointerMove = (event: React.PointerEvent<SVGSVGElement>) => {
-    if (!dragging) return;
-    const { wx } = clientToWorld(event.clientX, event.clientY);
-    if (dragging === 'p') {
-      const nextA = clamp(wx, preset.aMin, preset.aMax);
-      setA(Math.abs(nextA) < 0.04 ? 0 : nextA);
-    } else {
-      const bMin = preset.f(preset.aMin);
-      const bMax = preset.f(preset.aMax);
-      const targetB = clamp(wx, Math.min(bMin, bMax), Math.max(bMin, bMax));
-      const nextA = clamp(preset.fInv(targetB), preset.aMin, preset.aMax);
-      setA(Math.abs(nextA) < 0.04 ? 0 : nextA);
-    }
+  const axisDot = (handle: 'a' | 'b') => {
+    const p = place(handle, a);
+    return (
+      <g {...handleProps(handle)}>
+        <circle cx={p.x} cy={p.y} r={20} fill="transparent" />
+        <circle cx={p.x} cy={p.y} r={10} fill={handle === 'a' ? INPUT : OUTPUT} stroke="var(--math-handle-ring)" strokeWidth={2} />
+        <text x={p.x} y={p.y} {...text} stroke="none" fontWeight={700} fill="var(--math-handle-label)">
+          {handle}
+        </text>
+      </g>
+    );
   };
 
-  const handleSvgPointerUp = (event: React.PointerEvent<SVGSVGElement>) => {
-    if (dragging && event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
-    setDragging(null);
+  const leg = Math.abs(rise);
+  const steps = unitSteps(a, b, rise);
+
+  // The ceiling reading can run past the sheet. Then the bar stops at the edge and its label says so.
+  const reach = across === null ? hi : clamp(a + across, lo, hi);
+  const isOff = across !== null && reach !== a + across;
+  const wallSide = down ? -1 : 1;
+  const ticks = Array.from({ length: 9 }, (_, i) => i - 2).filter((v) => v !== 0 && v > lo && v < hi);
+  const point = at(a, b);
+  const barFill = (color: string) => (down ? { fill: `url(#${HATCH[color]})` } : { fill: color, fillOpacity: 0.55 });
+  const reading = across === null ? '' : isHidden ? '?' : isOff ? `${num(across)}, off the sheet` : num(across);
+  const angle = Math.min(0.4, leg);
+  const labels = [
+    label(a + 0.5, b, 0, -wallSide, '1', INPUT),
+    label(a, b + 0.5, -wallSide, 0, '1', OUTPUT),
+    // A short bar lies along the tangent, so its label goes to the side.
+    ...(rise === 0 && isBack
+      ? []
+      : [down ? label(a + 1, b + rise, 0, -1, num(rise), SLOPE) : label(a + 1 + BAR, b + rise / 2, 1, leg < 0.3 ? -1 : 0, num(rise), SLOPE)]),
+    ...(across === null
+      ? []
+      : [
+          steps.length && !isBack
+            ? label(a, b + 1 + BAR / 2, -1, 0, reading, SLOPE)
+            : label((a + reach) / 2, b + 1 + BAR, 0, 1, reading, SLOPE),
+        ]),
+    ...(circleX === undefined ? [] : [isBack ? label(circleX - 0.71, -0.71, -1, -1, 'unit circle', CURVE) : label(circleX, -1, 0, -1, 'unit circle', CURVE)]),
+    ...(circleX !== undefined && leg > 0.3 && Math.abs(b) > 0.3
+      ? [
+          label(circleX + leg / 2, b > 0 ? -BAR : BAR, 0, b > 0 ? -1 : 1, `${preset.id === 'sine' ? 'cos' : 'sin'} a = √(1−b²)`, SLOPE),
+          label(circleX + leg / 2, b / 2, -0.7, b > 0 ? 0.7 : -0.7, '1', CURVE),
+        ]
+      : []),
+  ];
+  const hasAxisDot = { a: Math.abs(b) * PX > 20, b: Math.abs(a) * PX > 20 };
+  const taken = [
+    ...labels,
+    ...(['a', 'b'] as const).filter((handle) => hasAxisDot[handle]).map((handle) => ({ ...place(handle, a), half: 10 })),
+  ];
+  /** An axis number, unless it would touch a label or a handle. */
+  const tick = (x: number, y: number, v: number) => {
+    const p = at(x, y);
+    const words = short(v);
+    const isClear = taken.every((l) => Math.abs(l.x - p.x) > l.half + words.length * 4.2 + 7 || Math.abs(l.y - p.y) > 19);
+    return isClear && <text key={`${x},${y}`} {...p} {...text}>{words}</text>;
   };
+  const mistake = guess !== null && turn === 1 && a === testA ? quiz.mistake : undefined;
+  const mistakeRun = mistake ? 1 / Math.hypot(1, mistake.slope) : 0;
+  // On cosine the upper end stops short of the step label.
+  const upper = mistakeRun * (down ? 0.3 : 1);
+  // The name goes on the free end of whichever axis lies flat.
+  const levelName = flat(preset.id === 'sine' ? lo + 0.5 : hi - 0.5, -0.62);
+  const uprightName = flat(circleX === undefined ? 0.65 : 1.6, hi - 0.2);
 
-  const selectPreset = (nextId: InversePresetId) => {
-    const nextPreset = getInversePreset(nextId);
-    setPresetId(nextId);
-    setA(clamp(a, nextPreset.aMin, nextPreset.aMax));
-    setActivePromptId('');
-  };
+  const aText = formatInput(preset, a);
+  const backSlope = across === null ? 'vertical one-sided tangent, no slope' : num(across);
 
-  const applyPrompt = (prompt: DiscoveryPrompt) => {
-    setPresetId(prompt.preset);
-    setA(prompt.a);
-    setActivePromptId(prompt.id);
-  };
+  const count = steps.length / 2;
+  const front = down
+    ? `The tangent falls ${short(leg)} for each 1 right. So it rises ${short(leg)} for each 1 left, and 1 up takes ${short(1 / leg)} left.`
+    : count
+      ? `The tangent rises ${count} for each 1 right, so 1 up takes only 1/${count} right (${num(1 / count)}). The steps show it: ${count} of them go ${count} up and 1 right.`
+      : `The tangent rises ${short(leg)} for each 1 right, so 1 up takes ${leg > 1 ? 'only ' : ''}${short(1 / leg)} right.`;
 
-  // Screen coordinates for P, Q, and both reflected triangles
-  const pSx = transform.toScreenX(evalData.a);
-  const pSy = transform.toScreenY(evalData.b);
-  const qSx = transform.toScreenX(evalData.b);
-  const qSy = transform.toScreenY(evalData.a);
+  const status =
+    across === null
+      ? isBack
+        ? `The tangent is vertical, and the curve has only one side here: a vertical one-sided tangent, no slope. ${
+            preset.id === 'square'
+              ? 'From 0, a step h to the right rises √h, so the slope of that step is √h/h = 1/√h. For h = 0.01 it is 10. For h = 0.0001 it is 100.'
+              : 'The slopes nearby get steeper without limit.'
+          }`
+        : 'The tangent is level, so 1 up never happens. The dashed ceiling runs beside it and they do not meet. Turn the sheet over to see what this does to the inverse.'
+      : isBack
+        ? `The same line and the same two triangles. The step of 1 that went up now goes right, so the bar of ${num(Math.abs(across))} is ${down ? 'a fall, so it is hatched' : 'a rise'}. It is the slope of the inverse.`
+        : isHidden
+          ? `From P, the tangent ${down ? 'falls' : 'rises'} ${short(leg)} for 1 right. Now go 1 up instead. How far to the side is the tangent? Count along the bar marked “?”.`
+          : `${front} The two triangles have the same shape. ${
+              Math.abs(leg - 1) < 1e-9
+                ? 'Here they are also the same size.'
+                : `${leg > 1 ? 'Shrink' : 'Stretch'} the one at the wall until its height is 1, and it is the one at the ceiling.`
+            }`;
 
-  const cornerPSx = transform.toScreenX(evalData.a + evalData.dxF);
-  const cornerPSy = transform.toScreenY(evalData.b);
-  const tipPSx = transform.toScreenX(evalData.a + evalData.dxF);
-  const tipPSy = transform.toScreenY(evalData.b + evalData.dyF);
-
-  const cornerQSx = transform.toScreenX(evalData.b);
-  const cornerQSy = transform.toScreenY(evalData.a + evalData.dyInv);
-  const tipQSx = transform.toScreenX(evalData.b + evalData.dxInv);
-  const tipQSy = transform.toScreenY(evalData.a + evalData.dyInv);
-
-  // Extended tangent line segments using normalized direction vectors
-  // For f: (1, slopeF); for f^-1: (slopeF, 1) — handles vertical tangent cleanly when slopeF = 0!
-  const tanLen = 2.6;
-  const tanNorm = Math.hypot(1, evalData.slopeF);
-  const uxF = 1 / tanNorm;
-  const uyF = evalData.slopeF / tanNorm;
-  const uxInv = evalData.slopeF / tanNorm;
-  const uyInv = 1 / tanNorm;
-
-  const slopeInv = evalData.slopeInv;
-  const intuitionNote =
-    slopeInv === null
-      ? `At P = (0, 0), f'(0) = 0 gives a flat horizontal tangent. Reflecting across y = x turns "rise = 0" into "run = 0", producing a vertical tangent on f⁻¹!`
-      : `At P = (${formatNum(evalData.a, 2)}, ${formatNum(evalData.b, 2)}), the tangent climbs ${formatNum(
-          evalData.dyF,
-          2,
-        )} for a run of ${formatNum(evalData.dxF, 2)}. Mirroring across y = x swaps those exact legs at Q, turning rise/run into run/rise = ${formatNum(
-          slopeInv,
-          3,
-        )}.`;
+  // The circle turns with the sheet, so its level side and its upright side change places.
+  const circleText =
+    preset.id === 'sine'
+      ? `${
+          isBack
+            ? 'The unit circle turned with the sheet. Its side b = sin a now lies level, and its side cos a stands upright. By Pythagoras the upright side is √(1 − b²).'
+            : 'On the unit circle at angle a, the height is b = sin a and the level side is cos a. By Pythagoras the level side is √(1 − b²).'
+        } It is also the slope of sine at a (§3.5), so arcsine has slope 1 over it, unless it is 0.`
+      : `${
+          isBack
+            ? 'The unit circle turned with the sheet, and it shares the level distance b = cos a with P. By Pythagoras its upright side is √(1 − b²), and that side is sin a.'
+            : 'The unit circle shares the height b = cos a with P. By Pythagoras its level side is √(1 − b²), and that side is sin a.'
+        } The slope of cosine is −sin a (§3.5), so the bar of f′(a) has the same length${down ? ' but is negative, so it is hatched' : ''}.${
+          isHidden ? '' : ' Arccosine has slope −1 over that side, unless it is 0.'
+        }`;
 
   return (
     <div className="viz-workspace">
       <div className="surface-card viz-stage-card">
         <div className="viz-toolbar">
-          <div className="preset-pills" role="group" aria-label="Invertible function presets">
-            {INVERSE_PRESETS.map((p) => (
+          <div className="preset-pills" role="group" aria-label="Choose f">
+            {PRESETS.map((item) => (
               <button
-                key={p.id}
+                key={item.id}
                 type="button"
-                className={`btn btn-sm ${presetId === p.id ? 'is-selected' : ''}`}
-                onClick={() => selectPreset(p.id)}
+                className={`btn btn-sm ${preset === item ? 'is-selected' : ''}`}
+                aria-pressed={preset === item}
+                onClick={() => choosePreset(item)}
               >
-                {p.label}
+                {item.label}
               </button>
             ))}
           </div>
         </div>
 
-        <div className="svg-stage-wrap">
+        <div style={{ marginBottom: '0.9rem' }}>
+          <p style={{ margin: '0 0 0.6rem' }}>
+            <strong>Predict:</strong> {quiz.question}
+          </p>
+          <div className="preset-pills" role="group" aria-label="Your prediction">
+            {quiz.options.map((option, i) => (
+              <button
+                key={option}
+                type="button"
+                className={`btn btn-sm ${guess === i ? 'is-selected' : ''}`}
+                aria-pressed={guess === i}
+                onClick={() => answer(i)}
+              >
+                {option}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="svg-stage-wrap" style={{ maxWidth: 580, margin: '0 auto' }}>
+          <div className="control-label-row" style={{ justifyContent: 'center', minHeight: '2.2rem', alignItems: 'center' }}>
+            <span>
+              {turn === 0 ? (
+                <>
+                  Front: <span style={{ color: OUTPUT }}><MathTex tex="b" /></span> <MathTex tex="=" />{' '}
+                  <span style={{ color: INPUT }}><MathTex tex={`f(a) = ${preset.tex}`} /></span>
+                </>
+              ) : turn === 1 ? (
+                <>
+                  Back: <span style={{ color: INPUT }}><MathTex tex="a" /></span> <MathTex tex="=" />{' '}
+                  <span style={{ color: OUTPUT }}>
+                    <MathTex tex={preset.id === 'cubic' ? preset.inverseTex : `f^{-1}(b) = ${preset.inverseTex}`} />
+                  </span>
+                </>
+              ) : (
+                'Turning over the line y = x'
+              )}
+            </span>
+          </div>
           <svg
             ref={svgRef}
             className="viz-svg"
-            viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
-            onPointerMove={handleSvgPointerMove}
-            onPointerUp={handleSvgPointerUp}
-            onPointerCancel={handleSvgPointerUp}
+            viewBox={`0 0 ${SIZE} ${SIZE}`}
+            style={{ aspectRatio: '1', touchAction: 'auto' }}
             role="img"
-            aria-label="Reflection of function f and its inverse across y = x showing reciprocal tangent triangles"
+            aria-label={`${isBack ? 'Back' : 'Front'} of a sheet with the graph of ${preset.label} and its tangent at a = ${aText}, b = ${num(b)}. Slope on the front ${num(rise)}; on the back ${isHidden ? 'not shown until you answer' : backSlope}.`}
+            onPointerMove={onPointerMove}
+            onPointerUp={() => (drag.current = null)}
+            onPointerCancel={() => (drag.current = null)}
           >
-            <PlotGrid transform={transform} xLabel="x" yLabel="y" />
+            <defs>
+              {Object.entries(HATCH).map(([color, id]) => (
+                <pattern key={id} id={id} width={5} height={5} patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                  <rect width={5} height={5} fill="var(--math-canvas-bg)" />
+                  <rect width={2.4} height={5} fill={color} />
+                </pattern>
+              ))}
+            </defs>
 
-            {/* Mirror line y = x */}
-            <line
-              x1={transform.toScreenX(-3.0)}
-              y1={transform.toScreenY(-3.0)}
-              x2={transform.toScreenX(4.0)}
-              y2={transform.toScreenY(4.0)}
-              stroke="var(--math-axis)"
-              strokeWidth={1.6}
-              strokeDasharray="6 5"
-              opacity={0.75}
-            />
-            <text
-              x={transform.toScreenX(3.55)}
-              y={transform.toScreenY(3.7)}
-              fill="var(--math-axis-label)"
-              fontSize="12"
-              fontWeight="700"
-              fontFamily="var(--font-mono)"
-            >
-              y = x
-            </text>
+            {/* The sheet: its back is tinted */}
+            <path d={box(lo, lo, hi, hi)} fill="var(--math-axis)" fillOpacity={isBack ? 0.13 : 0.03} stroke="var(--math-axis)" strokeWidth={1.5} />
+            <g stroke="var(--math-grid-major)">
+              {ticks.map((v) => (
+                <Fragment key={v}>
+                  <line {...line(v, lo, v, hi)} />
+                  <line {...line(lo, v, hi, v)} />
+                </Fragment>
+              ))}
+            </g>
+            <line {...line(lo, 0, hi, 0)} stroke={INPUT} strokeWidth={1.8} />
+            <line {...line(0, lo, 0, hi)} stroke={OUTPUT} strokeWidth={1.8} />
+            <line x1={0} y1={SIZE} x2={SIZE} y2={0} stroke="var(--math-axis)" strokeWidth={1.4} strokeDasharray="6 5" opacity={0.7} />
 
-            {/* Reflection connector between P and Q */}
-            {Math.hypot(pSx - qSx, pSy - qSy) > 4 && (
-              <line
-                x1={pSx}
-                y1={pSy}
-                x2={qSx}
-                y2={qSy}
-                stroke="var(--text-muted)"
-                strokeWidth={1.3}
-                strokeDasharray="3 4"
+            {/* The front as it was */}
+            {turn > 0 && (
+              <g fill="none" opacity={0.45} strokeWidth={1.8} strokeDasharray="2 5">
+                <path d={path(curve, flat)} stroke={CURVE} />
+                <line {...line(tangent[0].x, tangent[0].y, tangent[1].x, tangent[1].y, flat)} stroke={SLOPE} />
+              </g>
+            )}
+
+            {/* The unit circle at the same height: radius 1, height b, and a side as long as the slope */}
+            {circleX !== undefined && (
+              <g>
+                <path
+                  d={`${path(Array.from({ length: 73 }, (_, i) => ({ x: circleX + Math.cos((i * Math.PI) / 36), y: Math.sin((i * Math.PI) / 36) })))}Z`}
+                  fill={CURVE}
+                  fillOpacity={0.05}
+                  stroke={CURVE}
+                  strokeWidth={1.6}
+                />
+                <line {...line(a, b, circleX + leg, b)} stroke={OUTPUT} strokeWidth={1.4} strokeDasharray="3 4" />
+                <line {...line(circleX, 0, circleX + leg, b)} stroke={CURVE} strokeWidth={2} />
+                <line {...line(circleX + leg, 0, circleX + leg, b)} stroke={OUTPUT} strokeWidth={2.6} />
+                <path d={box(circleX, 0, circleX + leg, b > 0 ? -BAR : BAR)} fill={OUTPUT} fillOpacity={0.55} stroke={SLOPE} strokeWidth={1.8} />
+                {preset.id === 'sine' && (
+                  <path
+                    d={path(Array.from({ length: 13 }, (_, i) => ({ x: circleX + angle * Math.cos((a * i) / 12), y: angle * Math.sin((a * i) / 12) })))}
+                    fill="none"
+                    stroke={INPUT}
+                    strokeWidth={2}
+                  />
+                )}
+                {preset.id === 'sine' && isReadable && leg > 0.3 && Math.abs(b) > 0.5 && (
+                  <text {...at(circleX + 0.65 * angle * Math.cos(a / 2), 0.65 * angle * Math.sin(a / 2))} {...text} stroke="none" fontWeight={700} fill={INPUT}>
+                    a
+                  </text>
+                )}
+                <circle cx={at(circleX + leg, b).x} cy={at(circleX + leg, b).y} r={4} fill={CURVE} />
+              </g>
+            )}
+
+            {/* The route from the input to P to the output */}
+            <g strokeWidth={1.6} strokeDasharray="3 4">
+              <line {...line(a, 0, a, b)} stroke={OUTPUT} />
+              <line {...line(0, b, a, b)} stroke={INPUT} />
+            </g>
+
+            {/* Wall and ceiling, one unit from P */}
+            <g stroke="var(--math-axis)" strokeWidth={1.2} strokeDasharray="7 5" opacity={0.6}>
+              <line {...line(a + 1, lo, a + 1, hi)} />
+              <line {...line(lo, b + 1, hi, b + 1)} />
+            </g>
+            <path d={`${path([{ x: a, y: b }, { x: a + 1, y: b }, { x: a + 1, y: b + rise }])}Z`} fill={OUTPUT} fillOpacity={0.17} />
+            {across !== null && (
+              <path
+                d={`${path([{ x: a, y: b }, { x: a, y: b + 1 }, { x: reach, y: b + 1 }, { x: reach, y: b + rise * (reach - a) }])}Z`}
+                fill={INPUT}
+                fillOpacity={0.17}
               />
             )}
 
-            {/* Curves f and f^-1 */}
-            <path
-              d={fPath}
-              fill="none"
-              stroke="var(--math-curve)"
-              strokeWidth="var(--math-curve-width)"
-              strokeLinecap="round"
-            />
-            <path
-              d={invPath}
-              fill="none"
-              stroke="var(--math-area)"
-              strokeWidth="var(--math-curve-width)"
-              strokeLinecap="round"
-            />
+            {/* A whole-number slope: that many steps of 1 up fit into 1 right */}
+            {steps.map((step, i) => (
+              <line key={i} {...line(...step)} stroke={i % 2 ? INPUT : OUTPUT} strokeWidth={1.6} />
+            ))}
 
-            {/* Tangent line at P on f */}
-            <line
-              x1={transform.toScreenX(evalData.a - tanLen * uxF)}
-              y1={transform.toScreenY(evalData.b - tanLen * uyF)}
-              x2={transform.toScreenX(evalData.a + tanLen * uxF)}
-              y2={transform.toScreenY(evalData.b + tanLen * uyF)}
-              stroke="var(--math-tangent)"
-              strokeWidth={2}
-              opacity={0.85}
-            />
+            <path d={path(curve)} fill="none" stroke={CURVE} strokeWidth="var(--math-curve-width)" style={{ filter: 'var(--math-glow)' }} />
+            <line {...line(tangent[0].x, tangent[0].y, tangent[1].x, tangent[1].y)} stroke={SLOPE} strokeWidth={2.2} />
 
-            {/* Tangent line at Q on f^-1 */}
-            <line
-              x1={transform.toScreenX(evalData.b - tanLen * uxInv)}
-              y1={transform.toScreenY(evalData.a - tanLen * uyInv)}
-              x2={transform.toScreenX(evalData.b + tanLen * uxInv)}
-              y2={transform.toScreenY(evalData.a + tanLen * uyInv)}
-              stroke="var(--math-secant)"
-              strokeWidth={2}
-              opacity={0.85}
-            />
+            <line {...line(a, b, a + 1, b)} stroke={INPUT} strokeWidth={3} />
+            <line {...line(a, b, a, b + 1)} stroke={OUTPUT} strokeWidth={3} />
+            <path d={box(a + 1, b, a + 1 + BAR, b + rise)} {...barFill(OUTPUT)} stroke={SLOPE} strokeWidth={1.8} />
+            {across !== null && (
+              <path d={box(a, b + 1, reach, b + 1 + BAR)} {...(isHidden ? { fill: 'none' } : barFill(INPUT))} stroke={SLOPE} strokeWidth={1.8} />
+            )}
 
-            {/* Rise/run triangle at P = (a, b) */}
-            <g>
-              {Math.abs(evalData.dyF) > 0.02 && (
-                <polygon
-                  points={`${pSx.toFixed(2)},${pSy.toFixed(2)} ${cornerPSx.toFixed(
-                    2,
-                  )},${cornerPSy.toFixed(2)} ${tipPSx.toFixed(2)},${tipPSy.toFixed(2)}`}
-                  fill="var(--math-delta-fill)"
-                />
-              )}
-              {/* Horizontal run Δx at P */}
-              <line
-                x1={pSx}
-                y1={pSy}
-                x2={cornerPSx}
-                y2={cornerPSy}
-                stroke="var(--math-curve)"
-                strokeWidth={3}
-                strokeLinecap="round"
-              />
-              {/* Vertical rise Δy at P */}
-              {Math.abs(evalData.dyF) > 0.01 && (
+            {mistake && (
+              <g>
                 <line
-                  x1={cornerPSx}
-                  y1={cornerPSy}
-                  x2={tipPSx}
-                  y2={tipPSy}
-                  stroke="var(--math-tangent)"
-                  strokeWidth={3}
-                  strokeLinecap="round"
+                  {...line(
+                    mistake.x - mistakeRun,
+                    mistake.y - mistakeRun * mistake.slope,
+                    mistake.x + upper,
+                    mistake.y + upper * mistake.slope,
+                    flat,
+                  )}
+                  stroke="var(--math-axis)"
+                  strokeWidth={2.4}
+                  strokeDasharray="6 4"
                 />
-              )}
-              <text
-                x={(pSx + cornerPSx) / 2}
-                y={pSy + 16}
-                textAnchor="middle"
-                fill="var(--math-curve)"
-                fontSize="11"
-                fontWeight="700"
-                fontFamily="var(--font-mono)"
-              >
-                run={formatNum(evalData.dxF, 2)}
-              </text>
-              {Math.abs(evalData.dyF) > 0.08 && (
-                <text
-                  x={cornerPSx + 8}
-                  y={(cornerPSy + tipPSy) / 2 + 4}
-                  fill="var(--math-tangent)"
-                  fontSize="11"
-                  fontWeight="700"
-                  fontFamily="var(--font-mono)"
-                >
-                  rise={formatNum(evalData.dyF, 2)}
-                </text>
-              )}
-            </g>
-
-            {/* Mirrored triangle at Q = (b, a) — rise and run swap roles! */}
-            <g>
-              {Math.abs(evalData.dxInv) > 0.02 && (
-                <polygon
-                  points={`${qSx.toFixed(2)},${qSy.toFixed(2)} ${cornerQSx.toFixed(
-                    2,
-                  )},${cornerQSy.toFixed(2)} ${tipQSx.toFixed(2)},${tipQSy.toFixed(2)}`}
-                  fill="var(--math-delta-fill)"
-                />
-              )}
-              {/* Vertical rise' = Δx at Q (mirror twin of P's horizontal run) */}
-              <line
-                x1={qSx}
-                y1={qSy}
-                x2={cornerQSx}
-                y2={cornerQSy}
-                stroke="var(--math-curve)"
-                strokeWidth={3}
-                strokeLinecap="round"
-              />
-              {/* Horizontal run' = Δy at Q (mirror twin of P's vertical rise) */}
-              {Math.abs(evalData.dxInv) > 0.01 && (
-                <line
-                  x1={cornerQSx}
-                  y1={cornerQSy}
-                  x2={tipQSx}
-                  y2={tipQSy}
-                  stroke="var(--math-tangent)"
-                  strokeWidth={3}
-                  strokeLinecap="round"
-                />
-              )}
-              <text
-                x={qSx - 8}
-                y={(qSy + cornerQSy) / 2 + 4}
-                textAnchor="end"
-                fill="var(--math-curve)"
-                fontSize="11"
-                fontWeight="700"
-                fontFamily="var(--font-mono)"
-              >
-                rise&apos;={formatNum(evalData.dyInv, 2)}
-              </text>
-              {Math.abs(evalData.dxInv) > 0.08 && (
-                <text
-                  x={(cornerQSx + tipQSx) / 2}
-                  y={cornerQSy - 8}
-                  textAnchor="middle"
-                  fill="var(--math-tangent)"
-                  fontSize="11"
-                  fontWeight="700"
-                  fontFamily="var(--font-mono)"
-                >
-                  run&apos;={formatNum(evalData.dxInv, 2)}
-                </text>
-              )}
-            </g>
-
-            {/* Draggable Q = (b, a) handle on f^-1 */}
-            <g
-              onPointerDown={handlePointerDown('q')}
-              style={{ cursor: dragging === 'q' ? 'grabbing' : 'grab' }}
-              role="slider"
-              aria-label="Drag mirrored point Q along f inverse"
-              aria-valuenow={Number(evalData.b.toFixed(2))}
-            >
-              <circle cx={qSx} cy={qSy} r={20} fill="transparent" />
-              <circle
-                cx={qSx}
-                cy={qSy}
-                r={8.5}
-                fill="var(--math-handle-q)"
-                stroke="var(--math-handle-ring)"
-                strokeWidth={2.5}
-              />
-              {(() => {
-                const nearMirror = Math.abs(evalData.a - evalData.b) < 0.25;
-                const qPillX = nearMirror ? qSx - 37 : qSx + 11;
-                return (
+                {mistake.x !== b && (
                   <>
-                    <rect
-                      x={qPillX}
-                      y={qSy + 6}
-                      width={26}
-                      height={20}
-                      rx={5}
-                      fill="var(--math-callout-bg)"
-                      stroke="var(--math-callout-border)"
-                      strokeWidth={1}
-                    />
-                    <text
-                      x={qPillX + 13}
-                      y={qSy + 20}
-                      textAnchor="middle"
-                      fill="var(--math-secant)"
-                      fontSize="12"
-                      fontWeight="700"
-                      fontFamily="var(--font-mono)"
-                    >
-                      Q
-                    </text>
+                    <line {...line(mistake.x, 0, mistake.x, mistake.y, flat)} stroke="var(--math-axis)" strokeWidth={2} strokeDasharray="6 4" />
+                    <circle cx={flat(mistake.x, 0).x} cy={flat(0, mistake.y).y} r={5} fill="var(--math-axis)" />
                   </>
-                );
-              })()}
-            </g>
-
-            {/* Draggable P = (a, b) handle on f */}
-            <g
-              onPointerDown={handlePointerDown('p')}
-              style={{ cursor: dragging === 'p' ? 'grabbing' : 'grab' }}
-              role="slider"
-              aria-label="Drag point P along f"
-              aria-valuenow={Number(evalData.a.toFixed(2))}
-            >
-              <circle cx={pSx} cy={pSy} r={22} fill="transparent" />
-              <circle
-                cx={pSx}
-                cy={pSy}
-                r={9.5}
-                fill="var(--math-handle-p)"
-                stroke="var(--math-handle-ring)"
-                strokeWidth={2.6}
-              />
-              <rect
-                x={pSx - 36}
-                y={pSy - 28}
-                width={26}
-                height={20}
-                rx={5}
-                fill="var(--math-callout-bg)"
-                stroke="var(--math-callout-border)"
-                strokeWidth={1}
-              />
-              <text
-                x={pSx - 23}
-                y={pSy - 14}
-                textAnchor="middle"
-                fill="var(--math-curve)"
-                fontSize="12"
-                fontWeight="700"
-                fontFamily="var(--font-mono)"
-              >
-                P
-              </text>
-            </g>
-
-            {/* Vertical tangent badge at (0, 0) on x^2 */}
-            {slopeInv === null && (
-              <g transform={`translate(${SVG_WIDTH - 255}, 18)`}>
-                <rect
-                  width={237}
-                  height={48}
-                  rx={8}
-                  fill="var(--math-callout-bg)"
-                  stroke="var(--math-secant)"
-                  strokeWidth={1.5}
-                />
-                <text
-                  x={12}
-                  y={20}
-                  fill="var(--math-secant)"
-                  fontSize="12"
-                  fontWeight="700"
-                >
-                  Vertical tangent on f⁻¹ at (0, 0)!
-                </text>
-                <text
-                  x={12}
-                  y={37}
-                  fill="var(--text-secondary)"
-                  fontSize="11"
-                  fontFamily="var(--font-mono)"
-                >
-                  f&apos;(0) = 0  →  (f⁻¹)&apos;(0) = ∞
+                )}
+                <text {...flat(...mistake.at)} {...text} fontWeight={700}>
+                  {mistake.label}
                 </text>
               </g>
             )}
+
+            {isReadable && (
+              <>
+                {ticks.filter((v) => circleX === undefined || Math.abs(v - circleX) > 1.1).map((v) => tick(v, -0.3, v))}
+                {ticks.map((v) => tick(-0.3, v, v))}
+                <text {...(isBack ? uprightName : levelName)} {...text} fontWeight={700} fill={INPUT}>
+                  {isBack ? 'a: out' : 'a: in'}
+                </text>
+                <text {...(isBack ? levelName : uprightName)} {...text} fontWeight={700} fill={OUTPUT}>
+                  {isBack ? 'b: in' : 'b: out'}
+                </text>
+                {labels.map(({ x, y, words, color }, i) => (
+                  <text key={i} x={x} y={y} {...text} fontSize={words === '?' ? 20 : 14} fontWeight={700} fill={color}>
+                    {words}
+                  </text>
+                ))}
+              </>
+            )}
+
+            {hasAxisDot.a && axisDot('a')}
+            {hasAxisDot.b && axisDot('b')}
+            <g {...handleProps('P')}>
+              <circle cx={point.x} cy={point.y} r={22} fill="transparent" />
+              <circle cx={point.x} cy={point.y} r={8} fill={CURVE} stroke="var(--math-handle-ring)" strokeWidth={2} />
+            </g>
           </svg>
         </div>
 
-        <div className="viz-legend">
-          <span className="legend-item">
-            <span className="legend-swatch" style={{ background: 'var(--math-curve)' }} />
-            <MathTex tex={preset.fTex} />
-          </span>
-          <span className="legend-item">
-            <span className="legend-swatch" style={{ background: 'var(--math-area)' }} />
-            <MathTex tex={preset.invTex} />
-          </span>
-          <span className="legend-item">
-            <span className="legend-swatch" style={{ background: 'var(--math-tangent)' }} />
-            <span>Tangent at P</span>
-          </span>
-          <span className="legend-item">
-            <span className="legend-swatch" style={{ background: 'var(--math-secant)' }} />
-            <span>Tangent at Q</span>
-          </span>
-        </div>
+        <p className="mono-val" style={{ textAlign: 'center', fontSize: '1rem', margin: '0.7rem 0 0' }}>
+          slope of f at <span style={{ color: INPUT }}>{aText}</span>:{' '}
+          <strong style={{ color: SLOPE }}>f′(a) {equals(rise)} {num(rise)}</strong>
+          {(guess !== null || isBack) && (
+            <>
+              <br />
+              slope of f⁻¹ at <span style={{ color: OUTPUT }}>{num(b)}</span>:{' '}
+              <strong style={{ color: SLOPE }}>{across === null ? backSlope : `1 ÷ f′(a) ${equals(across)} ${backSlope}`}</strong>
+            </>
+          )}
+        </p>
 
-        <div className="viz-controls-row">
-          <label className="control-field" style={{ gridColumn: 'span 2' }}>
-            <div className="control-label-row">
-              <span>Input a for P = (a, f(a))</span>
-              <span className="mono-val">a = {formatNum(evalData.a, 2)}</span>
-            </div>
-            <input
-              className="range-slider"
-              type="range"
-              min={preset.aMin}
-              max={preset.aMax}
-              step={0.02}
-              value={evalData.a}
-              onChange={(e) => {
-                setA(Number(e.target.value));
-                setActivePromptId('');
-              }}
-            />
-          </label>
-
+        <div className="viz-controls-row" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))' }}>
+          <div className="control-field">
+            <label className="control-field">
+              <span className="control-label-row">
+                <span>Input a (or drag P, a or b)</span>
+                <span className="mono-val">{aText}</span>
+              </span>
+              <input
+                className="range-slider"
+                type="range"
+                min={Math.round(preset.aMin / inputUnit)}
+                max={Math.round(preset.aMax / inputUnit)}
+                step={1}
+                value={a / inputUnit}
+                aria-valuetext={aText}
+                onChange={(e) => setA(Number(e.target.value) * inputUnit)}
+              />
+            </label>
+            {preset.level !== undefined && (
+              <button type="button" className="btn btn-sm" onClick={() => setA(preset.level!)}>
+                Go to a level tangent
+              </button>
+            )}
+          </div>
           <div className="control-field">
             <div className="control-label-row">
-              <span>Mirror Twin</span>
-              <span className="mono-val">
-                Q = ({formatNum(evalData.b, 2)}, {formatNum(evalData.a, 2)})
-              </span>
+              <span>Turn the sheet over y = x</span>
+              <span className="mono-val">{Math.round(turn * 180)}°</span>
             </div>
-            <div className="zoom-presets">
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => {
-                  setA(clamp(0, preset.aMin, preset.aMax));
-                  setActivePromptId('');
-                }}
-              >
-                a = 0
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => {
-                  setA(clamp(1.2, preset.aMin, preset.aMax));
-                  setActivePromptId('');
-                }}
-              >
-                a = 1.2
-              </button>
-            </div>
+            <input
+              aria-label="Turn the sheet over y = x"
+              className="range-slider"
+              type="range"
+              min={0}
+              max={1}
+              step={0.01}
+              value={turn}
+              aria-valuetext={`${Math.round(turn * 180)} degrees`}
+              onChange={(e) => {
+                setTurnGoal(null);
+                setTurn(Number(e.target.value));
+              }}
+            />
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              onClick={() => (turnGoal === null ? turnTo(isBack ? 0 : 1) : setTurnGoal(null))}
+            >
+              {turnGoal !== null ? 'Pause' : isBack ? 'Turn to the front' : 'Turn over'}
+            </button>
           </div>
         </div>
       </div>
 
       <aside className="surface-card viz-guide-panel">
+        <div className="insight-callout" aria-live="polite">
+          {guess === null ? (
+            'Choose an answer to test it on the sheet.'
+          ) : turnGoal !== null ? (
+            'Watch the two steps of 1 as the sheet turns.'
+          ) : (
+            <>
+              <div>You said: {quiz.options[guess]}.</div>
+              {quiz.answer} {mistake?.note}
+            </>
+          )}
+        </div>
         <div>
-          <span className="eyebrow">Explore → Notice → Connect</span>
-          <h2 className="panel-heading">Why Inverse Slopes Are Reciprocals</h2>
+          <h2 className="panel-heading" style={{ marginBottom: '0.55rem' }}>
+            This tangent
+          </h2>
+          <p style={{ margin: 0 }}>{status}</p>
+          {circleX !== undefined && (
+            <p style={{ margin: '0.75rem 0 0' }}>
+              {circleText}
+            </p>
+          )}
         </div>
-
-        <div className="math-readout-box">
-          <div className="readout-row">
-            <span>Point on f</span>
-            <MathTex
-              tex={String.raw`P = (${formatNum(evalData.a, 2)},\; ${formatNum(evalData.b, 2)})`}
-            />
+        {(guess !== null || isBack) && turnGoal === null && (
+          <div>
+            <h2 className="panel-heading" style={{ marginBottom: '0.55rem' }}>
+              At every b
+            </h2>
+            <MathTex tex={String.raw`(f^{-1})'(b) = \frac{1}{f'(a)} = ${preset.ruleTex}`} />
+            <p style={{ margin: '0.75rem 0 0' }}>
+              Here a is the input of f that gives b{preset.level !== undefined && ', and f′(a) must not be 0'}.
+            </p>
           </div>
-          <div className="readout-row">
-            <span>Slope at P</span>
-            <MathTex
-              tex={String.raw`f'(${formatNum(evalData.a, 2)}) = ${formatNum(evalData.slopeF, 3)}`}
-            />
-          </div>
-          <div className="readout-row">
-            <span>Mirrored slope at Q</span>
-            <MathTex
-              tex={
-                evalData.slopeInv !== null
-                  ? String.raw`(f^{-1})'(${formatNum(evalData.b, 2)}) = \frac{1}{${formatNum(
-                      evalData.slopeF,
-                      3,
-                    )}} = ${formatNum(evalData.slopeInv, 3)}`
-                  : String.raw`(f^{-1})'(0) = \infty\text{ (vertical)}`
-              }
-            />
-          </div>
-          <div className="readout-row">
-            <span>Reciprocal check</span>
-            <MathTex
-              tex={
-                evalData.slopeInv !== null
-                  ? String.raw`f'(a)\cdot (f^{-1})'(b) = ${formatNum(
-                      evalData.slopeF * evalData.slopeInv,
-                      3,
-                    )}`
-                  : String.raw`0 \leftrightarrow \text{undefined}`
-              }
-            />
-          </div>
-        </div>
-
-        <div className="insight-callout">{intuitionNote}</div>
-
-        <div>
-          <h3 className="panel-heading" style={{ fontSize: '1rem', marginBottom: '0.55rem' }}>
-            Try These Discoveries
-          </h3>
-          <div className="prompt-list">
-            {DISCOVERY_PROMPTS.map((prompt) => (
-              <button
-                key={prompt.id}
-                type="button"
-                className={`prompt-card ${activePromptId === prompt.id ? 'is-active' : ''}`}
-                onClick={() => applyPrompt(prompt)}
-              >
-                <span className="prompt-title">{prompt.title}</span>
-                <span className="prompt-desc">{prompt.description}</span>
-              </button>
-            ))}
-          </div>
-        </div>
+        )}
       </aside>
     </div>
   );

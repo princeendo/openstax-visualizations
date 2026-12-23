@@ -1,164 +1,139 @@
-import type { ViewportBounds } from '../shared/plot';
+import type { Point } from '../inverse-reflection/math';
 
-export type InversePresetId = 'cubic' | 'exp' | 'sqrt';
+export type PresetId = 'square' | 'cubic' | 'sine' | 'cosine';
 
-export interface InversePreset {
-  id: InversePresetId;
+export interface Preset {
+  id: PresetId;
   label: string;
-  fTex: string;
-  invTex: string;
+  /** f(a) */
+  tex: string;
+  /** The inverse, written in b. */
+  inverseTex: string;
+  /** The slope of the inverse at b. */
+  ruleTex: string;
+  f: (a: number) => number;
+  slope: (a: number) => number;
+  /** The inputs that P can reach. */
   aMin: number;
   aMax: number;
-  sampleMin: number;
-  sampleMax: number;
-  f: (a: number) => number;
-  fPrime: (a: number) => number;
-  fInv: (b: number) => number;
+  /** The curve is drawn on these inputs, as far as the sheet goes. */
+  drawn: [number, number];
+  /** Both axes of the sheet run from lo to lo + SPAN, so it can turn over y = x. */
+  lo: number;
+  /** An input where the tangent is level. */
+  level?: number;
+  /** Where the unit circle that shares b with this curve is centered on the input axis. */
+  circleX?: number;
 }
 
-export interface InversePairEvaluation {
-  presetId: InversePresetId;
-  a: number;
-  b: number;
-  slopeF: number;
-  slopeInv: number | null;
-  // Triangle vertices on f at P = (a, b): P -> cornerP -> tipP
-  dxF: number;
-  dyF: number;
-  // Reflected triangle vertices on f^-1 at Q = (b, a): Q -> cornerQ -> tipQ
-  dxInv: number;
-  dyInv: number;
-}
+export const SPAN = 6.6;
+const CUBIC_MAX = 1.4;
 
-export const INVERSE_VIEWPORT: ViewportBounds = {
-  // Exact 1:1 world aspect ratio for 800x550 SVG while fully containing [-3.5, 4.5] x [-3.0, 4.0]
-  xMin: 0.5 - (7.0 * (800 / 550)) / 2,
-  xMax: 0.5 + (7.0 * (800 / 550)) / 2,
-  yMin: -3.0,
-  yMax: 4.0,
-};
-
-function solveCubicInverse(targetY: number): number {
-  const f = (x: number) => 0.35 * x * x * x + 0.5 * x;
-  const fPrime = (x: number) => 1.05 * x * x + 0.5;
-
-  let lo = -5;
-  let hi = 5;
-  while (f(lo) > targetY) lo *= 2;
-  while (f(hi) < targetY) hi *= 2;
-
-  for (let i = 0; i < 48; i += 1) {
-    const mid = 0.5 * (lo + hi);
-    if (f(mid) < targetY) {
-      lo = mid;
-    } else {
-      hi = mid;
-    }
-  }
-
-  let x = 0.5 * (lo + hi);
-  for (let i = 0; i < 4; i += 1) {
-    x -= (f(x) - targetY) / fPrime(x);
-  }
-  return x;
-}
-
-export const INVERSE_PRESETS: InversePreset[] = [
+export const PRESETS: Preset[] = [
+  {
+    id: 'square',
+    label: 'a², a ≥ 0',
+    tex: String.raw`a^2,\; a \ge 0`,
+    inverseTex: String.raw`\sqrt{b}`,
+    ruleTex: String.raw`\frac{1}{2a} = \frac{1}{2\sqrt{b}}`,
+    f: (a) => a * a,
+    slope: (a) => 2 * a,
+    aMin: 0,
+    aMax: 1.55,
+    drawn: [0, 3],
+    lo: -0.95,
+    level: 0,
+  },
   {
     id: 'cubic',
-    label: '0.35x³ + 0.5x',
-    fTex: String.raw`f(x) = 0.35x^3 + 0.5x`,
-    invTex: String.raw`f^{-1}(x)`,
-    aMin: -1.8,
-    aMax: 1.8,
-    sampleMin: -2.4,
-    sampleMax: 2.4,
-    f: (x) => 0.35 * x * x * x + 0.5 * x,
-    fPrime: (x) => 1.05 * x * x + 0.5,
-    fInv: solveCubicInverse,
+    label: '0.35a³ + 0.5a',
+    tex: '0.35a^3 + 0.5a',
+    inverseTex: 'f^{-1}(b)',
+    ruleTex: String.raw`\frac{1}{1.05a^2 + 0.5}`,
+    f: (a) => 0.35 * a ** 3 + 0.5 * a,
+    slope: (a) => 1.05 * a * a + 0.5,
+    aMin: -CUBIC_MAX,
+    aMax: CUBIC_MAX,
+    drawn: [-3, 3],
+    lo: -2.2,
   },
   {
-    id: 'exp',
-    label: 'e^(0.7x)',
-    fTex: String.raw`f(x) = e^{0.7x}`,
-    invTex: String.raw`f^{-1}(x) = \tfrac{1}{0.7}\ln x`,
-    aMin: -2.5,
-    aMax: 1.9,
-    sampleMin: -4.6,
-    sampleMax: 2.3,
-    f: (x) => Math.exp(0.7 * x),
-    fPrime: (x) => 0.7 * Math.exp(0.7 * x),
-    fInv: (y) => Math.log(Math.max(1e-9, y)) / 0.7,
+    id: 'sine',
+    label: 'sin a',
+    tex: String.raw`\sin a`,
+    inverseTex: String.raw`\arcsin b`,
+    ruleTex: String.raw`\frac{1}{\cos a} = \frac{1}{\sqrt{1 - b^2}}`,
+    f: Math.sin,
+    slope: Math.cos,
+    aMin: -Math.PI / 2,
+    aMax: Math.PI / 2,
+    drawn: [-Math.PI / 2, Math.PI / 2],
+    lo: -2.2,
+    level: Math.PI / 2,
+    circleX: 3.3,
   },
   {
-    id: 'sqrt',
-    label: 'x² (x ≥ 0)',
-    fTex: String.raw`f(x) = x^2,\; x \ge 0`,
-    invTex: String.raw`f^{-1}(x) = \sqrt{x}`,
+    id: 'cosine',
+    label: 'cos a',
+    tex: String.raw`\cos a`,
+    inverseTex: String.raw`\arccos b`,
+    ruleTex: String.raw`\frac{1}{-\sin a} = -\frac{1}{\sqrt{1 - b^2}}`,
+    f: Math.cos,
+    slope: (a) => -Math.sin(a),
     aMin: 0,
-    aMax: 1.95,
-    sampleMin: 0,
-    sampleMax: 2.35,
-    f: (x) => x * x,
-    fPrime: (x) => 2 * x,
-    fInv: (y) => Math.sqrt(Math.max(0, y)),
+    aMax: Math.PI,
+    drawn: [0, Math.PI],
+    lo: -2.2,
+    level: Math.PI,
+    circleX: -1.1,
   },
 ];
 
-export function getInversePreset(id: InversePresetId): InversePreset {
-  return INVERSE_PRESETS.find((p) => p.id === id) ?? INVERSE_PRESETS[0];
+/**
+ * One tangent, read twice. rise: its change for 1 to the right.
+ * across: its change for 1 up, or null when it is level and never gets there.
+ */
+export function readTangent(preset: Preset, a: number): { b: number; rise: number; across: number | null } {
+  const slope = preset.slope(a);
+  const rise = Math.abs(slope) < 1e-9 ? 0 : slope;
+  return { b: preset.f(a), rise, across: rise === 0 ? null : 1 / rise };
 }
 
-export function evaluateInversePair(
-  presetId: InversePresetId,
-  aInput: number,
-  triangleHypotenuse = 0.9,
-): InversePairEvaluation {
-  const preset = getInversePreset(presetId);
-  const a = Math.min(preset.aMax, Math.max(preset.aMin, aInput));
-  const b = preset.f(a);
-  const slopeF = preset.fPrime(a);
-  const slopeInv = Math.abs(slopeF) > 1e-9 ? 1 / slopeF : null;
-
-  const norm = Math.hypot(1, slopeF);
-  const dxF = triangleHypotenuse / norm;
-  const dyF = (slopeF * triangleHypotenuse) / norm;
-
-  // Reflection across y = x swaps rise and run
-  const dxInv = dyF;
-  const dyInv = dxF;
-
-  return {
-    presetId,
-    a,
-    b,
-    slopeF,
-    slopeInv,
-    dxF,
-    dyF,
-    dxInv,
-    dyInv,
-  };
+/**
+ * For a whole-number slope of 2 or more, the staircase beside the tangent over a run of 1:
+ * 1 up, then 1/rise to the right, rise times. Each segment is [x0, y0, x1, y1]. Otherwise empty.
+ */
+export function unitSteps(a: number, b: number, rise: number): [number, number, number, number][] {
+  if (rise < 2 || Math.abs(rise - Math.round(rise)) > 1e-9) return [];
+  return Array.from({ length: Math.round(rise) }, (_, k): [number, number, number, number][] => {
+    const x = a + k / rise;
+    const top = b + k + 1;
+    return [[x, top - 1, x, top], [x, top, x + 1 / rise, top]];
+  }).flat();
 }
 
-export function sampleInversePairCurves(
-  presetId: InversePresetId,
-  steps = 180,
-): {
-  fPoints: Array<{ x: number; y: number }>;
-  invPoints: Array<{ x: number; y: number }>;
-} {
-  const preset = getInversePreset(presetId);
-  const count = Math.max(20, steps);
-  const fPoints: Array<{ x: number; y: number }> = [];
-  const invPoints: Array<{ x: number; y: number }> = [];
-
-  for (let i = 0; i <= count; i += 1) {
-    const x = preset.sampleMin + ((preset.sampleMax - preset.sampleMin) * i) / count;
-    const y = preset.f(x);
-    fPoints.push({ x, y });
-    invPoints.push({ x: y, y: x });
+/** The part of the line through p in direction d that lies on the sheet [lo, hi]². p is on the sheet. */
+export function clipToSheet(p: Point, d: Point, lo: number, hi: number): [Point, Point] {
+  let from = -Infinity;
+  let to = Infinity;
+  for (const [start, step] of [[p.x, d.x], [p.y, d.y]]) {
+    if (step === 0) continue;
+    const ends = [(lo - start) / step, (hi - start) / step];
+    from = Math.max(from, Math.min(...ends));
+    to = Math.min(to, Math.max(...ends));
   }
+  return [from, to].map((t) => ({ x: p.x + t * d.x, y: p.y + t * d.y })) as [Point, Point];
+}
 
-  return { fPoints, invPoints };
+/** The input whose mark, as placed on the screen, is closest to the pointer. */
+export function closestInput(preset: Preset, place: (a: number) => Point, target: Point): number {
+  let best = preset.aMin;
+  let bestDistance = Infinity;
+  for (let i = 0; i <= 400; i += 1) {
+    const a = preset.aMin + ((preset.aMax - preset.aMin) * i) / 400;
+    const p = place(a);
+    const distance = Math.hypot(p.x - target.x, p.y - target.y);
+    if (distance < bestDistance) [best, bestDistance] = [a, distance];
+  }
+  return best;
 }

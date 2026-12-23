@@ -1,70 +1,62 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  DERIVATIVE_PRESETS,
-  classifyPointBehavior,
-  evaluateFunction,
-  findCriticalPoints,
-  findInflectionPoints,
-  sampleDerivativeCurve,
-  sampleFunctionCurve,
-} from './math';
+import { CURVES, LIFT, isHit, snap } from './math';
+
+const curves = Object.values(CURVES);
 
 describe('derivative-grapher math', () => {
-  test('evaluates analytic derivatives accurately via central difference check', () => {
+  test('slope matches a central difference', () => {
     const h = 1e-5;
-    for (const preset of DERIVATIVE_PRESETS) {
-      const testXs = [preset.xMin * 0.6, -0.4, 0, 0.75, preset.xMax * 0.6];
-      for (const x of testXs) {
-        const evalAtX = evaluateFunction(preset.id, x);
-        const fPlus = evaluateFunction(preset.id, x + h).y;
-        const fMinus = evaluateFunction(preset.id, x - h).y;
-        const numDy = (fPlus - fMinus) / (2 * h);
-        expect(evalAtX.dy).toBeCloseTo(numDy, 5);
+    for (const { f, slope, reach } of curves) {
+      for (const x of [-reach, -0.4, 0.75, reach]) {
+        expect(slope(x)!).toBeCloseTo((f(x + h) - f(x - h)) / (2 * h), 6);
+      }
+    }
+    expect(CURVES.corner.slope(0)).toBeNull();
+  });
 
-        const dfPlus = evaluateFunction(preset.id, x + h).dy;
-        const dfMinus = evaluateFunction(preset.id, x - h).dy;
-        const numDdy = (dfPlus - dfMinus) / (2 * h);
-        expect(evalAtX.ddy).toBeCloseTo(numDdy, 5);
+  test('marker answers are true, and copying f misses at least one', () => {
+    for (const curve of curves) {
+      curve.markers.forEach(({ x, truth }, i) => {
+        if (curve.markerKind === 'height') expect(curve.slope(x)!).toBeCloseTo(truth, 8);
+        expect(isHit(curve, i, truth)).toBe(true);
+      });
+      expect(curve.markers.every(({ start }, i) => isHit(curve, i, start))).toBe(false);
+    }
+  });
+
+  test('the quartic is steepest at -1 and 1 on the whole interval', () => {
+    const slope = (x: number) => CURVES.quartic.slope(x)!;
+    expect(slope(-1)).toBeCloseTo(1.2, 8);
+    expect(slope(1)).toBeCloseTo(-1.2, 8);
+    for (let i = -196; i <= 196; i += 1) {
+      if (Math.abs(i) !== 100) expect(Math.abs(slope(i / 100))).toBeLessThan(1.2);
+    }
+  });
+
+  test('slider steps land on each stop and can leave it', () => {
+    for (const curve of curves) {
+      const steps = Math.round(curve.reach / 0.02);
+      const reached = Array.from({ length: 2 * steps + 1 }, (_, i) => snap(curve, (i - steps) * 0.02, 0.01));
+      expect(new Set(reached).size).toBe(reached.length);
+      for (const stop of curve.stops) {
+        expect(reached).toContain(stop);
+        expect(curve.slope(stop) ?? 0).toBeCloseTo(0, 12);
       }
     }
   });
 
-  test('critical points are exact zeros of f′(x) inside preset domains', () => {
-    for (const preset of DERIVATIVE_PRESETS) {
-      const roots = findCriticalPoints(preset.id);
-      expect(roots.length).toBeGreaterThan(0);
-      for (const r of roots) {
-        expect(r).toBeGreaterThanOrEqual(preset.xMin);
-        expect(r).toBeLessThanOrEqual(preset.xMax);
-        expect(evaluateFunction(preset.id, r).dy).toBeCloseTo(0, 8);
+  test('the slope bar stays inside both graphs at every lift', () => {
+    for (const { f, slope, reach, heights, slopes } of curves) {
+      for (let i = -100; i <= 100; i += 1) {
+        const x = (i / 100) * reach;
+        const m = slope(x) ?? 0;
+        expect(m).toBeGreaterThan(slopes[0]);
+        expect(m).toBeLessThan(slopes[1]);
+        for (const y of [f(x), f(x) + m]) {
+          expect(y + LIFT[0]).toBeGreaterThan(heights[0]);
+          expect(y + LIFT[1]).toBeLessThan(heights[1]);
+        }
       }
     }
-  });
-
-  test('inflection points are zeros of f″(x) and match extrema of f′(x)', () => {
-    const quarticInflections = findInflectionPoints('quartic');
-    expect(quarticInflections).toEqual([-1, 1]);
-    expect(evaluateFunction('quartic', -1).ddy).toBeCloseTo(0, 8);
-    expect(evaluateFunction('quartic', -1).dy).toBeCloseTo(1.2, 8);
-    // Neighboring slopes are strictly lower than the peak of f' at x = -1
-    expect(evaluateFunction('quartic', -1.2).dy).toBeLessThan(evaluateFunction('quartic', -1).dy);
-    expect(evaluateFunction('quartic', -0.8).dy).toBeLessThan(evaluateFunction('quartic', -1).dy);
-
-    expect(classifyPointBehavior('quartic', -1)).toBe('inflection');
-    expect(classifyPointBehavior('cubic', -Math.sqrt(1.6))).toBe('local-max');
-    expect(classifyPointBehavior('cubic', Math.sqrt(1.6))).toBe('local-min');
-  });
-
-  test('curve samplers produce monotonic x points within requested range', () => {
-    const fPts = sampleFunctionCurve('sine', -3.5, 3.5, 100);
-    expect(fPts.length).toBe(101);
-    expect(fPts[0].x).toBeCloseTo(-3.5, 8);
-    expect(fPts[fPts.length - 1].x).toBeCloseTo(3.5, 8);
-
-    const dfPts = sampleDerivativeCurve('sine', -3.5, 0, 50);
-    expect(dfPts.length).toBe(51);
-    expect(dfPts[0].x).toBeCloseTo(-3.5, 8);
-    expect(dfPts[dfPts.length - 1].x).toBeCloseTo(0, 8);
-    expect(dfPts[dfPts.length - 1].y).toBeCloseTo(1.5, 8);
   });
 });

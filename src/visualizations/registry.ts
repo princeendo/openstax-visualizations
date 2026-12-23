@@ -81,58 +81,58 @@ export const VISUALIZATION_REGISTRY: Record<string, VisualizationMeta> = {
   },
   'derivative-grapher': {
     id: 'derivative-grapher',
-    title: "Watch f'(x) Draw Itself",
+    title: 'Slopes Draw a New Graph',
     subtitle:
-      "Slide along f(x) on top and watch its tangent slope plot f'(x) live underneath—linking peaks and valleys to zeros.",
+      'At each x, stand the slope of f as a bar. Predict the graph the bars will draw, then sweep to check it.',
     component: lazy(() => import('./derivative-grapher')),
   },
   'product-rule-geometry': {
     id: 'product-rule-geometry',
-    title: 'Geometric Product Rule Box',
+    title: 'A Growing Box',
     subtitle:
-      "See (uv)' visually as two growing edge strips u·Δv + v·Δu while the corner Δu·Δv vanishes as Δx → 0.",
+      'Let a box grow by one small step, then divide the new area by Δx. Which pieces are left when Δx shrinks?',
     component: lazy(() => import('./product-rule-geometry')),
   },
   'position-velocity-accel': {
     id: 'position-velocity-accel',
-    title: 'Motion Lab: Position, Velocity & Acceleration',
+    title: 'Speeding Up and Slowing Down',
     subtitle:
-      'Watch a particle move along a 1D track while s(t), v(t), and a(t) explain when it speeds up vs. slows down.',
+      'Turn the slope of a position graph into a velocity arrow, and find out when acceleration makes the arrow longer.',
     component: lazy(() => import('./position-velocity-accel')),
   },
   'trig-derivative-compass': {
     id: 'trig-derivative-compass',
-    title: 'Unit-Circle Velocity & Trig Derivatives',
+    title: 'Trig Slopes as Quarter Turns',
     subtitle:
-      "Spin around the unit circle and see why the tangent velocity vector (−sin θ, cos θ) makes (sin θ)' = cos θ.",
+      'Take a small step around the unit circle and enlarge it. The step becomes an arrow a quarter turn ahead, and its height is the slope of the wave.',
     component: lazy(() => import('./trig-derivative-compass')),
   },
   'chain-rule-gears': {
     id: 'chain-rule-gears',
-    title: 'Chain Rule Stretch Multiplier',
+    title: 'Chain Rule: One Stretch After Another',
     subtitle:
-      "Watch a small Δx step stretch by g'(x) into Δu on the middle line, then stretch again by f'(u) into Δy.",
+      'Carry one small step from x to u and from u to y. Each function stretches, shrinks or reverses it, and the graph shows what is left as a slope.',
     component: lazy(() => import('./chain-rule-gears')),
   },
   'inverse-derivative-reciprocal': {
     id: 'inverse-derivative-reciprocal',
-    title: "Mirrored Slopes: (f⁻¹)'(b) = 1 / f'(a)",
+    title: 'One Tangent, Read from Both Axes',
     subtitle:
-      "Drag P = (a, b) along f and watch the tangent's rise/run triangle flip across y = x into run/rise at Q = (b, a).",
+      'Go 1 right, then 1 up, and read the same tangent line each time. Turn the sheet over to see which reading is the slope of the inverse.',
     component: lazy(() => import('./inverse-derivative-reciprocal')),
   },
   'implicit-curves': {
     id: 'implicit-curves',
-    title: 'Implicit Curve Tangent Explorer',
+    title: 'Two Areas That Must Cancel',
     subtitle:
-      'Slide around closed loops like x² + y² = 4 and the Folium of Descartes without solving for y = f(x).',
+      'On x² + y² = 4, two squares share a fixed area. Turn a small step until one loses what the other gains. Which way does it point?',
     component: lazy(() => import('./implicit-curves')),
   },
   'exp-self-derivative': {
     id: 'exp-self-derivative',
     title: 'Why eˣ Is Its Own Derivative',
     subtitle:
-      'Slide the base b of bˣ and watch the derivative curve (ln b)·bˣ snap onto bˣ at b = e—plus inspect d/dx[ln x] = 1/x.',
+      'Drag a tangent along bˣ and watch the triangle under it. Which parts change, and which base makes slope equal height?',
     component: lazy(() => import('./exp-self-derivative')),
   },
   'riemann-sums': {

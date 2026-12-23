@@ -1,761 +1,492 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type PointerEvent } from 'react';
 import { MathTex } from '../../components/MathTex';
-import { PlotGrid } from '../shared/PlotGrid';
-import { buildPolylinePath, clamp, createPlotTransform, formatNum } from '../shared/plot';
-import {
-  DERIVATIVE_PRESETS,
-  classifyPointBehavior,
-  evaluateFunction,
-  findCriticalPoints,
-  getDerivativePreset,
-  sampleDerivativeCurve,
-  sampleFunctionCurve,
-  type DerivativePresetId,
-} from './math';
+import { clamp, formatNum } from '../shared/plot';
+import { CURVES, LEVEL, LIFT, isHit, snap, type Curve, type CurveId } from './math';
 
-const SVG_WIDTH = 800;
-const SVG_HEIGHT = 560;
-const PANEL_X = 16;
-const PANEL_WIDTH = 768;
-const TOP_PANEL_Y = 16;
-const BOTTOM_PANEL_Y = 295;
-const PANEL_HEIGHT = 249;
+const RUN = 'var(--math-secant)';
+const SLOPE = 'var(--math-tangent)';
+const CURVE = 'var(--math-curve)';
+const X_COLOR = 'var(--math-parameter)';
+const GUESS = 'var(--math-axis)';
+const LABEL = 'var(--math-axis-label)';
+const RING = { stroke: 'var(--math-handle-ring)', strokeWidth: 2 };
+const HALO = { paintOrder: 'stroke', stroke: 'var(--math-canvas-bg)', strokeWidth: 4, strokeLinejoin: 'round' } as const;
 
-interface DiscoveryPrompt {
-  id: string;
-  title: string;
-  description: string;
-  preset: DerivativePresetId;
-  x0: number;
-  xMaxVisited: number;
-  showGhost: boolean;
+const LEFT = 22;
+const RIGHT = 8;
+const TOP = 26;
+// Holds the lower title and the markers that slide along x.
+const GAP = 46;
+const BOTTOM = 20;
+const BAR_STEP = 0.2;
+
+interface View {
+  curve: CurveId;
+  x: number;
+  /** The inputs P has visited. The slope graph is drawn only there. */
+  seen: [number, number];
+  lift: number;
+  guesses: number[];
 }
 
-const DISCOVERY_PROMPTS: DiscoveryPrompt[] = [
+const open = (id: CurveId, next: Partial<View> = {}): View => {
+  const { reach, markers } = CURVES[id];
+  return { curve: id, x: -reach, seen: [-reach, -reach], lift: 0, guesses: markers.map((m) => m.start), ...next };
+};
+
+const PROMPTS: Array<{ title: string; description: string; view: () => View }> = [
   {
-    id: 'extrema-zeros',
-    title: '1. Predict zeros at peaks & valleys',
-    description:
-      'At x₀ ≈ −1.26, f(x) hits a peak where the tangent is flat (slope = 0), so f′(x) crosses zero right below. Drag P to the valley at +1.26 too.',
-    preset: 'cubic',
-    x0: -1.265,
-    xMaxVisited: -1.265,
-    showGhost: true,
+    title: 'High curve, high slope?',
+    description: 'The three markers start at the heights of f. Drag each one to the height you expect for f′ at that x. Then sweep.',
+    view: () => open('cubic'),
   },
   {
-    id: 'sine-cosine',
-    title: '2. Watch sin(x) trace cos(x)',
-    description:
-      'Hide the ghost or press Sweep to watch 1.5 sin(x) draw 1.5 cos(x). Steepest upward crossings produce peaks in f′(x); crests produce zeros.',
-    preset: 'sine',
-    x0: 0,
-    xMaxVisited: 0,
-    showGhost: false,
+    title: 'Lift the whole curve',
+    description: 'All the slopes are drawn. If every point of f rises by 1, which slope bars will change? Drag the ↕ handle to find out.',
+    view: () => open('cubic', { x: 0, seen: [-2, 2], guesses: [] }),
   },
   {
-    id: 'inflection-peak',
-    title: '3. Inflection point = peak of f′(x)',
-    description:
-      'On the quartic wave at x₀ = −1, the curve switches from curving up to curving down—making the upward tilt steepest and f′(x) hit a local peak.',
-    preset: 'quartic',
-    x0: -1,
-    xMaxVisited: 2.4,
-    showGhost: true,
+    title: 'Where will f′ turn around?',
+    description: 'The lower graph will turn around at two places. The markers start at the valleys of f. Slide them to where you expect the turns. Then sweep.',
+    view: () => open('quartic'),
+  },
+  {
+    title: 'Sweep past a corner',
+    description: 'Set the markers for |x| at x = −1 and x = 1. Then sweep to the corner. What can the lower graph show at x = 0?',
+    view: () => open('corner'),
   },
 ];
 
+const minus = (text: string) => text.replace('-', '−');
+const num = (value: number, digits = 2) => minus(formatNum(value, digits));
+const round = (value: number, step: number) => Math.round(value / step) / Math.round(1 / step);
+const integers = ([from, to]: [number, number]) => Array.from({ length: Math.floor(to) - Math.ceil(from) + 1 }, (_, i) => Math.ceil(from) + i);
+
+function explain({ x, seen, lift, guesses }: View, curve: Curve, revealed: (index: number) => boolean): string {
+  const { f, slope, reach, markers, markerKind } = curve;
+  const m = slope(x);
+  if (m === null) return 'At the corner the tangent from the left has slope −1 and the tangent from the right has slope 1. No single bar can stand here. The graph of |x| has no break at 0, but the graph of f′ does.';
+  if (lift !== 0) return `Every height ${lift > 0 ? 'rose' : 'fell'} by ${num(Math.abs(lift), 1)}. No slope bar changed. f′ records only steepness, so it cannot tell you how high the curve is.`;
+  const complete = seen[0] === -reach && seen[1] === reach;
+  if (complete && x === reach) {
+    const missed = guesses.filter((guess, i) => !isHit(curve, i, guess)).length;
+    const score = guesses.length === 0 ? '' : missed === 0 ? 'Your markers fit. ' : `${missed} of ${guesses.length} markers missed. `;
+    if (curve.id === 'cubic') return `${score}Where f has its peak and its valley, the tangent is level and f′ is 0. Between them f falls, so f′ is below the axis. At x = 0 the height of f is 0.5, but the slope is −1.2.`;
+    if (curve.id === 'quartic') return `${score}On this interval f′ turns around where f is steepest, not where f turns. At x = −1 the climb is steepest and f stops bending up and starts bending down. At x = 1 the descent is steepest and the bend changes back.`;
+    return `${score}The bar is −1 all the way to the corner and 1 after it. The two open rings mark a gap: |x| has no slope at x = 0.`;
+  }
+  // The marker just passed, while its miss is still beside the bar.
+  const passed = markerKind === 'height' ? guesses.findIndex((guess, i) => revealed(i) && Math.abs(x - markers[i].x) < 0.35 && !isHit(curve, i, guess)) : -1;
+  if (passed >= 0) {
+    const { x: at, truth } = markers[passed];
+    const does = truth === 0 ? 'is level' : `${truth > 0 ? 'climbs' : 'falls'} at a rate of ${num(Math.abs(truth), 1)}`;
+    return `At x = ${num(at)} your marker was at ${num(guesses[passed])}. The height of f there is ${num(f(at))}, but f ${does}. The slope is ${num(truth, 1)}.`;
+  }
+  if (Math.abs(m) < 1e-9) return 'The tangent is level. It reaches the wall at the height of P, so the bar has no length and f′ is 0.';
+  if (m > 0) return 'The wall stands 1 unit to the right of P. After a run of 1, the tangent has risen by its slope. That rise is the bar. The same bar stands on the lower axis, directly below P.';
+  return 'f is falling, so the tangent meets the wall below the level of P. The bar hangs down by the same length on both graphs. It is hatched because the slope is negative.';
+}
+
 export function DerivativeGrapherViz() {
-  const uid = useId().replace(/:/g, '');
-  const topClipId = `dg-top-${uid}`;
-  const botClipId = `dg-bot-${uid}`;
-
-  const [preset, setPreset] = useState<DerivativePresetId>('cubic');
-  const [x0, setX0] = useState<number>(-1.265);
-  const [xMaxVisited, setXMaxVisited] = useState<number>(-1.265);
-  const [showGhost, setShowGhost] = useState<boolean>(true);
-  const [activePromptId, setActivePromptId] = useState<string>('extrema-zeros');
-  const [isDragging, setIsDragging] = useState<boolean>(false);
-  const [isPlaying, setIsPlaying] = useState<boolean>(false);
-
-  const svgRef = useRef<SVGSVGElement | null>(null);
-  const animRef = useRef<number | null>(null);
-
-  const presetMeta = getDerivativePreset(preset);
-  const evalPt = evaluateFunction(preset, x0);
-  const behavior = classifyPointBehavior(preset, x0);
-  const criticalPts = useMemo(() => findCriticalPoints(preset), [preset]);
-
-  const topTransform = useMemo(
-    () => createPlotTransform(presetMeta.fBounds, PANEL_WIDTH, PANEL_HEIGHT),
-    [presetMeta.fBounds],
-  );
-  const botTransform = useMemo(
-    () => createPlotTransform(presetMeta.dfBounds, PANEL_WIDTH, PANEL_HEIGHT),
-    [presetMeta.dfBounds],
-  );
+  const [view, setView] = useState<View>(PROMPTS[0].view);
+  const [active, setActive] = useState<number | null>(0);
+  const [playing, setPlaying] = useState(false);
+  const [width, setWidth] = useState(680);
+  const svgRef = useRef<SVGSVGElement>(null);
+  const dragging = useRef<string | null>(null);
+  const uid = useId();
 
   useEffect(() => {
+    const observer = new ResizeObserver(([entry]) => setWidth(Math.max(240, entry.contentRect.width)));
+    const svg = svgRef.current!;
+    observer.observe(svg);
+    // A touch on a handle (a <g>) drags it. A touch on the background <rect> can still scroll the page.
+    const hold = (event: TouchEvent) => {
+      if ((event.target as Element).closest('g[data-drag]')) event.preventDefault();
+    };
+    svg.addEventListener('touchstart', hold, { passive: false });
     return () => {
-      if (animRef.current !== null) {
-        cancelAnimationFrame(animRef.current);
-      }
+      observer.disconnect();
+      svg.removeEventListener('touchstart', hold);
     };
   }, []);
 
-  const stopSweep = () => {
-    if (animRef.current !== null) {
-      cancelAnimationFrame(animRef.current);
-      animRef.current = null;
-    }
-    setIsPlaying(false);
-  };
+  const { x, seen, lift, guesses } = view;
+  const curve = CURVES[view.curve];
+  const { reach, heights, slopes, markers, markerKind } = curve;
+  const f = (t: number) => curve.f(t) + lift;
+  const m = curve.slope(x);
+  const complete = seen[0] === -reach && seen[1] === reach;
+  const has = (t: number) => seen[0] <= t && t <= seen[1];
+  const revealed = (i: number) => (markerKind === 'height' ? has(markers[i].x) : complete);
 
-  const updateX = (nextX: number, expandVisited = true) => {
-    const clamped = clamp(nextX, presetMeta.xMin, presetMeta.xMax);
-    setX0(clamped);
-    if (expandVisited) {
-      setXMaxVisited((prev) => Math.max(prev, clamped));
-    }
-  };
+  const visit = (to: number) =>
+    setView((prev) => {
+      const next = clamp(to, -reach, reach);
+      return { ...prev, x: next, seen: [Math.min(prev.seen[0], next), Math.max(prev.seen[1], next)] };
+    });
 
-  const handleTogglePlay = () => {
-    if (isPlaying) {
-      stopSweep();
+  useEffect(() => {
+    if (!playing) return;
+    const from = x >= reach ? -reach : x;
+    // The corner has no single slope. Wait there until the student continues.
+    const stop = curve.id === 'corner' && from < 0 ? 0 : reach;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      visit(stop);
+      setPlaying(false);
       return;
     }
-    stopSweep();
-    const startX = x0 >= presetMeta.xMax - 0.08 ? presetMeta.xMin : x0;
-    if (startX === presetMeta.xMin) {
-      setXMaxVisited(presetMeta.xMin);
-    }
-    const endX = presetMeta.xMax;
-    const span = endX - startX;
-    const fullSpan = presetMeta.xMax - presetMeta.xMin;
-    const durationMs = Math.max(600, (span / fullSpan) * 4200);
-    const startTime = performance.now();
-    setIsPlaying(true);
+    let start: number | null = null;
+    let frame = requestAnimationFrame(function step(now) {
+      start ??= now;
+      const next = Math.min(stop, from + ((now - start) / 7000) * 2 * reach);
+      visit(next);
+      if (next < stop) frame = requestAnimationFrame(step);
+      else setPlaying(false);
+    });
+    return () => cancelAnimationFrame(frame);
+    // The sweep starts from the x at the moment it is switched on.
+  }, [playing]);
 
-    const step = (now: number) => {
-      const frac = clamp((now - startTime) / durationMs, 0, 1);
-      const currentX = startX + span * frac;
-      setX0(currentX);
-      setXMaxVisited((prev) => Math.max(prev, currentX));
-      if (frac < 1) {
-        animRef.current = requestAnimationFrame(step);
-      } else {
-        animRef.current = null;
-        setIsPlaying(false);
-      }
-    };
-
-    animRef.current = requestAnimationFrame(step);
+  const load = (next: View, prompt: number | null) => {
+    setPlaying(false);
+    setView(next);
+    setActive(prompt);
   };
-
-  const selectPreset = (nextPreset: DerivativePresetId) => {
-    stopSweep();
-    const meta = getDerivativePreset(nextPreset);
-    const initX = clamp(-1.2, meta.xMin, meta.xMax);
-    setPreset(nextPreset);
-    setX0(initX);
-    setXMaxVisited(initX);
+  const moveX = (to: number, within: number) => {
+    setPlaying(false);
+    visit(snap(curve, to, within));
   };
+  const moveLift = (to: number) => setView((prev) => ({ ...prev, lift: clamp(round(to, 0.1), ...LIFT) }));
+  const guessRange: [number, number] = markerKind === 'height' ? [slopes[0] + 0.1, slopes[1] - 0.1] : [-1.95, 1.95];
+  const moveGuess = (index: number, to: number) =>
+    setView((prev) => ({ ...prev, guesses: prev.guesses.map((old, i) => (i === index ? clamp(round(to, 0.05), ...guessRange) : old)) }));
 
-  const applyPrompt = (prompt: DiscoveryPrompt) => {
-    stopSweep();
-    setPreset(prompt.preset);
-    setX0(prompt.x0);
-    setXMaxVisited(prompt.xMaxVisited);
-    setShowGhost(prompt.showGhost);
-    setActivePromptId(prompt.id);
+  // One unit is the same length in every direction on both graphs, so the bar never changes length.
+  const phone = width < 480;
+  const font = phone ? 11 : 13;
+  const [padLeft, padRight] = [LEFT + 38, RIGHT + 38];
+  const unit = Math.min(74, (width - padLeft - padRight) / (2 * reach + 1));
+  const startX = Math.max(padLeft, (width - (2 * reach + 1) * unit) / 2);
+  const right = width - RIGHT;
+  const topEnd = TOP + (heights[1] - heights[0]) * unit;
+  const lowTop = topEnd + GAP;
+  const lowEnd = lowTop + (slopes[1] - slopes[0]) * unit;
+  const height = lowEnd + BOTTOM;
+  const sx = (t: number) => startX + (t + reach) * unit;
+  const sy = (y: number) => TOP + (heights[1] - y) * unit;
+  const gy = (slope: number) => lowTop + (slopes[1] - slope) * unit;
+  const columns = integers([(LEFT - startX) / unit - reach, (right - startX) / unit - reach]);
+  const [px, py] = [sx(x), sy(f(x))];
+  const wall = sx(x + 1);
+  const liftX = startX - 24;
+  const liftY = sy(f(-reach));
+
+  const drag = (event: PointerEvent<SVGSVGElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const atX = (event.clientX - rect.left - startX) / unit - reach;
+    const y = event.clientY - rect.top;
+    const target = dragging.current!;
+    if (target === 'x') moveX(atX, 5 / unit);
+    else if (target === 'lift') moveLift(heights[1] - (y - TOP) / unit - curve.f(-reach));
+    else moveGuess(Number(target), markerKind === 'height' ? slopes[1] - (y - lowTop) / unit : atX);
   };
-
-  const clientToWorldX = (clientX: number): number => {
-    const svg = svgRef.current;
-    if (!svg) return x0;
-    const rect = svg.getBoundingClientRect();
-    const svgX = ((clientX - rect.left) / rect.width) * SVG_WIDTH;
-    const localX = clamp(svgX - PANEL_X, 0, PANEL_WIDTH);
-    return topTransform.toWorldX(localX);
-  };
-
-  const handleSvgPointerDown = (event: React.PointerEvent<SVGSVGElement>) => {
-    stopSweep();
+  const handlePointerDown = (event: PointerEvent<SVGSVGElement>) => {
+    const target = (event.target as Element).closest('[data-drag]')?.getAttribute('data-drag');
+    if (!target) return;
     event.currentTarget.setPointerCapture(event.pointerId);
-    setIsDragging(true);
-    updateX(clientToWorldX(event.clientX));
+    dragging.current = target;
+    drag(event);
   };
 
-  const handleSvgPointerMove = (event: React.PointerEvent<SVGSVGElement>) => {
-    if (!isDragging) return;
-    updateX(clientToWorldX(event.clientX));
+  /** A line through (t, y(t)) that breaks where y is null. */
+  const path = (from: number, to: number, y: (t: number) => number | null) => {
+    let pen = 'M';
+    return Array.from({ length: 161 }, (_, i) => {
+      const t = from + ((to - from) * i) / 160;
+      const at = y(t);
+      const part = at === null ? '' : `${pen}${sx(t).toFixed(2)} ${at.toFixed(2)}`;
+      pen = at === null ? 'M' : 'L';
+      return part;
+    }).join('');
   };
-
-  const handleSvgPointerUp = () => {
-    setIsDragging(false);
-  };
-
-  // Curve paths
-  const fPath = useMemo(() => {
-    const pts = sampleFunctionCurve(preset, presetMeta.xMin, presetMeta.xMax, 220);
-    return buildPolylinePath(pts, topTransform);
-  }, [preset, presetMeta.xMin, presetMeta.xMax, topTransform]);
-
-  const dfGhostPath = useMemo(() => {
-    const pts = sampleDerivativeCurve(preset, presetMeta.xMin, presetMeta.xMax, 220);
-    return buildPolylinePath(pts, botTransform);
-  }, [preset, presetMeta.xMin, presetMeta.xMax, botTransform]);
-
-  const dfTracedPath = useMemo(() => {
-    const endX = clamp(xMaxVisited, presetMeta.xMin, presetMeta.xMax);
-    if (endX <= presetMeta.xMin + 1e-4) return '';
-    const pts = sampleDerivativeCurve(preset, presetMeta.xMin, endX, 200);
-    return buildPolylinePath(pts, botTransform);
-  }, [preset, presetMeta.xMin, presetMeta.xMax, xMaxVisited, botTransform]);
-
-  // Current P and P' coordinates (panel-local and global SVG)
-  const localPx = topTransform.toScreenX(x0);
-  const localPy = topTransform.toScreenY(evalPt.y);
-  const localDy = botTransform.toScreenY(evalPt.dy);
-
-  const globalPx = PANEL_X + localPx;
-  const globalPy = TOP_PANEL_Y + localPy;
-  const globalDy = BOTTOM_PANEL_Y + localDy;
-
-  // Tangent line segment around P on top panel
-  const tanDx = 0.85;
-  const tanX1 = x0 - tanDx;
-  const tanY1 = evalPt.y - evalPt.dy * tanDx;
-  const tanX2 = x0 + tanDx;
-  const tanY2 = evalPt.y + evalPt.dy * tanDx;
-
-  // Slope rise/run badge geometry
-  const slopeRun = 0.55;
-  const slopeRunX = x0 + slopeRun <= presetMeta.xMax ? x0 + slopeRun : x0 - slopeRun;
-  const slopeDir = slopeRunX >= x0 ? 1 : -1;
-  const slopeRiseY = evalPt.y + evalPt.dy * (slopeRunX - x0);
-
-  const insightMessage = useMemo(() => {
-    switch (behavior) {
-      case 'local-max':
-        return 'Peak on f(x): the tangent goes completely flat (slope = 0), so f′(x) crosses the axis from positive to negative.';
-      case 'local-min':
-        return 'Valley on f(x): the tangent goes flat (slope = 0), so f′(x) crosses the axis from negative to positive.';
-      case 'inflection':
-        return `Inflection point on f(x): curvature flips sign here, making the slope reach an extreme value f′(${formatNum(x0)}) = ${formatNum(evalPt.dy)}.`;
-      case 'increasing':
-        return `f(x) is climbing (tangent tilts up, slope = ${formatNum(evalPt.dy)} > 0), so the point on f′(x) sits above the axis.`;
-      case 'decreasing':
-        return `f(x) is falling (tangent tilts down, slope = ${formatNum(evalPt.dy)} < 0), so the point on f′(x) sits below the axis.`;
-    }
-  }, [behavior, evalPt.dy, x0]);
+  const slopePath = path(seen[0], seen[1], (t) => {
+    // Leaves room for the open rings at a corner.
+    const slope = curve.slope(curve.id === 'corner' && Math.abs(t) < 5 / unit ? 0 : t);
+    return slope === null ? null : gy(slope);
+  });
+  const bar = (at: number, zero: number, slope: number, thick: number, opacity: number) => (
+    <rect
+      x={at - thick / 2}
+      y={Math.min(zero, zero - slope * unit)}
+      width={thick}
+      height={Math.abs(slope) * unit}
+      fill={slope < 0 ? `url(#${uid}-hatch)` : SLOPE}
+      stroke={SLOPE}
+      strokeWidth={thick > 9 ? 1.5 : 0.6}
+      opacity={opacity}
+    />
+  );
+  const standing = Array.from({ length: 2 * Math.floor(reach / BAR_STEP + 1e-9) + 1 }, (_, i) => round((i - Math.floor(reach / BAR_STEP + 1e-9)) * BAR_STEP, BAR_STEP)).filter(has);
+  const landmarks = { cubic: [-LEVEL, LEVEL], quartic: [-1, 1], corner: [] }[curve.id];
+  const oneSide = (m ?? 0) > 0 ? 1 : -1;
 
   return (
     <div className="viz-workspace">
       <div className="surface-card viz-stage-card">
         <div className="viz-toolbar">
-          <div className="preset-pills" role="group" aria-label="Choose function preset">
-            {DERIVATIVE_PRESETS.map((item) => (
+          <div className="preset-pills" role="group" aria-label="Curve">
+            {Object.values(CURVES).map((item) => (
               <button
                 key={item.id}
                 type="button"
-                className={`btn btn-sm ${preset === item.id ? 'is-selected' : ''}`}
-                onClick={() => selectPreset(item.id)}
+                className={`btn btn-sm ${item.id === curve.id ? 'is-selected' : ''}`}
+                aria-pressed={item.id === curve.id}
+                onClick={() => load(open(item.id), null)}
               >
                 {item.label}
               </button>
             ))}
           </div>
-
-          <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              className="btn btn-sm btn-primary"
-              onClick={handleTogglePlay}
-            >
-              {isPlaying ? 'Pause Sweep' : 'Sweep f′(x)'}
-            </button>
-            <button
-              type="button"
-              className={`btn btn-sm ${!showGhost ? 'is-selected' : ''}`}
-              onClick={() => {
-                setShowGhost((prev) => {
-                  const next = !prev;
-                  if (!next) {
-                    setXMaxVisited(x0);
-                  }
-                  return next;
-                });
-              }}
-              title="Hide full f′(x) curve so you can predict before sweeping"
-            >
-              {showGhost ? 'Hide Ghost f′' : 'Show Ghost f′'}
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => {
-                stopSweep();
-                setX0(presetMeta.xMin);
-                setXMaxVisited(presetMeta.xMin);
-              }}
-            >
-              Clear Trace
-            </button>
-          </div>
+          <button type="button" className="btn btn-sm btn-primary" onClick={() => setPlaying(!playing)}>
+            {playing ? 'Pause' : m === null ? 'Continue past the corner' : 'Sweep P to the right'}
+          </button>
         </div>
 
         <div className="svg-stage-wrap">
           <svg
             ref={svgRef}
             className="viz-svg"
-            style={{ aspectRatio: `${SVG_WIDTH} / ${SVG_HEIGHT}`, cursor: isDragging ? 'grabbing' : 'ew-resize' }}
-            viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
-            onPointerDown={handleSvgPointerDown}
-            onPointerMove={handleSvgPointerMove}
-            onPointerUp={handleSvgPointerUp}
-            onPointerCancel={handleSvgPointerUp}
-            aria-label="Dual stacked graphs of f(x) and its derivative f'(x)"
+            viewBox={`0 0 ${width} ${height}`}
+            style={{ aspectRatio: `${width} / ${height}`, touchAction: 'pan-y' }}
+            fontSize={font}
+            fontFamily="var(--font-sans)"
+            onPointerDown={handlePointerDown}
+            onPointerMove={(event) => dragging.current && drag(event)}
+            onPointerUp={() => (dragging.current = null)}
+            onPointerCancel={() => (dragging.current = null)}
+            role="img"
+            aria-label={`Graph of f above the graph of its slope. At x = ${num(x)} the height of f is ${num(f(x))} and ${m === null ? 'there is no slope.' : `the slope is ${num(m)}. The slope is a bar on a wall 1 unit to the right of P, and the same bar stands on the lower graph below P.`}`}
           >
             <defs>
-              <clipPath id={topClipId}>
-                <rect x={0} y={0} width={PANEL_WIDTH} height={PANEL_HEIGHT} rx={6} />
+              <clipPath id={`${uid}-top`}>
+                <rect x={LEFT} y={TOP} width={right - LEFT} height={topEnd - TOP} />
               </clipPath>
-              <clipPath id={botClipId}>
-                <rect x={0} y={0} width={PANEL_WIDTH} height={PANEL_HEIGHT} rx={6} />
-              </clipPath>
+              <pattern id={`${uid}-hatch`} width={4} height={4} patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                <rect width={1.6} height={4} fill={SLOPE} />
+              </pattern>
             </defs>
 
-            {/* Top Panel: f(x) */}
-            <g transform={`translate(${PANEL_X}, ${TOP_PANEL_Y})`}>
-              <rect
-                x={0}
-                y={0}
-                width={PANEL_WIDTH}
-                height={PANEL_HEIGHT}
-                rx={6}
-                fill="var(--math-canvas-bg)"
-                stroke="var(--math-grid-major)"
-                strokeWidth={1.2}
-              />
-              <g clipPath={`url(#${topClipId})`}>
-                <PlotGrid transform={topTransform} xLabel="x" yLabel="f(x)" />
-
-                {/* Critical point alignment dots on top curve */}
-                {criticalPts.map((cx) => {
-                  const revealed = showGhost || xMaxVisited >= cx - 0.02;
-                  if (!revealed) return null;
-                  const cy = evaluateFunction(preset, cx).y;
-                  return (
-                    <circle
-                      key={`crit-top-${cx}`}
-                      cx={topTransform.toScreenX(cx)}
-                      cy={topTransform.toScreenY(cy)}
-                      r={4.5}
-                      fill="var(--math-canvas-bg)"
-                      stroke="var(--math-handle-q)"
-                      strokeWidth={2.2}
-                    />
-                  );
-                })}
-
-                {/* Main f(x) curve */}
-                <path
-                  d={fPath}
-                  fill="none"
-                  stroke="var(--math-curve)"
-                  strokeWidth="var(--math-curve-width)"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  style={{ filter: 'var(--math-glow)' }}
-                />
-
-                {/* Slope rise/run visual hint */}
-                {Math.abs(evalPt.dy) > 0.12 && (
-                  <g opacity={0.85}>
-                    <polygon
-                      points={`${localPx},${localPy} ${topTransform.toScreenX(slopeRunX)},${localPy} ${topTransform.toScreenX(slopeRunX)},${topTransform.toScreenY(slopeRiseY)}`}
-                      fill="var(--math-delta-fill)"
-                    />
-                    <polyline
-                      points={`${localPx},${localPy} ${topTransform.toScreenX(slopeRunX)},${localPy} ${topTransform.toScreenX(slopeRunX)},${topTransform.toScreenY(slopeRiseY)}`}
-                      fill="none"
-                      stroke="var(--math-tangent)"
-                      strokeWidth={1.2}
-                      strokeDasharray="3 3"
-                    />
-                    <rect
-                      x={(localPx + topTransform.toScreenX(slopeRunX)) / 2 - 31}
-                      y={localPy + (evalPt.dy * slopeDir >= 0 ? 3 : -17)}
-                      width={62}
-                      height={15}
-                      rx={4}
-                      fill="var(--math-callout-bg)"
-                    />
-                    <text
-                      x={(localPx + topTransform.toScreenX(slopeRunX)) / 2}
-                      y={localPy + (evalPt.dy * slopeDir >= 0 ? 14 : -6)}
-                      textAnchor="middle"
-                      fontSize="10.5"
-                      fontFamily="var(--font-mono)"
-                      fill="var(--math-tangent)"
-                    >
-                      run {formatNum(slopeRun * slopeDir, 2)}
-                    </text>
-                  </g>
-                )}
-
-                {/* Tangent segment at P */}
-                <line
-                  x1={topTransform.toScreenX(tanX1)}
-                  y1={topTransform.toScreenY(tanY1)}
-                  x2={topTransform.toScreenX(tanX2)}
-                  y2={topTransform.toScreenY(tanY2)}
-                  stroke="var(--math-tangent)"
-                  strokeWidth={2.6}
-                  strokeLinecap="round"
-                />
-              </g>
+            <g fontWeight={600} fill="var(--text-primary)">
+              <text x={LEFT} y={17}>f: height at each x</text>
             </g>
 
-            {/* Bottom Panel: f'(x) */}
-            <g transform={`translate(${PANEL_X}, ${BOTTOM_PANEL_Y})`}>
-              <rect
-                x={0}
-                y={0}
-                width={PANEL_WIDTH}
-                height={PANEL_HEIGHT}
-                rx={6}
-                fill="var(--math-canvas-bg)"
-                stroke="var(--math-grid-major)"
-                strokeWidth={1.2}
-              />
-              <g clipPath={`url(#${botClipId})`}>
-                <PlotGrid transform={botTransform} xLabel="x" yLabel="f′(x)" />
+            <g stroke="var(--math-grid-major)">
+              {columns.map((t) => (
+                <g key={t} stroke={t === 0 ? 'var(--math-axis)' : undefined}>
+                  <line x1={sx(t)} x2={sx(t)} y1={TOP} y2={topEnd} />
+                  <line x1={sx(t)} x2={sx(t)} y1={lowTop} y2={lowEnd} />
+                </g>
+              ))}
+              {integers(heights).map((y) => (
+                <line key={`f${y}`} x1={LEFT} x2={right} y1={sy(y)} y2={sy(y)} stroke={y === 0 ? 'var(--math-axis)' : undefined} />
+              ))}
+              {integers(slopes).map((y) => (
+                <line key={`s${y}`} x1={LEFT} x2={right} y1={gy(y)} y2={gy(y)} stroke={y === 0 ? 'var(--math-axis)' : undefined} />
+              ))}
+            </g>
+            <g fill={LABEL} fontSize={font - 1}>
+              {columns.map((t) => (
+                <text key={t} x={sx(t)} y={lowEnd + 14} textAnchor="middle">{t === 0 ? 'x = 0' : minus(`${t}`)}</text>
+              ))}
+              {integers(heights).map((y) => (
+                <text key={`f${y}`} x={LEFT - 5} y={sy(y) + 4} textAnchor="end">{minus(`${y}`)}</text>
+              ))}
+              {integers(slopes).map((y) => (
+                <text key={`s${y}`} x={LEFT - 5} y={gy(y) + 4} textAnchor="end">{minus(`${y}`)}</text>
+              ))}
+            </g>
 
-                {/* Optional ghost f'(x) curve */}
-                {showGhost && (
-                  <path
-                    d={dfGhostPath}
-                    fill="none"
-                    stroke="var(--math-tangent)"
-                    strokeWidth={2}
-                    strokeDasharray="6 5"
-                    opacity={0.32}
-                  />
+            {/* Drag anywhere on either graph to move x */}
+            <rect data-drag="x" x={LEFT} y={TOP} width={right - LEFT} height={lowEnd - TOP} fill="transparent" style={{ cursor: 'ew-resize' }} />
+
+            <g pointerEvents="none">
+              {/* The bar on the wall slides, unchanged, to its place below P */}
+              {m !== null && (
+                <polygon
+                  points={`${wall},${py} ${wall},${py - m * unit} ${px},${gy(m)} ${px},${gy(0)}`}
+                  fill={SLOPE}
+                  fillOpacity={0.07}
+                  stroke={SLOPE}
+                  strokeOpacity={0.4}
+                  strokeDasharray="3 4"
+                />
+              )}
+              <line x1={px} x2={px} y1={py} y2={gy(0)} stroke={X_COLOR} strokeWidth={1.4} strokeDasharray="4 4" />
+
+              <g clipPath={`url(#${uid}-top)`}>
+                <line x1={wall} x2={wall} y1={TOP} y2={topEnd} stroke={LABEL} strokeWidth={1.6} />
+                <text x={wall + 6} y={topEnd - 7} fill={LABEL} {...HALO}>wall</text>
+                {lift !== 0 && <path d={path(-reach, reach, (t) => sy(curve.f(t)))} fill="none" stroke={CURVE} strokeWidth={1.8} strokeDasharray="5 5" opacity={0.5} />}
+                <path d={path(-reach, reach, (t) => sy(f(t)))} fill="none" stroke={CURVE} strokeWidth={2.8} strokeLinecap="round" />
+                <line x1={px} x2={wall} y1={py} y2={py} stroke={RUN} strokeWidth={3} />
+                <text x={(px + wall) / 2} y={py + (oneSide > 0 ? 16 : -7)} textAnchor="middle" fontWeight={700} fill={RUN} {...HALO}>1</text>
+                {m === null ? (
+                  [-1, 1].map((side) => (
+                    <g key={side} stroke={SLOPE}>
+                      <line x1={px} x2={wall} y1={py} y2={py - side * unit} strokeWidth={2.2} strokeDasharray="6 5" />
+                      <circle cx={wall} cy={py - side * unit} r={5} fill="var(--math-canvas-bg)" strokeWidth={2.2} />
+                    </g>
+                  ))
+                ) : (
+                  <>
+                    <line x1={sx(x - 0.6)} x2={wall} y1={py + 0.6 * m * unit} y2={py - m * unit} stroke={SLOPE} strokeWidth={2.4} />
+                    {bar(wall, py, m, 11, 1)}
+                  </>
                 )}
+              </g>
+              {m !== null && <text x={wall + 10} y={py - (m * unit) / 2 + 4} fontWeight={700} fill={SLOPE} {...HALO}>{num(m)}</text>}
 
-                {/* Progressively revealed f'(x) trace */}
-                {dfTracedPath && (
-                  <path
-                    d={dfTracedPath}
-                    fill="none"
-                    stroke="var(--math-tangent)"
-                    strokeWidth={3}
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                )}
+              {/* Bars left standing. Their tips draw f′. */}
+              {standing.map((t) => {
+                const slope = curve.slope(t);
+                return slope !== null && <g key={t}>{bar(sx(t), gy(0), slope, 0.1 * unit, 0.38)}</g>;
+              })}
+              <path d={slopePath} fill="none" stroke={SLOPE} strokeWidth={2.8} strokeLinejoin="round" />
+              {curve.id === 'corner' && has(0) && [-1, 1].map((side) => <circle key={side} cx={sx(0)} cy={gy(side)} r={5} fill="var(--math-canvas-bg)" stroke={SLOPE} strokeWidth={2.2} />)}
 
-                {/* Zero-crossing dots where f'(x) = 0 */}
-                {criticalPts.map((cx) => {
-                  const revealed = showGhost || xMaxVisited >= cx - 0.02;
-                  if (!revealed) return null;
-                  const sx = botTransform.toScreenX(cx);
-                  const sy = botTransform.toScreenY(0);
-                  const active = Math.abs(x0 - cx) < 0.08;
+              {complete &&
+                landmarks.map((t) => {
+                  const slope = curve.slope(t)!;
+                  const level = curve.id === 'cubic';
+                  const text = level ? 'slope 0' : slope > 0 ? 'steepest climb' : 'steepest descent';
                   return (
-                    <g key={`zero-${cx}`}>
-                      <circle
-                        cx={sx}
-                        cy={sy}
-                        r={active ? 7 : 5}
-                        fill="var(--math-handle-q)"
-                        stroke="var(--math-handle-ring)"
-                        strokeWidth={2}
-                      />
-                      {active && (
-                        <g transform={`translate(${clamp(sx - 34, 8, PANEL_WIDTH - 76)}, ${sy - 30})`}>
-                          <rect
-                            width={68}
-                            height={20}
-                            rx={5}
-                            fill="var(--math-callout-bg)"
-                            stroke="var(--math-handle-q)"
-                            strokeWidth={1.2}
-                          />
-                          <text
-                            x={34}
-                            y={14}
-                            textAnchor="middle"
-                            fontSize="11"
-                            fontWeight="700"
-                            fontFamily="var(--font-mono)"
-                            fill="var(--math-secant)"
-                          >
-                            f′ = 0
-                          </text>
-                        </g>
-                      )}
+                    <g key={t}>
+                      <line x1={sx(t)} x2={sx(t)} y1={sy(f(t))} y2={gy(slope)} stroke={SLOPE} strokeWidth={1.4} />
+                      <circle cx={sx(t)} cy={sy(f(t))} r={4} fill={SLOPE} {...RING} />
+                      <circle cx={sx(t)} cy={gy(slope)} r={4} fill={SLOPE} {...RING} />
+                      <text x={sx(t) + (level ? Math.sign(t) * 6 : 0)} y={gy(slope) + (level ? 18 : slope < 0 ? 20 : -11)} textAnchor={level ? (t < 0 ? 'end' : 'start') : 'middle'} fontSize={font - 1} fontWeight={600} fill={SLOPE} {...HALO}>{text}</text>
                     </g>
                   );
                 })}
-              </g>
+
+              {m !== null && (
+                <>
+                  {bar(px, gy(0), m, 11, 1)}
+                  <text x={px + 11} y={gy(m) + (m < 0 ? 14 : -6)} fontWeight={700} fill={SLOPE} {...HALO}>{num(m)}</text>
+                </>
+              )}
+              <circle cx={px} cy={gy(0)} r={7} fill={X_COLOR} {...RING} />
+              {m !== null && <circle cx={px} cy={gy(m)} r={4.5} fill={SLOPE} {...RING} />}
             </g>
 
-            {/* Vertical alignment dashed lines from extrema to zero-crossings */}
-            {criticalPts.map((cx) => {
-              const revealed = showGhost || xMaxVisited >= cx - 0.02;
-              if (!revealed) return null;
-              const gx = PANEL_X + topTransform.toScreenX(cx);
-              const gyTop = TOP_PANEL_Y + topTransform.toScreenY(evaluateFunction(preset, cx).y);
-              const gyBot = BOTTOM_PANEL_Y + botTransform.toScreenY(0);
+            <text x={LEFT} y={topEnd + 18} fontWeight={600} fill="var(--text-primary)" {...HALO}>{phone ? 'f′: slope' : 'f′: slope at each x'}</text>
+
+            {/* Predictions */}
+            {guesses.map((guess, i) => {
+              const { x: at, truth } = markers[i];
+              const byHeight = markerKind === 'height';
+              const [cx, cy] = byHeight ? [sx(at), gy(guess)] : [sx(guess), lowTop - 14];
+              const hit = revealed(i) && isHit(curve, i, guess);
               return (
-                <line
-                  key={`align-${cx}`}
-                  x1={gx}
-                  y1={gyTop}
-                  x2={gx}
-                  y2={gyBot}
-                  stroke="var(--math-delta-stroke)"
-                  strokeWidth={1.2}
-                  strokeDasharray="3 4"
-                  opacity={0.75}
-                />
+                <g key={i} data-drag={i} style={{ cursor: byHeight ? 'ns-resize' : 'ew-resize' }}>
+                  <g pointerEvents="none" stroke={GUESS} strokeWidth={2} strokeDasharray="3 5">
+                    {byHeight && revealed(i) && !hit && <line x1={cx} x2={cx} y1={cy} y2={gy(truth)} />}
+                    {byHeight && !revealed(i) && <line x1={cx} x2={cx} y1={sy(f(at))} y2={cy} opacity={0.6} />}
+                    {!byHeight && <line x1={cx} x2={cx} y1={sy(f(guess))} y2={gy(0)} />}
+                  </g>
+                  {/* At the corner, the open ring on the wall takes this place. */}
+                  {!revealed(i) && m !== null && <circle cx={cx} cy={sy(f(byHeight ? at : guess))} r={4.5} fill={GUESS} {...RING} pointerEvents="none" />}
+                  <circle cx={cx} cy={cy} r={18} fill="transparent" />
+                  <path d={`M${cx} ${cy - 10}l10 10l-10 10l-10 -10z`} fill={hit ? SLOPE : GUESS} {...RING} />
+                  <text x={cx} y={cy + 4} textAnchor="middle" fontSize={13} fontWeight={700} fill="var(--math-canvas-bg)">{hit ? '✓' : revealed(i) ? '×' : '?'}</text>
+                </g>
               );
             })}
 
-            {/* Divider strip between panels */}
-            <g transform={`translate(${PANEL_X + 8}, 271)`}>
-              <rect
-                x={0}
-                y={0}
-                width={235}
-                height={18}
-                rx={4}
-                fill="var(--bg-subtle)"
-              />
-              <text
-                x={8}
-                y={13}
-                fontSize="11"
-                fontWeight="700"
-                fontFamily="var(--font-mono)"
-                fill="var(--math-tangent)"
-              >
-                {showGhost ? 'f′(x) Slope Plot (Traced + Ghost)' : 'Prediction Mode: Ghost f′ Hidden'}
-              </text>
+            <g data-drag="lift" style={{ cursor: 'ns-resize' }}>
+              <line x1={liftX} x2={sx(-reach)} y1={liftY} y2={liftY} stroke={CURVE} strokeWidth={2} />
+              <rect x={liftX - 18} y={liftY - 20} width={32} height={40} fill="transparent" />
+              <rect x={liftX - 9} y={liftY - 13} width={18} height={26} rx={5} fill={CURVE} {...RING} />
+              <path d={`M${liftX - 4} ${liftY - 4}l4 -4l4 4M${liftX - 4} ${liftY + 4}l4 4l4 -4`} fill="none" stroke="var(--math-handle-label)" strokeWidth={2} />
             </g>
-
-            {/* Live vertical guide dropping from P to (x0, f'(x0)) */}
-            <line
-              x1={globalPx}
-              y1={TOP_PANEL_Y}
-              x2={globalPx}
-              y2={BOTTOM_PANEL_Y + PANEL_HEIGHT}
-              stroke="var(--math-axis)"
-              strokeWidth={1.1}
-              strokeDasharray="4 4"
-              opacity={0.45}
-            />
-            <line
-              x1={globalPx}
-              y1={globalPy}
-              x2={globalPx}
-              y2={globalDy}
-              stroke="var(--math-tangent)"
-              strokeWidth={1.8}
-              strokeDasharray="5 4"
-              opacity={0.85}
-            />
-
-            {/* Plotted point (x0, f'(x0)) in bottom panel */}
-            <g>
-              <circle
-                cx={globalPx}
-                cy={globalDy}
-                r={7.5}
-                fill="var(--math-tangent)"
-                stroke="var(--math-handle-ring)"
-                strokeWidth={2.4}
-              />
-              <rect
-                x={clamp(globalPx + 10, PANEL_X + 6, SVG_WIDTH - 122)}
-                y={clamp(globalDy - 12, BOTTOM_PANEL_Y + 6, BOTTOM_PANEL_Y + PANEL_HEIGHT - 28)}
-                width={106}
-                height={22}
-                rx={5}
-                fill="var(--math-callout-bg)"
-                stroke="var(--math-callout-border)"
-                strokeWidth={1}
-              />
-              <text
-                x={clamp(globalPx + 10, PANEL_X + 6, SVG_WIDTH - 122) + 53}
-                y={clamp(globalDy - 12, BOTTOM_PANEL_Y + 6, BOTTOM_PANEL_Y + PANEL_HEIGHT - 28) + 15}
-                textAnchor="middle"
-                fontSize="11"
-                fontWeight="700"
-                fontFamily="var(--font-mono)"
-                fill="var(--math-tangent)"
-              >
-                f′ = {formatNum(evalPt.dy, 2)}
-              </text>
-            </g>
-
-            {/* Draggable handle P on top panel */}
-            <g
-              role="slider"
-              aria-label="Drag point P along f(x)"
-              aria-valuenow={Number(x0.toFixed(2))}
-              style={{ cursor: isDragging ? 'grabbing' : 'grab' }}
-            >
-              <circle cx={globalPx} cy={globalPy} r={22} fill="transparent" />
-              <circle
-                cx={globalPx}
-                cy={globalPy}
-                r={9}
-                fill="var(--math-handle-p)"
-                stroke="var(--math-handle-ring)"
-                strokeWidth={2.6}
-              />
-              <rect
-                x={clamp(globalPx + 12, PANEL_X + 6, SVG_WIDTH - 118)}
-                y={clamp(globalPy - 28, TOP_PANEL_Y + 6, TOP_PANEL_Y + PANEL_HEIGHT - 26)}
-                width={102}
-                height={22}
-                rx={5}
-                fill="var(--math-callout-bg)"
-                stroke="var(--math-callout-border)"
-                strokeWidth={1}
-              />
-              <text
-                x={clamp(globalPx + 12, PANEL_X + 6, SVG_WIDTH - 118) + 51}
-                y={clamp(globalPy - 28, TOP_PANEL_Y + 6, TOP_PANEL_Y + PANEL_HEIGHT - 26) + 15}
-                textAnchor="middle"
-                fontSize="11"
-                fontWeight="700"
-                fontFamily="var(--font-mono)"
-                fill="var(--math-curve)"
-              >
-                P ({formatNum(x0, 2)}, {formatNum(evalPt.y, 2)})
-              </text>
+            <g data-drag="x" style={{ cursor: 'grab' }}>
+              <circle cx={px} cy={py} r={20} fill="transparent" />
+              <circle cx={px} cy={py} r={10} fill={CURVE} {...RING} />
+              <text x={px} y={py + 4} textAnchor="middle" fontSize={11} fontWeight={700} fill="var(--math-handle-label)">P</text>
             </g>
           </svg>
         </div>
 
         <div className="viz-legend">
-          <span className="legend-item">
-            <span className="legend-swatch" style={{ background: 'var(--math-curve)' }} />
-            <MathTex tex={presetMeta.formulaTex} />
-          </span>
-          <span className="legend-item">
-            <span className="legend-swatch" style={{ background: 'var(--math-tangent)' }} />
-            Tangent slope &amp; <MathTex tex={presetMeta.derivativeTex} />
-          </span>
-          <span className="legend-item">
-            <span
-              className="legend-swatch"
-              style={{
-                width: 10,
-                height: 10,
-                borderRadius: '999px',
-                background: 'var(--math-handle-q)',
-              }}
-            />
-            Extrema / zeros (<MathTex tex={String.raw`f'(x)=0`} />)
-          </span>
+          Drag P or either graph to move x. Drag a marker to predict, or ↕ to lift the curve. Both graphs use the same unit, so the bar keeps its length.
         </div>
 
-        <div className="viz-controls-row" style={{ gridTemplateColumns: '2fr 1fr' }}>
+        <div className="viz-controls-row" style={{ gridTemplateColumns: '1fr 1fr' }}>
           <label className="control-field">
             <div className="control-label-row">
-              <span>Slide x₀ across domain</span>
-              <span className="mono-val">{formatNum(x0, 2)}</span>
+              <span>Position of P</span>
+              <span className="mono-val">x = {num(x)}</span>
             </div>
-            <input
-              className="range-slider"
-              type="range"
-              min={presetMeta.xMin}
-              max={presetMeta.xMax}
-              step={0.02}
-              value={x0}
-              onChange={(e) => {
-                stopSweep();
-                updateX(Number(e.target.value));
-              }}
-            />
+            <input className="range-slider" type="range" min={-reach} max={reach} step={0.02} value={x} onChange={(e) => moveX(Number(e.target.value), 0.01)} />
           </label>
-
-          <div className="control-field">
+          <label className="control-field">
             <div className="control-label-row">
-              <span>Sweep progress</span>
-              <span className="mono-val">
-                {Math.round(((xMaxVisited - presetMeta.xMin) / (presetMeta.xMax - presetMeta.xMin)) * 100)}%
-              </span>
+              <span>Lift f</span>
+              <span className="mono-val">{num(lift, 1)}</span>
             </div>
-            <div className="zoom-presets">
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => {
-                  stopSweep();
-                  setXMaxVisited(presetMeta.xMax);
-                }}
-              >
-                Reveal All
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => {
-                  stopSweep();
-                  setX0(0);
-                  setXMaxVisited((prev) => Math.max(prev, 0));
-                }}
-              >
-                Jump x = 0
-              </button>
-            </div>
-          </div>
+            <input className="range-slider" type="range" min={LIFT[0]} max={LIFT[1]} step={0.1} value={lift} onChange={(e) => moveLift(Number(e.target.value))} />
+          </label>
+          {guesses.map((guess, i) => (
+            <label key={i} className="control-field">
+              <div className="control-label-row">
+                <span>{markerKind === 'height' ? `Marker at x = ${num(markers[i].x, Number.isInteger(markers[i].x) ? 0 : 2)}` : `${i ? 'Right' : 'Left'} turn of f′`}</span>
+                <span className="mono-val">{markerKind === 'height' ? '' : 'x = '}{num(guess)}</span>
+              </div>
+              <input className="range-slider" type="range" min={guessRange[0]} max={guessRange[1]} step={0.05} value={guess} onChange={(e) => moveGuess(i, Number(e.target.value))} />
+            </label>
+          ))}
         </div>
       </div>
 
       <aside className="surface-card viz-guide-panel">
         <div>
           <span className="eyebrow">Explore → Notice → Connect</span>
-          <h2 className="panel-heading">Slope Becomes Height</h2>
+          <h2 className="panel-heading">Write Down the Slope, Not the Height</h2>
         </div>
 
         <div className="math-readout-box">
           <div className="readout-row">
-            <span>Position on curve</span>
-            <MathTex tex={String.raw`f(${formatNum(x0, 2)}) = ${formatNum(evalPt.y, 3)}`} />
+            <span>Height of f at x</span>
+            <MathTex tex={`f(${formatNum(x)}) = ${formatNum(f(x))}`} />
           </div>
           <div className="readout-row">
-            <span>Tangent slope = height below</span>
-            <MathTex tex={String.raw`f'(${formatNum(x0, 2)}) = ${formatNum(evalPt.dy, 3)}`} />
+            <span>Slope of f at x</span>
+            <MathTex tex={m === null ? String.raw`f'(0)\ \text{does not exist}` : `f'(${formatNum(x)}) = ${formatNum(m)}`} />
           </div>
-          <div className="readout-row">
-            <span>Concavity (slope of f′)</span>
-            <MathTex tex={String.raw`f''(${formatNum(x0, 2)}) = ${formatNum(evalPt.ddy, 3)}`} />
-          </div>
+          {complete && (
+            <>
+              <div className="readout-row" style={{ flexWrap: 'wrap' }}>
+                <span>Every height</span>
+                <MathTex tex={`f(x) = ${curve.tex}${lift === 0 ? '' : ` ${lift > 0 ? '+' : '-'} ${formatNum(Math.abs(lift), 1)}`}`} />
+              </div>
+              <div className="readout-row" style={{ flexWrap: 'wrap' }}>
+                <span>Every slope</span>
+                <MathTex tex={`f'(x) = ${curve.slopeTex}`} />
+              </div>
+            </>
+          )}
         </div>
 
-        <div className="insight-callout">{insightMessage}</div>
+        <div className="insight-callout" aria-live="polite">{explain(view, curve, revealed)}</div>
 
         <div>
-          <h3 className="panel-heading" style={{ fontSize: '1rem', marginBottom: '0.55rem' }}>
-            Try These Discoveries
-          </h3>
+          <h3 className="panel-heading" style={{ fontSize: '1rem', marginBottom: '0.55rem' }}>Predict, then sweep</h3>
           <div className="prompt-list">
-            {DISCOVERY_PROMPTS.map((prompt) => (
-              <button
-                key={prompt.id}
-                type="button"
-                className={`prompt-card ${activePromptId === prompt.id ? 'is-active' : ''}`}
-                onClick={() => applyPrompt(prompt)}
-              >
-                <span className="prompt-title">{prompt.title}</span>
-                <span className="prompt-desc">{prompt.description}</span>
+            {PROMPTS.map((item, i) => (
+              <button key={item.title} type="button" className={`prompt-card ${active === i ? 'is-active' : ''}`} onClick={() => load(item.view(), i)}>
+                <span className="prompt-title">{i + 1}. {item.title}</span>
+                <span className="prompt-desc">{item.description}</span>
               </button>
             ))}
           </div>

@@ -1,207 +1,48 @@
-export type ProductPresetId = 'linear' | 'wave' | 'one-flat';
+export type BoxId = 'square' | 'constant' | 'cube' | 'wave' | 'reciprocal';
 
-export interface ProductPreset {
-  id: ProductPresetId;
+/** A box u(x) wide and v(x) tall. The height is linear, so a level in the picture gives back one x. */
+export interface Box {
+  id: BoxId;
   label: string;
-  formulaTex: string;
-  uTex: string;
-  vTex: string;
-  maxU: number;
-  maxV: number;
-  note: string;
-}
-
-export interface ProductEval {
-  u: number;
-  v: number;
-  duDxExact: number;
-  dvDxExact: number;
-  uNext: number;
-  vNext: number;
-  du: number;
+  areaLabel: string;
+  /** The reciprocal box calls its unknown width q. */
+  width: 'u' | 'q';
+  u: (x: number) => number;
+  du: (x: number) => number;
+  v0: number;
   dv: number;
-  baseArea: number;
-  rightStripArea: number;
-  topStripArea: number;
-  cornerArea: number;
-  totalDeltaArea: number;
-  totalRate: number;
-  vDuDx: number;
-  uDvDx: number;
-  cornerRate: number;
-  exactDerivative: number;
-  naiveRateTrap: number;
-  naiveExactTrap: number;
+  xMin: number;
+  xMax: number;
+  start: number;
+  /** Largest width, height and area drawn, with the border divided by Δx. */
+  max: { u: number; v: number; area: number };
 }
 
-export const X_MIN = 0;
-export const X_MAX = 2.2;
-export const DX_MIN = 0.02;
-export const DX_MAX = 1.2;
+export const DX_MIN = 0.01;
+export const DX_MAX = 0.6;
 
-export const PRODUCT_PRESETS: ProductPreset[] = [
-  {
-    id: 'linear',
-    label: 'Linear × Linear',
-    formulaTex: String.raw`(x + 1)(0.6x + 0.8)`,
-    uTex: String.raw`u(x) = x + 1`,
-    vTex: String.raw`v(x) = 0.6x + 0.8`,
-    maxU: 4.6,
-    maxV: 3.1,
-    note: 'Both width u(x) and height v(x) grow steadily, forming a clean L-shaped border.',
-  },
-  {
-    id: 'wave',
-    label: 'Wave × Linear',
-    formulaTex: String.raw`(1 + 0.8\sin x)(1.2 + 0.4x)`,
-    uTex: String.raw`u(x) = 1 + 0.8\sin x`,
-    vTex: String.raw`v(x) = 1.2 + 0.4x`,
-    maxU: 2.3,
-    maxV: 2.8,
-    note: 'Near x = π/2, u(x) levels off so almost all new area comes from u·Δv.',
-  },
-  {
-    id: 'one-flat',
-    label: 'Constant Width',
-    formulaTex: String.raw`2.2\,(0.7x + 0.8)`,
-    uTex: String.raw`u(x) = 2.2`,
-    vTex: String.raw`v(x) = 0.7x + 0.8`,
-    maxU: 3.0,
-    maxV: 3.4,
-    note: 'With width held constant (u′ = 0), Δu = 0 collapses the right strip and corner to zero.',
-  },
-];
+export const BOXES: Record<BoxId, Box> = {
+  square: { id: 'square', label: 'x · x', areaLabel: 'x²', width: 'u', u: (x) => x, du: () => 1, v0: 0, dv: 1, xMin: 0.4, xMax: 1.5, start: 1, max: { u: 2.5, v: 2.5, area: 6 } },
+  constant: { id: 'constant', label: '2 · x', areaLabel: '2x', width: 'u', u: () => 2, du: () => 0, v0: 0, dv: 1, xMin: 0.4, xMax: 1.5, start: 1, max: { u: 2.5, v: 2.5, area: 5.2 } },
+  cube: { id: 'cube', label: 'x² · x', areaLabel: 'x³', width: 'u', u: (x) => x * x, du: (x) => 2 * x, v0: 0, dv: 1, xMin: 0.4, xMax: 1, start: 1, max: { u: 3.6, v: 2, area: 6.2 } },
+  wave: { id: 'wave', label: '(1 + 0.8 sin x) · (1.2 + 0.4x)', areaLabel: 'u · v', width: 'u', u: (x) => 1 + 0.8 * Math.sin(x), du: (x) => 0.8 * Math.cos(x), v0: 1.2, dv: 0.4, xMin: 0.5, xMax: 2.4, start: 1.9, max: { u: 2.2, v: 2.6, area: 4.2 } },
+  reciprocal: { id: 'reciprocal', label: '1/x · x', areaLabel: '1', width: 'q', u: (x) => 1 / x, du: (x) => -1 / (x * x), v0: 0, dv: 1, xMin: 1, xMax: 1.6, start: 1.25, max: { u: 1.6, v: 2.6, area: 2.2 } },
+};
 
-export function getProductPreset(id: ProductPresetId): ProductPreset {
-  return PRODUCT_PRESETS.find((p) => p.id === id) ?? PRODUCT_PRESETS[0];
-}
-
-export function evaluateFactors(
-  preset: ProductPresetId,
-  x: number,
-): { u: number; v: number; duDx: number; dvDx: number } {
-  switch (preset) {
-    case 'linear':
-      return {
-        u: x + 1,
-        v: 0.6 * x + 0.8,
-        duDx: 1,
-        dvDx: 0.6,
-      };
-    case 'wave':
-      return {
-        u: 1 + 0.8 * Math.sin(x),
-        v: 1.2 + 0.4 * x,
-        duDx: 0.8 * Math.cos(x),
-        dvDx: 0.4,
-      };
-    case 'one-flat':
-      return {
-        u: 2.2,
-        v: 0.7 * x + 0.8,
-        duDx: 0,
-        dvDx: 0.7,
-      };
-  }
-}
-
-export function evaluateProductGeometry(
-  preset: ProductPresetId,
-  x: number,
-  dx: number,
-): ProductEval {
-  const safeDx = Math.max(1e-6, dx);
-  const curr = evaluateFactors(preset, x);
-  const next = evaluateFactors(preset, x + safeDx);
-
-  const du = next.u - curr.u;
-  const dv = next.v - curr.v;
-
-  const baseArea = curr.u * curr.v;
-  const rightStripArea = du * curr.v;
-  const topStripArea = curr.u * dv;
-  const cornerArea = du * dv;
-  const totalDeltaArea = next.u * next.v - baseArea;
-
-  const vDuDx = (du / safeDx) * curr.v;
-  const uDvDx = curr.u * (dv / safeDx);
-  const cornerRate = cornerArea / safeDx;
-  const totalRate = totalDeltaArea / safeDx;
-
-  const exactDerivative = curr.u * curr.dvDx + curr.v * curr.duDx;
-  const naiveRateTrap = (du / safeDx) * (dv / safeDx);
-  const naiveExactTrap = curr.duDx * curr.dvDx;
-
-  return {
-    u: curr.u,
-    v: curr.v,
-    duDxExact: curr.duDx,
-    dvDxExact: curr.dvDx,
-    uNext: next.u,
-    vNext: next.v,
-    du,
-    dv,
-    baseArea,
-    rightStripArea,
-    topStripArea,
-    cornerArea,
-    totalDeltaArea,
-    totalRate,
-    vDuDx,
-    uDvDx,
-    cornerRate,
-    exactDerivative,
-    naiveRateTrap,
-    naiveExactTrap,
-  };
-}
+export const heightAt = (box: Box, x: number) => box.v0 + box.dv * x;
+export const areaAt = (box: Box, x: number) => box.u(x) * heightAt(box, x);
+export const areaRate = (box: Box, x: number) => box.u(x) * box.dv + heightAt(box, x) * box.du(x);
 
 /**
- * Maps a dragged pointer position (targetU, targetV) back onto the closest Δx in [minDx, maxDx]
- * along the parametric outer corner curve (u(x + Δx), v(x + Δx)).
+ * One step Δx. `lens` runs from 0 (true size) to 1 (divided by Δx). Every area is multiplied by `scale`:
+ * a strip in its thickness, and the corner in its width only, so its height stays Δv.
  */
-export function fitDeltaXFromCorner(
-  preset: ProductPresetId,
-  x: number,
-  targetU: number,
-  targetV: number,
-  minDx = DX_MIN,
-  maxDx = DX_MAX,
-): number {
-  const samples = 48;
-  let bestDx = minDx;
-  let bestDist2 = Infinity;
-
-  const dist2At = (d: number) => {
-    const pt = evaluateFactors(preset, x + d);
-    const eu = pt.u - targetU;
-    const ev = pt.v - targetV;
-    return eu * eu + ev * ev;
-  };
-
-  for (let i = 0; i <= samples; i += 1) {
-    const d = minDx + ((maxDx - minDx) * i) / samples;
-    const dist2 = dist2At(d);
-    if (dist2 < bestDist2) {
-      bestDist2 = dist2;
-      bestDx = d;
-    }
-  }
-
-  const step = (maxDx - minDx) / samples;
-  let lo = Math.max(minDx, bestDx - step);
-  let hi = Math.min(maxDx, bestDx + step);
-  const phi = (Math.sqrt(5) - 1) / 2;
-
-  for (let iter = 0; iter < 20; iter += 1) {
-    const m1 = hi - phi * (hi - lo);
-    const m2 = lo + phi * (hi - lo);
-    if (dist2At(m1) < dist2At(m2)) {
-      hi = m2;
-    } else {
-      lo = m1;
-    }
-  }
-
-  return (lo + hi) / 2;
+export function growBox(box: Box, x: number, dx: number, lens: number) {
+  const u = box.u(x);
+  const v = heightAt(box, x);
+  const scale = dx ** -lens;
+  const cornerHeight = box.dv * dx;
+  const side = (box.u(x + dx) - u) * scale;
+  const top = cornerHeight * scale;
+  return { u, v, scale, side, top, cornerHeight, areas: { top: u * top, side: v * side, corner: side * cornerHeight } };
 }

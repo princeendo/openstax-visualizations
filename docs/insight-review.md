@@ -139,3 +139,16 @@ Each chapter has its own color grammar and directions. Required changes per roun
 | `squeeze-theorem` | 2+3, 0+0, 0+0 | complete |
 | `continuity-ivt` | 3+3, 0+0, 0+0 | complete |
 | `epsilon-delta-game` | 2+3, 0+1, 0+0, 0+0 | complete |
+
+### [Calculus Volume 1, Chapter 3: Derivatives](insight-review/v1-ch3.md)
+
+| Exhibit | Rounds | Result |
+| --- | --- | --- |
+| `derivative-grapher` | 3+3, 0+0, 0+0 | complete |
+| `product-rule-geometry` | 3+3, 0+2, 0+0, 0+0 | complete |
+| `position-velocity-accel` | 2+2, 1+0, 0+0, 0+0 | complete |
+| `trig-derivative-compass` | 2+2, 0+0, 0+0 | complete |
+| `chain-rule-gears` | 3+4, 1+1, 1+1, 0+0, 0+0 | complete |
+| `inverse-derivative-reciprocal` | 3+3, 1+0, 0+0, 0+0 | complete |
+| `implicit-curves` | 3+3, 0+0, 0+0 | complete |
+| `exp-self-derivative` | 3+5, 1+2, 0+0, 0+0 | complete |

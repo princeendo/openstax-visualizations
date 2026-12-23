@@ -1,175 +1,119 @@
-export type ChainPresetId = 'sin-square' | 'double-linear-pow' | 'exp-trig';
+export type ChainId = 'sin-double' | 'sin-square' | 'cubic';
 
-export interface ChainPreset {
-  id: ChainPresetId;
+export interface Chain {
+  id: ChainId;
   label: string;
-  gTex: string;
-  fTex: string;
-  composedTex: string;
-  xDragMin: number;
-  xDragMax: number;
-  xDomain: [number, number];
-  uDomain: [number, number];
-  yDomain: [number, number];
   g: (x: number) => number;
   gPrime: (x: number) => number;
   f: (u: number) => number;
   fPrime: (u: number) => number;
+  gText: string;
+  fText: string;
+  gPrimeTex: string;
+  fPrimeTex: string;
+  /** Where x can go. The whole step, its images and the tangent then stay inside the window. */
+  xMin: number;
+  xMax: number;
+  /** The value at the bottom of the three rulers when they are not enlarged. */
+  low: number;
 }
 
-export interface ChainEvaluation {
-  presetId: ChainPresetId;
-  x: number;
-  dx: number;
-  x2: number;
-  u1: number;
-  u2: number;
-  du: number;
-  y1: number;
-  y2: number;
-  dy: number;
-  innerDeriv: number;
-  outerDeriv: number;
-  totalDeriv: number;
-  innerSecant: number;
-  outerSecant: number | null;
-  totalSecant: number;
-}
+/** Height of the window, in units. The same for all three rulers. */
+export const SPAN = 7.2;
+export const DX_MIN = 0.01;
+export const DX_MAX = 0.25;
 
-export const CHAIN_PRESETS: ChainPreset[] = [
-  {
+export const CHAINS: Record<ChainId, Chain> = {
+  'sin-double': {
+    id: 'sin-double',
+    label: 'sin(2x)',
+    g: (x) => 2 * x,
+    gPrime: () => 2,
+    f: Math.sin,
+    fPrime: Math.cos,
+    gText: '2x',
+    fText: 'sin u',
+    gPrimeTex: '2',
+    fPrimeTex: String.raw`\cos u`,
+    xMin: -1.5,
+    xMax: 1.5,
+    low: -3.6,
+  },
+  'sin-square': {
     id: 'sin-square',
     label: 'sin(x²)',
-    gTex: String.raw`u = g(x) = x^2`,
-    fTex: String.raw`y = f(u) = \sin(u)`,
-    composedTex: String.raw`y = \sin(x^2)`,
-    xDragMin: -2.0,
-    xDragMax: 2.0,
-    xDomain: [-2.4, 2.6],
-    uDomain: [-0.5, 6.0],
-    yDomain: [-1.3, 1.3],
     g: (x) => x * x,
     gPrime: (x) => 2 * x,
-    f: (u) => Math.sin(u),
-    fPrime: (u) => Math.cos(u),
+    f: Math.sin,
+    fPrime: Math.cos,
+    gText: 'x²',
+    fText: 'sin u',
+    gPrimeTex: '2x',
+    fPrimeTex: String.raw`\cos u`,
+    xMin: -1.65,
+    xMax: 1.65,
+    low: -2.8,
   },
-  {
-    id: 'double-linear-pow',
-    label: '(2x − 1)³ / 4',
-    gTex: String.raw`u = g(x) = 2x - 1`,
-    fTex: String.raw`y = f(u) = \tfrac{1}{4}u^3`,
-    composedTex: String.raw`y = \tfrac{1}{4}(2x-1)^3`,
-    xDragMin: -0.6,
-    xDragMax: 1.5,
-    xDomain: [-0.8, 2.0],
-    uDomain: [-2.6, 3.2],
-    yDomain: [-3.2, 6.0],
+  cubic: {
+    id: 'cubic',
+    label: '(2x − 1)³/4',
     g: (x) => 2 * x - 1,
     gPrime: () => 2,
-    f: (u) => 0.25 * u * u * u,
-    fPrime: (u) => 0.75 * u * u,
+    f: (u) => (u * u * u) / 4,
+    fPrime: (u) => (3 * u * u) / 4,
+    gText: '2x − 1',
+    fText: 'u³/4',
+    gPrimeTex: '2',
+    fPrimeTex: String.raw`\tfrac34u^2`,
+    xMin: -0.2,
+    xMax: 1.1,
+    low: -3.6,
   },
-  {
-    id: 'exp-trig',
-    label: 'e^(cos x)',
-    gTex: String.raw`u = g(x) = \cos(x)`,
-    fTex: String.raw`y = f(u) = e^u`,
-    composedTex: String.raw`y = e^{\cos x}`,
-    xDragMin: -2.8,
-    xDragMax: 2.8,
-    xDomain: [-3.2, 3.4],
-    uDomain: [-1.3, 1.3],
-    yDomain: [0, 3.1],
-    g: (x) => Math.cos(x),
-    gPrime: (x) => -Math.sin(x),
-    f: (u) => Math.exp(u),
-    fPrime: (u) => Math.exp(u),
-  },
-];
+};
 
-export function getChainPreset(id: ChainPresetId): ChainPreset {
-  return CHAIN_PRESETS.find((p) => p.id === id) ?? CHAIN_PRESETS[0];
+export interface Step {
+  u: number;
+  y: number;
+  du: number;
+  dy: number;
+  /** Exact stretches at the point. */
+  inner: number;
+  outer: number;
+  slope: number;
+  /** Stretches of this finite step. The outer one is NaN when the step in u is 0. */
+  innerRatio: number;
+  outerRatio: number;
+  ratio: number;
 }
 
-export function evaluateChain(
-  presetId: ChainPresetId,
-  x: number,
-  dx: number,
-): ChainEvaluation {
-  const preset = getChainPreset(presetId);
-  const safeDx = Math.max(1e-6, dx);
-  const x2 = x + safeDx;
-
-  const u1 = preset.g(x);
-  const u2 = preset.g(x2);
-  const du = u2 - u1;
-
-  const y1 = preset.f(u1);
-  const y2 = preset.f(u2);
-  const dy = y2 - y1;
-
-  const innerDeriv = preset.gPrime(x);
-  const outerDeriv = preset.fPrime(u1);
-  const totalDeriv = outerDeriv * innerDeriv;
-
-  const innerSecant = du / safeDx;
-  const outerSecant = Math.abs(du) > 1e-10 ? dy / du : null;
-  const totalSecant = dy / safeDx;
-
+export function takeStep(chain: Chain, x: number, dx: number): Step {
+  const u = chain.g(x);
+  const y = chain.f(u);
+  const uEnd = chain.g(x + dx);
+  const du = uEnd - u;
+  const dy = chain.f(uEnd) - y;
+  const inner = chain.gPrime(x);
+  const outer = chain.fPrime(u);
   return {
-    presetId,
-    x,
-    dx: safeDx,
-    x2,
-    u1,
-    u2,
-    du,
-    y1,
-    y2,
-    dy,
-    innerDeriv,
-    outerDeriv,
-    totalDeriv,
-    innerSecant,
-    outerSecant,
-    totalSecant,
+    u, y, du, dy, inner, outer,
+    slope: outer * inner,
+    innerRatio: du / dx,
+    outerRatio: Math.abs(du) < 1e-9 ? NaN : dy / du,
+    ratio: dy / dx,
   };
 }
 
-export function sampleComposedCurve(
-  presetId: ChainPresetId,
-  xMin: number,
-  xMax: number,
-  steps = 160,
-): Array<{ x: number; y: number }> {
-  const preset = getChainPreset(presetId);
-  const count = Math.max(16, steps);
-  const points: Array<{ x: number; y: number }> = [];
-  for (let i = 0; i <= count; i += 1) {
-    const x = xMin + ((xMax - xMin) * i) / count;
-    points.push({ x, y: preset.f(preset.g(x)) });
-  }
-  return points;
-}
-
-export function mapToLine(
-  value: number,
-  domain: [number, number],
-  lineLeft: number,
-  lineRight: number,
-): number {
-  const span = Math.max(1e-9, domain[1] - domain[0]);
-  const frac = (value - domain[0]) / span;
-  return lineLeft + frac * (lineRight - lineLeft);
-}
-
-export function lineToDomain(
-  screenX: number,
-  domain: [number, number],
-  lineLeft: number,
-  lineRight: number,
-): number {
-  const width = Math.max(1e-9, lineRight - lineLeft);
-  const frac = (screenX - lineLeft) / width;
-  return domain[0] + frac * (domain[1] - domain[0]);
+/**
+ * The most that the u and y rulers can be enlarged while a step du placed at x on the u ruler, and its image, stay in view.
+ * Steps of 0.05 between 0 (true size) and 1 (Δx looks 1 unit long).
+ */
+export function maxLens(chain: Chain, x: number, dx: number): number {
+  const { u, y, du } = takeStep(chain, x, dx);
+  const inView = (value: number, center: number, lens: number) => {
+    const height = (center - chain.low) * (1 - lens) + (SPAN / 2) * lens + (value - center) * Math.pow(1 / dx, lens);
+    return height >= 0.1 && height <= SPAN - 0.1;
+  };
+  let n = 0;
+  while (n < 20 && [x, x + du].every((v) => inView(v, u, (n + 1) / 20) && inView(chain.f(v), y, (n + 1) / 20))) n++;
+  return n / 20;
 }

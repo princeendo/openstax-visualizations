@@ -1,129 +1,80 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  computeTangentSegment,
-  evaluateImplicitF,
-  evaluateImplicitPoint,
-  findNearestT,
-  foliumSliderToT,
-  foliumTToSlider,
-  getSpecialTangentPoints,
-  sampleImplicitBranches,
-  type ImplicitPresetId,
-} from './math';
+import { CURVES, SIMPLE, nearestTheta, sampleCurve, snapAngle, snapTheta, takeStep, tangentAngle, type CurveId } from './math';
+
+const ids: CurveId[] = ['circle', 'tilted', 'folium'];
 
 describe('implicit-curves math', () => {
-  const presets: ImplicitPresetId[] = ['circle', 'ellipse', 'rotated-ellipse', 'folium'];
-
-  test('every parameterized sample satisfies F(x, y) ≈ 0', () => {
-    for (const preset of presets) {
-      const branches = sampleImplicitBranches(preset, 120);
-      expect(branches.length).toBeGreaterThan(0);
-      for (const branch of branches) {
-        for (const pt of branch) {
-          const residual = evaluateImplicitF(preset, pt.x, pt.y);
-          expect(Math.abs(residual)).toBeLessThan(1e-7);
-        }
+  test('every drawn point keeps the total, and the direction of travel balances', () => {
+    for (const id of ids) {
+      for (const { theta, x, y } of sampleCurve(id, CURVES[id].drawn, 97)) {
+        expect(CURVES[id].value(x, y)).toBeCloseTo(CURVES[id].total, 8);
+        expect(takeStep(id, theta, tangentAngle(id, theta, 0), 0.3).onTangent).toBe(true);
       }
     }
   });
 
-  test('circle has vertical tangents at (±2, 0) and horizontal tangents at (0, ±2)', () => {
-    const right = evaluateImplicitPoint('circle', 0);
-    expect(right.x).toBeCloseTo(2, 6);
-    expect(right.y).toBeCloseTo(0, 6);
-    expect(right.isVertical).toBe(true);
-    expect(right.dydx).toBeNull();
-
-    const top = evaluateImplicitPoint('circle', Math.PI / 2);
-    expect(top.x).toBeCloseTo(0, 6);
-    expect(top.y).toBeCloseTo(2, 6);
-    expect(top.isHorizontal).toBe(true);
-    expect(top.dydx).toBeCloseTo(0, 6);
+  test('strips cancel at (1.2, 1.6) with slope -3/4, and the corners are the step squared', () => {
+    const level = takeStep('circle', SIMPLE, 0, 0.4);
+    expect(level.onTangent).toBe(false);
+    expect(level.parts[0]).toBeCloseTo(0.96, 10);
+    const paid = takeStep('circle', SIMPLE, tangentAngle('circle', SIMPLE, 0), 0.4);
+    expect(paid.slope).toBeCloseTo(-0.75, 10);
+    expect(paid.dy / paid.dx).toBeCloseTo(-0.75, 6);
+    expect(paid.parts[0]).toBeCloseTo(-paid.parts[1], 6);
+    expect(paid.rest).toBeCloseTo(0.16, 10);
+    expect(takeStep('circle', -SIMPLE, 0, 0.4).slope).toBeCloseTo(0.75, 10);
   });
 
-  test('tilted ellipse x² - xy + y² = 3 matches dy/dx = (2x - y)/(x - 2y)', () => {
-    const pt = evaluateImplicitPoint('rotated-ellipse', 1.1);
-    expect(evaluateImplicitF('rotated-ellipse', pt.x, pt.y)).toBeCloseTo(0, 9);
-    const expectedSlope = (2 * pt.x - pt.y) / (pt.x - 2 * pt.y);
-    expect(pt.dydx).not.toBeNull();
-    expect(pt.dydx as number).toBeCloseTo(expectedSlope, 8);
-
-    // Special points on tilted ellipse
-    const specials = getSpecialTangentPoints('rotated-ellipse');
-    expect(specials.filter((s) => s.kind === 'horizontal')).toHaveLength(2);
-    expect(specials.filter((s) => s.kind === 'vertical')).toHaveLength(2);
-    for (const sp of specials) {
-      const ev = evaluateImplicitPoint('rotated-ellipse', sp.t);
-      if (sp.kind === 'horizontal') {
-        expect(ev.isHorizontal).toBe(true);
-      } else {
-        expect(ev.isVertical).toBe(true);
-      }
-    }
+  test('level and vertical tangents', () => {
+    expect(takeStep('circle', 0, Math.PI / 2, 0.4)).toMatchObject({ onTangent: true, slope: null });
+    const top = takeStep('tilted', -Math.PI / 6, 0, 0.4);
+    expect(top.p.x).toBeCloseTo(1, 10);
+    expect(top.p.y).toBeCloseTo(2, 10);
+    expect(top.onTangent).toBe(true);
+    expect(takeStep('tilted', Math.PI / 6, Math.PI / 2, 0.4)).toMatchObject({ onTangent: true, slope: null });
   });
 
-  test('folium of Descartes handles t = -1 asymptote safely and identifies loop tangents', () => {
-    const asym = evaluateImplicitPoint('folium', -1);
-    expect(Number.isNaN(asym.x)).toBe(true);
-    expect(asym.isSingular).toBe(true);
-
-    const origin = evaluateImplicitPoint('folium', 0);
-    expect(origin.x).toBeCloseTo(0, 8);
-    expect(origin.y).toBeCloseTo(0, 8);
-    expect(origin.isSingular).toBe(true);
-
-    // At t = 1, point is (1.5, 1.5) with slope dy/dx = -1
-    const tip = evaluateImplicitPoint('folium', 1);
-    expect(tip.x).toBeCloseTo(1.5, 8);
-    expect(tip.y).toBeCloseTo(1.5, 8);
-    expect(tip.dydx).toBeCloseTo(-1, 8);
-
-    const specials = getSpecialTangentPoints('folium');
-    expect(specials).toHaveLength(2);
-    for (const sp of specials) {
-      const ev = evaluateImplicitPoint('folium', sp.t);
-      expect(evaluateImplicitF('folium', ev.x, ev.y)).toBeCloseTo(0, 8);
-      if (sp.kind === 'horizontal') expect(ev.isHorizontal).toBe(true);
-      if (sp.kind === 'vertical') expect(ev.isVertical).toBe(true);
-    }
+  test('the split parts of the tilted ellipse add up to its grouped rates', () => {
+    const { parts, dx, dy, p } = takeStep('tilted', 0.4, 1, 0.2);
+    const rate = CURVES.tilted.rates(p.x, p.y);
+    expect(parts[0] + parts[1]).toBeCloseTo(rate.x * dx, 10);
+    expect(parts[2] + parts[3]).toBeCloseTo(rate.y * dy, 10);
   });
 
-  test('tangent segment is orthogonal to gradient (Fx, Fy) even at vertical tangents', () => {
-    const vert = evaluateImplicitPoint('circle', 0);
-    const seg = computeTangentSegment(vert, 2);
-    expect(seg).not.toBeNull();
-    if (seg) {
-      expect(seg.x1).toBeCloseTo(2, 6);
-      expect(seg.x2).toBeCloseTo(2, 6);
-      expect(Math.abs(seg.y2 - seg.y1)).toBeCloseTo(4, 6);
-    }
-
-    const pt = evaluateImplicitPoint('ellipse', 0.7);
-    const ellSeg = computeTangentSegment(pt, 1.5);
-    expect(ellSeg).not.toBeNull();
-    if (ellSeg) {
-      const dx = ellSeg.x2 - ellSeg.x1;
-      const dy = ellSeg.y2 - ellSeg.y1;
-      const dot = pt.fx * dx + pt.fy * dy;
-      expect(dot).toBeCloseTo(0, 8);
-    }
+  test('a step never uses up a side, except from a side of zero', () => {
+    const near = takeStep('circle', 0.14, tangentAngle('circle', 0.14, -1.4), 0.4);
+    expect(near.length).toBeLessThan(0.4);
+    expect(near.dy).toBeCloseTo(-0.75 * near.p.y, 10);
+    expect(near.onTangent).toBe(true);
+    expect(takeStep('circle', Math.PI, -1, 0.4).length).toBe(0.4);
+    expect(takeStep('folium', 0.1, Math.PI, 0.4).length).toBe(0.4);
   });
 
-  test('findNearestT snaps accurately to curve points', () => {
-    const branches = sampleImplicitBranches('ellipse', 200);
-    // Point near (0, -2) -> t ≈ 3π/2
-    const t = findNearestT('ellipse', 0.05, -2.5, branches);
-    const snapped = evaluateImplicitPoint('ellipse', t);
-    expect(snapped.x).toBeCloseTo(0, 1);
-    expect(snapped.y).toBeCloseTo(-2, 1);
+  test('at the folium crossing, rest / length² melts only for level and upright steps', () => {
+    const rest = (angle: number, length: number) => takeStep('folium', 0, angle, length).rest / length ** 2;
+    expect(rest(0, 0.04)).toBeCloseTo(0.04, 10);
+    expect(rest(Math.PI / 2, 0.04)).toBeCloseTo(0.04, 10);
+    expect(rest(Math.PI / 4, 0.04)).toBeLessThan(-1.4);
+    expect(takeStep('folium', 0, 1, 0.1)).toMatchObject({ onTangent: false, crossing: true, slope: null });
+    expect(takeStep('folium', 0, 0, 0.1).onTangent).toBe(true);
+    // The direction that leaves nothing at the opening length snaps to level.
+    expect(snapAngle('folium', 0, Math.asin(0.1 / 3))).toBe(0);
+    expect(tangentAngle('folium', 0, 0.1)).toBeCloseTo(0, 6);
+    expect(tangentAngle('folium', Math.PI / 2, 1.4)).toBeCloseTo(Math.PI / 2, 6);
   });
 
-  test('folium slider mapping avoids t = -1 and roundtrips cleanly', () => {
-    for (let s = 0; s <= 1; s += 0.05) {
-      const t = foliumSliderToT(s);
-      expect(Math.abs(1 + t * t * t)).toBeGreaterThan(0.1);
-      const back = foliumTToSlider(t);
-      expect(back).toBeCloseTo(s, 5);
-    }
+  test('the tangent angle keeps the closer of its two ways', () => {
+    expect(tangentAngle('circle', SIMPLE, 0)).toBeCloseTo(Math.atan(-0.75), 6);
+    expect(tangentAngle('circle', SIMPLE, Math.PI)).toBeCloseTo(Math.PI + Math.atan(-0.75), 6);
+  });
+
+  test('snapping', () => {
+    expect(snapTheta('circle', -0.01)).toBe(0);
+    expect(snapTheta('circle', 2 * Math.PI - 0.01)).toBe(0);
+    expect(snapTheta('folium', 9)).toBe(CURVES.folium.range[1]);
+    expect(nearestTheta('circle', { x: 0.63, y: 0.8 })).toBe(SIMPLE);
+    expect(snapAngle('circle', SIMPLE, -0.63)).toBeCloseTo(Math.atan(-0.75), 6);
+    expect(snapAngle('circle', SIMPLE, 1.56)).toBe(Math.PI / 2);
+    expect(snapAngle('circle', SIMPLE, 0.5)).toBe(0.5);
   });
 });

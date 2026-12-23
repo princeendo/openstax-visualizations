@@ -1,81 +1,59 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  MOTION_PRESETS,
-  T_MAX,
-  T_MIN,
-  classifyMotionState,
-  computeSpeedingUpIntervals,
-  evaluateMotion,
-  findTurningTimes,
-  sampleMotionCurves,
-} from './math';
+import { MOTIONS, motionAt, signOf, snapTime, stretches, timeAtPosition } from './math';
+
+const { ball, turnaround } = MOTIONS;
 
 describe('position-velocity-accel math', () => {
-  test('velocity and acceleration match finite differences of position and velocity', () => {
+  test('v and a are the slopes of s and v', () => {
     const h = 1e-5;
-    for (const preset of MOTION_PRESETS) {
-      for (const t of [0.4, 1.5, 2.8, 4.3, 5.5]) {
-        const evalT = evaluateMotion(preset.id, t);
-        const sPlus = evaluateMotion(preset.id, t + h).s;
-        const sMinus = evaluateMotion(preset.id, t - h).s;
-        expect(evalT.v).toBeCloseTo((sPlus - sMinus) / (2 * h), 5);
-
-        const vPlus = evaluateMotion(preset.id, t + h).v;
-        const vMinus = evaluateMotion(preset.id, t - h).v;
-        expect(evalT.a).toBeCloseTo((vPlus - vMinus) / (2 * h), 5);
+    for (const motion of [ball, turnaround]) {
+      for (const t of [0.4, 1.5, 2.8, 4.3]) {
+        const [before, now, after] = [t - h, t, t + h].map((time) => motionAt(motion, time));
+        expect(now.v).toBeCloseTo((after.s - before.s) / (2 * h), 5);
+        expect(now.a).toBeCloseTo((after.v - before.v) / (2 * h), 5);
       }
     }
   });
 
-  test('turning times are exact zeros of v(t) with non-zero acceleration', () => {
-    for (const preset of MOTION_PRESETS) {
-      const turns = findTurningTimes(preset.id);
-      expect(turns.length).toBeGreaterThan(0);
-      for (const t of turns) {
-        expect(t).toBeGreaterThanOrEqual(T_MIN);
-        expect(t).toBeLessThanOrEqual(T_MAX);
-        const m = evaluateMotion(preset.id, t);
-        expect(m.v).toBeCloseTo(0, 8);
-        expect(Math.abs(m.a)).toBeGreaterThan(0.5);
-        expect(m.state).toBe('at-rest');
+  test('listed zeros are zeros, and the ball ends on the ground', () => {
+    for (const motion of [ball, turnaround]) {
+      for (const t of motion.turns) expect(signOf(motionAt(motion, t).v)).toBe(0);
+      for (const t of motion.bends) expect(signOf(motionAt(motion, t).a)).toBe(0);
+    }
+    expect(motionAt(ball, ball.end).s).toBeCloseTo(0, 9);
+  });
+
+  test('speed grows exactly on the stretches where v and a have the same sign', () => {
+    for (const motion of [ball, turnaround]) {
+      for (const { from, to, v, a } of stretches(motion)) {
+        const speed = (t: number) => Math.abs(motionAt(motion, t).v);
+        expect(Math.sign(speed(to) - speed(from))).toBe(v * a);
       }
     }
+    expect(stretches(ball).map((x) => x.v * x.a)).toEqual([-1, 1]);
+    expect(stretches(turnaround).map((x) => x.v * x.a)).toEqual([-1, 1, -1, 1]);
   });
 
-  test('throw-up preset slows down before apex and speeds up with negative v after apex', () => {
-    const rising = evaluateMotion('throw-up', 1.0);
-    expect(rising.v).toBeGreaterThan(0);
-    expect(rising.a).toBe(-1);
-    expect(rising.state).toBe('slowing-down');
-
-    const apex = evaluateMotion('throw-up', 2.5);
-    expect(apex.v).toBeCloseTo(0, 8);
-    expect(apex.a).toBe(-1);
-    expect(apex.state).toBe('at-rest');
-
-    const falling = evaluateMotion('throw-up', 4.2);
-    expect(falling.v).toBeLessThan(0);
-    expect(falling.a).toBe(-1);
-    expect(falling.state).toBe('speeding-up');
+  test('carrying the ball over the top moves on to the fall', () => {
+    expect(timeAtPosition(ball, 2.5, 0.95)).toBeCloseTo(1, 1);
+    expect(timeAtPosition(ball, 4, 2.3)).toBe(2.5);
+    expect(timeAtPosition(ball, 3.5, 2.5)).toBeCloseTo(3, 1);
+    expect(timeAtPosition(ball, -2, 5)).toBe(ball.end);
   });
 
-  test('classifyMotionState handles same signs, opposite signs, and rest', () => {
-    expect(classifyMotionState(2.0, 1.5)).toBe('speeding-up');
-    expect(classifyMotionState(-2.0, -1.5)).toBe('speeding-up');
-    expect(classifyMotionState(2.0, -1.5)).toBe('slowing-down');
-    expect(classifyMotionState(-2.0, 1.5)).toBe('slowing-down');
-    expect(classifyMotionState(0.01, -2.0)).toBe('at-rest');
+  test('a drag never jumps over part of the motion', () => {
+    expect(timeAtPosition(ball, 0, 0.05)).toBeCloseTo(0, 6);
+    expect(timeAtPosition(turnaround, -0.3, 0)).toBeCloseTo(0, 6);
+    expect(timeAtPosition(ball, 5, 4)).toBe(2.5);
+    expect(timeAtPosition(ball, 5, 2.5)).toBe(2.5);
+    expect(timeAtPosition(turnaround, -1, turnaround.turns[1])).toBe(turnaround.turns[1]);
+    expect(timeAtPosition(turnaround, -1, 2)).toBe(turnaround.turns[1]);
+    expect(timeAtPosition(turnaround, 0.5, turnaround.turns[1])).toBeGreaterThan(turnaround.turns[1]);
   });
 
-  test('speeding-up intervals and curve sampling stay inside [0, 6]', () => {
-    const intervals = computeSpeedingUpIntervals('throw-up');
-    expect(intervals.length).toBe(1);
-    expect(intervals[0].start).toBeCloseTo(2.5, 1);
-    expect(intervals[0].end).toBeCloseTo(6.0, 1);
-
-    const sampled = sampleMotionCurves('turnaround', T_MIN, T_MAX, 120);
-    expect(sampled.sPoints.length).toBe(121);
-    expect(sampled.vPoints.length).toBe(121);
-    expect(sampled.aPoints.length).toBe(121);
+  test('times snap to events only when close', () => {
+    expect(snapTime(turnaround, 1.25, 0.03)).toBe(turnaround.turns[0]);
+    expect(snapTime(turnaround, 1.3, 0.03)).toBe(1.3);
+    expect(snapTime(ball, 9, 0.03)).toBe(ball.end);
   });
 });

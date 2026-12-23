@@ -1,202 +1,90 @@
-import type { ViewportBounds } from '../shared/plot';
+export type CurveId = 'cubic' | 'quartic' | 'corner';
 
-export type DerivativePresetId = 'cubic' | 'sine' | 'quartic' | 'parabola';
-
-export interface DerivativePreset {
-  id: DerivativePresetId;
+export interface Curve {
+  id: CurveId;
   label: string;
-  formulaTex: string;
-  derivativeTex: string;
-  xMin: number;
-  xMax: number;
-  fBounds: ViewportBounds;
-  dfBounds: ViewportBounds;
-  note: string;
+  tex: string;
+  slopeTex: string;
+  f: (x: number) => number;
+  /** null where the curve has no single slope. */
+  slope: (x: number) => number | null;
+  /** P travels from -reach to reach. */
+  reach: number;
+  /** Inputs where the slope is 0 or missing. P snaps to them, because steps of 0.02 miss most of them. */
+  stops: number[];
+  /** The heights that each graph shows. The top one has room for the slope bar at every lift. */
+  heights: [number, number];
+  slopes: [number, number];
+  /** 'height' markers predict f′ at a fixed x. 'place' markers predict the x where f′ turns around. */
+  markerKind: 'height' | 'place';
+  markers: Array<{ x: number; start: number; truth: number }>;
 }
 
-export interface FunctionEval {
-  y: number;
-  dy: number;
-  ddy: number;
-}
+/** How far the whole curve can be moved down and up. */
+export const LIFT: [number, number] = [-0.5, 1];
+export const LEVEL = Math.sqrt(1.6);
 
-export type PointBehavior =
-  | 'local-max'
-  | 'local-min'
-  | 'inflection'
-  | 'increasing'
-  | 'decreasing';
-
-export const DERIVATIVE_PRESETS: DerivativePreset[] = [
-  {
+// Markers start at the usual mistake: the height of f, or a place where f turns around.
+// On |x| at x = 1 the height happens to equal the slope.
+export const CURVES: Record<CurveId, Curve> = {
+  cubic: {
     id: 'cubic',
     label: 'Cubic',
-    formulaTex: String.raw`f(x) = 0.25x^3 - 1.2x + 0.5`,
-    derivativeTex: String.raw`f'(x) = 0.75x^2 - 1.2`,
-    xMin: -2.8,
-    xMax: 2.8,
-    fBounds: { xMin: -2.8, xMax: 2.8, yMin: -2.4, yMax: 3.2 },
-    dfBounds: { xMin: -2.8, xMax: 2.8, yMin: -2.2, yMax: 5.2 },
-    note: 'Peaks and valleys on f(x) line up directly with zeros of f′(x).',
+    tex: '0.25x^3 - 1.2x + 0.5',
+    slopeTex: '0.75x^2 - 1.2',
+    f: (x) => 0.25 * x ** 3 - 1.2 * x + 0.5,
+    slope: (x) => 0.75 * x * x - 1.2,
+    reach: 2,
+    stops: [-LEVEL, LEVEL],
+    heights: [-1.75, 3.8],
+    slopes: [-1.6, 2.1],
+    markerKind: 'height',
+    markers: [
+      { x: -LEVEL, start: 1.5, truth: 0 },
+      { x: 0, start: 0.5, truth: -1.2 },
+      { x: 2, start: 0.1, truth: 1.8 },
+    ],
   },
-  {
-    id: 'sine',
-    label: 'Sine Wave',
-    formulaTex: String.raw`f(x) = 1.5\sin(x)`,
-    derivativeTex: String.raw`f'(x) = 1.5\cos(x)`,
-    xMin: -3.5,
-    xMax: 3.5,
-    fBounds: { xMin: -3.5, xMax: 3.5, yMin: -2.1, yMax: 2.1 },
-    dfBounds: { xMin: -3.5, xMax: 3.5, yMin: -2.1, yMax: 2.1 },
-    note: 'Steepest upward crossing at x = 0 traces the peak of 1.5 cos(x).',
-  },
-  {
+  quartic: {
     id: 'quartic',
-    label: 'Quartic W',
-    formulaTex: String.raw`f(x) = 0.15x^4 - 0.9x^2 + 1`,
-    derivativeTex: String.raw`f'(x) = 0.6x^3 - 1.8x`,
-    xMin: -2.4,
-    xMax: 2.4,
-    fBounds: { xMin: -2.4, xMax: 2.4, yMin: -1.0, yMax: 2.2 },
-    dfBounds: { xMin: -2.4, xMax: 2.4, yMin: -4.2, yMax: 4.2 },
-    note: 'Two valleys, one central peak, and inflection points at x = ±1.',
+    label: 'Quartic',
+    tex: '0.15x^4 - 0.9x^2 + 1',
+    slopeTex: '0.6x^3 - 1.8x',
+    f: (x) => 0.15 * x ** 4 - 0.9 * x * x + 1,
+    slope: (x) => 0.6 * x ** 3 - 1.8 * x,
+    // Short of x = 2, where the slope is 1.2 again, so x = -1 and x = 1 are the steepest points drawn.
+    reach: 1.96,
+    stops: [-Math.sqrt(3), 0, Math.sqrt(3)],
+    heights: [-1.9, 2.85],
+    slopes: [-1.75, 1.75],
+    markerKind: 'place',
+    markers: [
+      { x: -1, start: -1.75, truth: -1 },
+      { x: 1, start: 1.75, truth: 1 },
+    ],
   },
-  {
-    id: 'parabola',
-    label: 'Parabola',
-    formulaTex: String.raw`f(x) = 0.5x^2 - 1`,
-    derivativeTex: String.raw`f'(x) = x`,
-    xMin: -3.0,
-    xMax: 3.0,
-    fBounds: { xMin: -3.0, xMax: 3.0, yMin: -1.6, yMax: 4.0 },
-    dfBounds: { xMin: -3.0, xMax: 3.0, yMin: -3.6, yMax: 3.6 },
-    note: 'Slope increases at a steady unit rate, tracing the straight line f′(x) = x.',
+  corner: {
+    id: 'corner',
+    label: '|x|',
+    tex: '|x|',
+    slopeTex: String.raw`\begin{cases} -1 & x<0 \\ 1 & x>0 \end{cases}`,
+    f: Math.abs,
+    slope: (x) => (x === 0 ? null : Math.sign(x)),
+    reach: 2,
+    stops: [0],
+    heights: [-1.6, 4.1],
+    slopes: [-1.6, 1.6],
+    markerKind: 'height',
+    markers: [
+      { x: -1, start: 1, truth: -1 },
+      { x: 1, start: 1, truth: 1 },
+    ],
   },
-];
+};
 
-export function getDerivativePreset(id: DerivativePresetId): DerivativePreset {
-  return DERIVATIVE_PRESETS.find((p) => p.id === id) ?? DERIVATIVE_PRESETS[0];
-}
+/** The stop within the given distance of x, or else x on the 0.02 grid. */
+export const snap = (curve: Curve, x: number, within: number) =>
+  curve.stops.find((stop) => Math.abs(x - stop) <= within) ?? Math.round(x * 50) / 50;
 
-export function evaluateFunction(preset: DerivativePresetId, x: number): FunctionEval {
-  switch (preset) {
-    case 'cubic': {
-      const y = 0.25 * x * x * x - 1.2 * x + 0.5;
-      const dy = 0.75 * x * x - 1.2;
-      const ddy = 1.5 * x;
-      return { y, dy, ddy };
-    }
-    case 'sine': {
-      const y = 1.5 * Math.sin(x);
-      const dy = 1.5 * Math.cos(x);
-      const ddy = -1.5 * Math.sin(x);
-      return { y, dy, ddy };
-    }
-    case 'quartic': {
-      const x2 = x * x;
-      const y = 0.15 * x2 * x2 - 0.9 * x2 + 1;
-      const dy = 0.6 * x2 * x - 1.8 * x;
-      const ddy = 1.8 * x2 - 1.8;
-      return { y, dy, ddy };
-    }
-    case 'parabola': {
-      const y = 0.5 * x * x - 1;
-      const dy = x;
-      const ddy = 1;
-      return { y, dy, ddy };
-    }
-  }
-}
-
-export function sampleFunctionCurve(
-  preset: DerivativePresetId,
-  xMin: number,
-  xMax: number,
-  steps = 200,
-): Array<{ x: number; y: number }> {
-  const count = Math.max(8, steps);
-  const pts: Array<{ x: number; y: number }> = [];
-  for (let i = 0; i <= count; i += 1) {
-    const x = xMin + ((xMax - xMin) * i) / count;
-    pts.push({ x, y: evaluateFunction(preset, x).y });
-  }
-  return pts;
-}
-
-export function sampleDerivativeCurve(
-  preset: DerivativePresetId,
-  xMin: number,
-  xMax: number,
-  steps = 200,
-): Array<{ x: number; y: number }> {
-  const count = Math.max(8, steps);
-  const pts: Array<{ x: number; y: number }> = [];
-  if (xMax <= xMin) {
-    pts.push({ x: xMin, y: evaluateFunction(preset, xMin).dy });
-    return pts;
-  }
-  for (let i = 0; i <= count; i += 1) {
-    const x = xMin + ((xMax - xMin) * i) / count;
-    pts.push({ x, y: evaluateFunction(preset, x).dy });
-  }
-  return pts;
-}
-
-/** Exact x-locations in the preset domain where f'(x) = 0. */
-export function findCriticalPoints(preset: DerivativePresetId): number[] {
-  switch (preset) {
-    case 'cubic': {
-      const root = Math.sqrt(1.6);
-      return [-root, root];
-    }
-    case 'sine': {
-      const halfPi = Math.PI / 2;
-      return [-halfPi, halfPi];
-    }
-    case 'quartic': {
-      const root = Math.sqrt(3);
-      return [-root, 0, root];
-    }
-    case 'parabola':
-      return [0];
-  }
-}
-
-/** Exact x-locations in the preset domain where f''(x) = 0. */
-export function findInflectionPoints(preset: DerivativePresetId): number[] {
-  switch (preset) {
-    case 'cubic':
-      return [0];
-    case 'sine':
-      return [-Math.PI, 0, Math.PI];
-    case 'quartic':
-      return [-1, 1];
-    case 'parabola':
-      return [];
-  }
-}
-
-export function classifyPointBehavior(
-  preset: DerivativePresetId,
-  x: number,
-  tolerance = 0.08,
-): PointBehavior {
-  const crit = findCriticalPoints(preset);
-  for (const cx of crit) {
-    if (Math.abs(x - cx) <= tolerance) {
-      const { ddy } = evaluateFunction(preset, cx);
-      if (ddy < -1e-6) return 'local-max';
-      if (ddy > 1e-6) return 'local-min';
-    }
-  }
-
-  const inflections = findInflectionPoints(preset);
-  for (const ix of inflections) {
-    if (Math.abs(x - ix) <= tolerance) {
-      return 'inflection';
-    }
-  }
-
-  const { dy } = evaluateFunction(preset, x);
-  return dy >= 0 ? 'increasing' : 'decreasing';
-}
+export const isHit = (curve: Curve, index: number, guess: number) =>
+  Math.abs(guess - curve.markers[index].truth) <= (curve.markerKind === 'height' ? 0.25 : 0.15) + 1e-9;
