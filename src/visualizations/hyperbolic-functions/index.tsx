@@ -72,7 +72,7 @@ const PROMPTS: Array<{ title: string; description: string; view: View }> = [
   },
   {
     title: 'Swap the region for a sector',
-    description: 'The shaded region has area t, as in the definition of ln. Will the sector from the origin be larger, smaller or the same? Press Sector to see. Then turn the sheet.',
+    description: 'The shaded region has area t, as in the definition of ln. Will the dashed sector from the origin be larger, smaller or the same? Press Sector to see. Then turn the sheet.',
     view: open({ mode: 'sheet', t: 1, area: 'beside' }),
   },
   {
@@ -114,7 +114,12 @@ function explain({ mode, t, lo, hi, coshSlope, sinhSlope, guess, shown, turn, ar
       const cosh = `${verdict}The eᵗ end changes at ${num(up)} and the e⁻ᵗ end at ${num(-down)} per unit of t. The middle changes at half of their sum, ${num(s)}. The slope is sinh t itself, not −sinh t.`;
       return sinhSlope ? `Both tangents reach the same point, at height eᵗ = ${num(up)}. From cosh t the rise is sinh t. From sinh t the rise is cosh t. So each is the slope of the other.` : `${cosh} The tangent reaches the level of the eᵗ end.`;
     }
-    if (sinhSlope) return `Half of the gap grows at half of ${num(up)} + ${num(down)}, because the ends move apart. This is cosh t = ${num(c)}. Read the triangle sideways: for each unit of height, t changes by 1/cosh t = ${num(1 / c)}. This is the slope of the inverse, sinh⁻¹, at the height ${num(s)}.`;
+    if (sinhSlope) {
+      const reason = Math.abs(t) < 0.005 ? 'The ends meet here and then separate. sinh t passes through 0 at half of 1 + 1, which is cosh 0 = 1.'
+        : t < 0 ? `The ends move toward each other, so the negative half gets shorter. sinh t rises toward 0 at half of ${num(up)} + ${num(down)}, which is cosh t = ${num(c)}.`
+        : `Half of the gap grows at half of ${num(up)} + ${num(down)}, because the ends move apart. This is cosh t = ${num(c)}.`;
+      return `${reason} Read the triangle sideways: for each unit of height, t changes by 1/cosh t = ${num(1 / c)}. This is the slope of the inverse, sinh⁻¹, at the height ${num(s)}.`;
+    }
     if (Math.abs(t) < 0.005) return 'At t = 0 the ends meet at 1. The rod has no length, so sinh 0 = 0 and cosh 0 = 1. The middle never goes lower than this.';
     if (t < 0) return `The ends have changed places. The middle is at ${num(c)}, the same as at t = ${num(-t)}. The half from the middle to eᵗ now points down. Move it to the axis: its end is at sinh t = ${num(s)}.`;
     return `The ends are at ${num(up)} and ${num(down)}. The middle is at ${num(c)}: this height is cosh t. The green half is ${num(s)} long. Move this half down to the axis: its end draws sinh.${lo > -0.3 && hi < T_MAX ? ' Drag the rod to draw both curves.' : ''}`;
@@ -129,7 +134,7 @@ function explain({ mode, t, lo, hi, coshSlope, sinhSlope, guess, shown, turn, ar
       if (t === 0) return 'At t = 0 both points are on the horizontal axis and both sectors are empty. Drag P to open them.';
       return `Both points started on the horizontal axis at t = 0. Now t = ${num(t)}. ${size < 0.9 ? 'Compare the two sectors by eye. With a larger t their shapes differ more.' : 'One sector is long and thin. The other is short and wide.'}`;
     }
-    if (circle) return `Both areas are ${t < 0 ? '|t|/2' : 't/2'} = ${num(size / 2)}. Each slice is one step of ${T_STEP} in t and has area ${num(T_STEP / 2, 1)} in both pictures. The legs match too: cosh t and sinh t on the hyperbola, cos t and sin t on the circle. The circle closes after 2π, but the hyperbola never closes.`;
+    if (circle) return `Both areas are ${t < 0 ? '|t|/2' : 't/2'} = ${num(size / 2)}. Each full slice is one step of ${T_STEP} in t and has area ${num(T_STEP / 2, 1)} in both pictures. The legs match too: cosh t and sinh t on the hyperbola, cos t and sin t on the circle. The circle closes after 2π, but the hyperbola never closes.`;
     if (turn > 0 && turn < 1) return 'The sheet turns by 45° and shrinks by √2. The shrink puts the lowest x of the curve at 1, as on the unit circle. The old axes and their rulers move with the sheet, so P still reads eᵗ and e⁻ᵗ on them.';
     if (turn === 1 && region) return `The shrink by √2 divided every area by 2, so the ${region === 'sector' ? 'sector' : 'shaded region'} now has area ${t < 0 ? '|t|/2' : 't/2'} = ${num(size / 2)}.${region === 'sector' ? ' Press Circle to put a sector of the unit circle beside it.' : ''}`;
     if (turn === 1) return `Go eᵗ along the first ruler: this moves ½eᵗ = ${num(up / 2)} across and the same up. Then go e⁻ᵗ along the dashed path: ½e⁻ᵗ = ${num(down / 2)} more across and the same down. So P is at the sum, cosh t, and the difference, sinh t. These are the rod's middle and half of its gap. The product eᵗ · e⁻ᵗ = 1 becomes (x + y)(x − y) = x² − y² = 1.`;
@@ -140,10 +145,10 @@ function explain({ mode, t, lo, hi, coshSlope, sinhSlope, guess, shown, turn, ar
   }
   const end = Math.abs(s);
   if (length && t === 0) return 'At the lowest point the length is 0 and the tangent is level, so the slope is 0. Drag P up the chain.';
-  if (length) return `The chain from the lowest point to P is ${num(end)} long, and the tangent at P ${t < 0 ? 'falls' : 'rises'} ${num(end)} over a run of 1. The rope at P must hold the weight of this piece, and the sideways pull is the same everywhere. So the slope is ${t < 0 ? `minus the length: sinh x = ${num(s)}` : 'the length: sinh x'}.`;
+  if (length) return `The chain from the lowest point to P is ${num(end)} long, and the tangent at P ${t < 0 ? 'falls' : 'rises'} ${num(end)} over a run of 1. The chain at P must hold the weight of this piece. The sideways pull is the same everywhere, and in this picture it equals the weight of 1 unit of chain. So the slope is ${t < 0 ? `minus the length: sinh x = ${num(s)}` : 'the length: sinh x'}.`;
   if (fit !== null) {
     const miss = missAt(fit);
-    if (fitsBottom(fit)) return `The parabola 1 + x²/2 fits near the lowest point. At x = ${T_MAX} it is ${num(-miss)} too low. A chain gets steeper faster than a parabola. Its curve is cosh x.`;
+    if (fitsBottom(fit)) return `The parabola fits near the lowest point, where a = ½ is best. At x = ${T_MAX} it is ${num(-miss)} too low. A chain gets steeper faster than a parabola. Its curve is cosh x.`;
     if (fitsEnds(fit)) return `The ends fit now. Look between them: at x = 1 the parabola is at ${num(1 + fit)} and the chain is at ${num(Math.cosh(1))}. No parabola covers the chain. Its curve is cosh x.`;
     return `At x = ${T_MAX} the parabola is ${num(Math.abs(miss))} too ${miss > 0 ? 'high' : 'low'}. Try to fit the ends, then try to fit the bottom.`;
   }
@@ -220,9 +225,9 @@ export function HyperbolicFunctionsViz() {
   const sideT = (sideSpan / 3.5) * unit;
   const gx = (x: number) => sideCenter + x * sideT;
 
-  // Chain view
-  const chainUnit = Math.min(160, (width - 34) / 3.7);
-  const cx = (x: number) => width / 2 + 8 + x * chainUnit;
+  // Chain view, with room for a label beside both ends
+  const chainUnit = Math.min(160, (width - 44) / 3.7);
+  const cx = (x: number) => width / 2 + 4 + x * chainUnit;
   const cy = (y: number) => 14 + (2.85 - y) * chainUnit;
 
   const total = mode === 'rod' ? ry(ROD_Y[0]) + 40 : mode === 'sheet' ? 16 + 5.6 * unit + 36 : cy(0) + 26;
@@ -241,7 +246,7 @@ export function HyperbolicFunctionsViz() {
     }
     else if (target === 'time') setT((x - sideCenter) / sideT);
     else if (target === 'angle') setT(Math.atan2(originY - y, x - sideCenter));
-    else if (target === 'chain') setT((x - width / 2 - 8) / chainUnit);
+    else if (target === 'chain') setT((x - width / 2 - 4) / chainUnit);
     else if (target === 'fit') setFit((2.85 - (y - 14) / chainUnit - 1) / T_MAX ** 2);
   };
   const handlePointerDown = (event: PointerEvent<SVGSVGElement>) => {
@@ -394,10 +399,22 @@ export function HyperbolicFunctionsViz() {
     const heightColor = turned ? SINH : EXP;
     const legX = sideCenter + unit * Math.cos(t);
     const inside = phone && Math.cos(t) > 0.45;
-    const coshX = px(c / 2) + (phone ? (way ? 24 : 8) : 14);
+    const line = font + 3;
+    // Clear of the smaller old coordinate, which ends at the left of the same height. 3 × font is half of the label.
+    const coshX = Math.max(px(c / 2) + (phone ? (way ? 24 : 8) : 14), px(Math.min(up, down) / 2) + 3 * font);
+    // What e⁻ᵗ takes off the height. For t < 0 the label of cosh is on the same side.
+    const offX = Math.max(px(c) + 12, negative ? coshX + 3 * font + 5 : 0);
+    // The label of sinh stands between the axis and the level beam, or past the beam when that space is too low.
+    const sinhLines = way ? 2 : 1;
+    const between = Math.abs(s) * unit > sinhLines * line + 8;
+    const sinhX = way ? offX + 14 : px(c) + (between ? 9 : 16);
+    const sinhY = between ? py(s / 2) + (way ? -3 : 4) : negative ? py(s) + line + 2 : py(s) - 7 - (sinhLines - 1) * line;
     const ruler = 2 ** (-turn / 2) * unit;
     return (
       <>
+        {/* The level beams are under everything, so that the labels interrupt them */}
+        {!circle && <line x1={px(p.x)} x2={gx(t)} y1={py(p.y)} y2={py(p.y)} stroke={heightColor} strokeWidth={1.4} strokeDasharray="4 4" />}
+        {tanh && <path d={`M${px(1)} ${py(Math.tanh(t))}H${gx(t)}`} stroke={SLOPE} strokeWidth={1.4} strokeDasharray="4 4" />}
         {/* The new axes */}
         <g opacity={turn}>
           <path d={`M${px(0)} ${Math.min(py(-2.7), total - 8)}V${py(2.75)}M${px(0)} ${py(0)}H${planeEnd}`} stroke="var(--math-axis)" strokeWidth={1.6} />
@@ -407,7 +424,7 @@ export function HyperbolicFunctionsViz() {
               {(x > c + (phone ? 0.9 : 0.4) || (x === 1 && !tanh && c > 1.5)) && <text x={px(x)} y={py(0) + (negative ? -8 : 16)} textAnchor="middle" fill={LABEL} fontSize={font - 1}>{x}</text>}
             </g>
           ))}
-          <text x={planeEnd - 2} y={py(0) + 16} textAnchor="end" fontWeight={600} fill={LABEL}>x</text>
+          <text x={planeEnd - 2} y={py(0) + 16} textAnchor="end" fontWeight={600} fill={LABEL} {...HALO}>x</text>
           <text x={px(0) - 8} y={py(2.6)} textAnchor="end" fontWeight={600} fill={LABEL}>y</text>
         </g>
 
@@ -430,9 +447,9 @@ export function HyperbolicFunctionsViz() {
           </g>
         )}
         {region && steps.slice(1).map((end, i) => <path key={i} d={path((swept ? sector : besideAxis)(steps[i], end))} {...slice(i)} />)}
+        {region && turn < 1 && t !== 0 && <path d={path((swept ? besideAxis : sector)(0, t))} fill="none" stroke={SINH} strokeWidth={1.5} strokeDasharray="4 3" />}
         {swept && turn < 1 && t !== 0 && (
           <g stroke={LABEL} strokeWidth={1.5}>
-            <path d={path(besideAxis(0, t))} fill="none" stroke={SINH} strokeDasharray="4 3" />
             <path d={corner(Math.min(t, 0))} fill="none" />
             <path d={corner(Math.max(t, 0))} fill={gone} />
           </g>
@@ -472,21 +489,19 @@ export function HyperbolicFunctionsViz() {
             {way && (
               <>
                 <line x1={px(up / 2)} x2={px(c)} y1={py(0)} y2={py(0)} stroke={COSH} strokeWidth={10} />
-                <path d={`M${vFoot.x} ${py(0)}V${vFoot.y}H${px(c) + 20}`} fill="none" stroke={LABEL} strokeWidth={1.4} strokeDasharray="3 3" />
-                {/* What the second part of the way takes off the height */}
-                <rect x={px(c) + 12} y={vFoot.y} width={8} height={py(s) - vFoot.y} fill={gone} stroke={LABEL} />
+                <path d={`M${vFoot.x} ${py(0)}V${vFoot.y}H${offX + 8}`} fill="none" stroke={LABEL} strokeWidth={1.4} strokeDasharray="3 3" />
+                <rect x={offX} y={vFoot.y} width={8} height={py(s) - vFoot.y} fill={gone} stroke={LABEL} />
               </>
             )}
             <line x1={px(c)} x2={px(c)} y1={py(0)} y2={py(s)} stroke={SINH} strokeWidth={4} strokeDasharray={negative ? '4 2' : undefined} />
             <g fontWeight={700} {...HALO}>
-              <text x={coshX} y={py(0) + (!negative ? 18 : way ? -12 - font : -9)} textAnchor="middle" fill={COSH}>cosh t = {num(c)}{way && <tspan x={coshX} dy={font + 3}>{num(up / 2)} + {num(down / 2)}</tspan>}</text>
-              {Math.abs(s) > 0.2 && <text x={px(c) + (way ? 26 : 9)} y={py(s / 2) + (way ? -3 : 4)} fill={SINH}>sinh t = {num(s)}{way && <tspan x={px(c) + 26} dy={font + 3}>{num(up / 2)} − {num(down / 2)}</tspan>}</text>}
+              <text x={coshX} y={py(0) + (!negative ? 18 : way ? -12 - font : -9)} textAnchor="middle" fill={COSH}>cosh t = {num(c)}{way && <tspan x={coshX} dy={line}>{num(up / 2)} + {num(down / 2)}</tspan>}</text>
+              {Math.abs(s) > 0.2 && <text x={sinhX} y={sinhY} fill={SINH}>sinh t = {num(s)}{way && <tspan x={sinhX} dy={line}>{num(up / 2)} − {num(down / 2)}</tspan>}</text>}
             </g>
           </>
         )}
 
-        {/* The level beam, and the height of P against t */}
-        <line x1={px(p.x)} x2={circle ? px(p.x) : gx(t)} y1={py(p.y)} y2={py(p.y)} stroke={heightColor} strokeWidth={1.4} strokeDasharray="4 4" />
+        {/* The height of P against t */}
         {circle ? (
           <>
             <circle cx={sideCenter} cy={originY} r={unit} fill="none" stroke={EXP} strokeWidth={2.8} />
@@ -498,7 +513,7 @@ export function HyperbolicFunctionsViz() {
             <line x1={legX} x2={legX} y1={originY} y2={originY - unit * Math.sin(t)} stroke={SINH} strokeWidth={4} strokeDasharray={negative ? '4 2' : undefined} />
             <g fontWeight={700} {...HALO}>
               <text x={(sideCenter + legX) / 2} y={originY + (negative ? -9 : 18)} textAnchor="middle" fill={COSH}>cos t</text>
-              {Math.abs(Math.sin(t)) > 0.3 && <text x={legX + (inside ? -6 : 7)} y={originY - (unit * Math.sin(t)) / 2 + 4} textAnchor={inside ? 'end' : 'start'} fill={SINH}>sin t</text>}
+              {Math.abs(Math.sin(t)) > 0.3 && <text x={legX + (!inside ? 7 : Math.abs(Math.sin(t)) < 0.6 ? -14 : -6)} y={originY - (unit * Math.sin(t)) / 2 + 4} textAnchor={inside ? 'end' : 'start'} fill={SINH}>sin t</text>}
             </g>
             <text x={sideCenter} y={originY - 1.35 * unit} textAnchor="middle" fontWeight={600} fill="var(--text-primary)">Unit circle</text>
             {shown && <text x={sideCenter} y={originY + (phone ? 1.75 : 1.5) * unit} textAnchor="middle" fontWeight={700} fill={SINH}>area {num(area)}</text>}
@@ -519,7 +534,6 @@ export function HyperbolicFunctionsViz() {
               <>
                 <path d={`M${gx(-1.7)} ${py(1)}H${gx(1.7)}M${gx(-1.7)} ${py(-1)}H${gx(1.7)}`} stroke="var(--math-axis)" strokeDasharray="6 4" />
                 <path d={plot(Math.tanh, -T_MAX, T_MAX, gx, py)} fill="none" stroke={SLOPE} strokeWidth={2.6} />
-                <path d={`M${px(1)} ${py(Math.tanh(t))}H${gx(t)}`} stroke={SLOPE} strokeWidth={1.4} strokeDasharray="4 4" />
                 <circle cx={gx(t)} cy={py(Math.tanh(t))} r={5} fill={SLOPE} {...RING} />
                 <text x={planeEnd - (phone ? 0 : 20)} y={py(-2.1)} textAnchor="end" fill={SLOPE} fontWeight={700} {...HALO}>tanh t = {num(Math.tanh(t), 3)}</text>
               </>
@@ -527,7 +541,7 @@ export function HyperbolicFunctionsViz() {
             <path d={plot(heightAt, -T_MAX, T_MAX, gx, py)} fill="none" stroke={heightColor} strokeWidth={2.8} />
             {!tanh && bar(gx(t), originY, py(p.y), heightColor, 8, turned && negative)}
             <text x={gx(-1.7)} y={26} fontWeight={600} fill={heightColor}>{turned ? 'Height: sinh t' : turn === 0 ? 'Height: eᵗ' : 'Height of P'}</text>
-            <text x={gx(t)} y={originY + (turned && negative && !tanh ? -9 : 17)} textAnchor="middle" fontWeight={700} fill={MOVING} {...HALO}>{num(t)}</text>
+            <text x={gx(t)} y={originY + (turned && negative ? -9 : 17)} textAnchor="middle" fontWeight={700} fill={MOVING} {...HALO}>{num(t)}</text>
             <g data-drag="time" style={{ cursor: 'grab' }}>{knob(gx(t), py(p.y))}</g>
           </>
         )}
@@ -535,7 +549,7 @@ export function HyperbolicFunctionsViz() {
         {swept && turn < 1 && t !== 0 && (() => {
           const [plus, minus] = [onSheet(Math.min(t, 0)), onSheet(Math.max(t, 0))];
           const [a, b] = [xy(plus.x * 0.4, plus.y * 0.72), xy(minus.x / 2, minus.y)];
-          return <g textAnchor="middle" fontWeight={700} fill={LABEL} {...HALO}><text x={a.x} y={a.y + 4}>+½</text><text x={b.x} y={b.y - 15}>−½</text></g>;
+          return <g textAnchor="middle" fontWeight={700} fill={LABEL} {...HALO}><text x={a.x} y={a.y + 4}>{turn === 0 ? '+½' : '+'}</text><text x={b.x} y={b.y - 15}>{turn === 0 ? '−½' : '−'}</text></g>;
         })()}
         {region && shown && (
           <text x={planeEnd - (phone ? 0 : 20)} y={turned ? py(-2.1) : py(4.2 - 1.9 * turn)} textAnchor="end" fontWeight={700} fill={SINH} {...HALO}>
@@ -615,7 +629,7 @@ export function HyperbolicFunctionsViz() {
     <button key={label} type="button" className={`btn btn-sm ${selected ? 'is-selected' : ''}`} aria-pressed={selected} onClick={onClick}>{label}</button>
   );
   const heading = mode === 'rod'
-    ? !shown ? 'Which Way Does the Middle Move?' : coshSlope || sinhSlope ? 'Each Is the Slope of the Other' : 'The Middle and Half of the Gap'
+    ? !shown ? 'Which Way Does the Middle Move?' : coshSlope && sinhSlope ? 'Each Is the Slope of the Other' : coshSlope ? 'The Slope of cosh' : sinhSlope ? 'The Slope of sinh' : 'The Middle and Half of the Gap'
     : mode === 'sheet' ? (tanh ? 'tanh Is the Slope of the Line to P' : circle ? 'One t, Two Sectors' : turn === 1 ? 'The Same Curve on New Axes' : region === 'sector' ? 'Two Triangles Change Places' : 'The Curve uv = 1') : shown ? 'A Hanging Chain Is a cosh Curve' : 'Is a Hanging Chain a Parabola?';
 
   return (
@@ -690,7 +704,7 @@ export function HyperbolicFunctionsViz() {
 
         <div className="viz-legend">
           {mode === 'rod' && 'Drag the rod. Orange is the height of its middle, cosh t. Green is half of its length, sinh t. Hatched green is negative.'}
-          {mode === 'sheet' && 'Drag P or the point beside it. Turn the sheet by the round arrow. '}{mode === 'sheet' && region && `Each shaded slice is one step of 0.2 in t.${negative ? ' Green hatching: t is negative.' : ''}`}{mode === 'sheet' && turn === 1 && !region && !tanh && 'Solid blue is eᵗ and dashed blue is e⁻ᵗ. Grey hatching is taken off the height.'}
+          {mode === 'sheet' && 'Drag P or the point beside it. Turn the sheet by the round arrow. '}{mode === 'sheet' && region && `Each full slice is one step of ${T_STEP} in t.${negative ? ' Green hatching: t is negative.' : ''}`}{mode === 'sheet' && turn === 1 && !region && !tanh && 'Solid blue is eᵗ and dashed blue is e⁻ᵗ. Grey hatching is taken off the height.'}
           {mode === 'chain' && (length ? `Drag P. The marks on the chain and on the ${negative ? 'fall' : 'rise'} are the same distance apart.${negative ? ' Hatched green is negative.' : ''}` : fit !== null ? 'Drag the end of the parabola, or drag P.' : 'Drag P.')}
         </div>
 

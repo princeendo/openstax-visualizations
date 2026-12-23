@@ -178,3 +178,18 @@ Each chapter has its own color grammar and directions. Required changes per roun
 | `u-substitution-stretch` | 3+2, 0+0, 0+0 | complete |
 | `exp-log-integrals` | 4+3, 1+1, 0+0, 0+0 | complete |
 | `inverse-trig-integrals` | 4+5, 0+0, 0+0 | complete |
+
+### [Calculus Volume 1, Chapter 6: Applications of Integration](insight-review/v1-ch6.md)
+
+| Exhibit | Rounds | Result |
+| --- | --- | --- |
+| `areas-between-curves` | 3+3, 0+0, 0+0 | complete |
+| `volumes-slicing-disks` | 4+2, 0+1, 0+0, 0+0 | complete |
+| `cylindrical-shells` | 3+4, 0+0, 0+0 | complete |
+| `arc-length-polygonal` | 4+3, 0+1, 0+0, 0+2, 0+0, 0+0 | complete |
+| `surface-area-frustums` | 4+3, 0+1, 0+0, 0+0 | complete |
+| `physical-work-force` | 3+2, 0+0, 0+0 | complete |
+| `moments-center-of-mass` | 4+2, 0+0, 0+0 | complete |
+| `log-integral-definition` | 3+1, 1+1, 0+1, 0+0, 0+0 | complete |
+| `exponential-growth-decay` | 3+3, 2+1, 0+0, 0+0 | complete |
+| `hyperbolic-functions` | 5+4, 0+4, 0+0, 0+0 | complete |

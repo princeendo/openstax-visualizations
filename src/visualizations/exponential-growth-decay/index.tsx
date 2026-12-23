@@ -54,7 +54,7 @@ const PROMPTS: Array<{ title: string; description: string; view: View }> = [
     view: { ...COFFEE, p: 25, shown: false, when: 45, ghost: 0 },
   },
   {
-    title: 'Why is the step always the same?',
+    title: 'Follow the tangent to the floor',
     description: 'The tangent is the path if the cooling never slowed down. If you start at 20 minutes, will it land after less time, more time or the same time? Drag the purple point to 20.',
     view: { ...COFFEE, tangent: true, ghost: 0 },
   },
@@ -75,7 +75,7 @@ const num = (value: number, digits = 1) => `${Number(value.toFixed(digits))}`.re
 function heading({ shown, heat, floorMoved, growth, tangent, gap, p, ghost, when }: View): string {
   if (!shown) return 'Make a prediction';
   if (gap === 0) return 'No gap, no change';
-  if (tangent) return p === ghost ? `Where does the tangent ${growth ? 'start' : 'land'}?` : `The slope is k times the ${growth ? 'amount' : 'gap'}`;
+  if (tangent) return p === ghost ? `Where does the tangent ${growth ? 'start' : 'land'}?` : `The slope is ${growth ? 'k times the amount' : '−k times the gap'}`;
   if (growth) return 'Equal steps in time, equal factors';
   if (when !== null) return 'The same step from any start';
   if (floorMoved) return 'Only the readings changed';
@@ -111,10 +111,10 @@ function explain(view: View): string {
     const steep = (t: number) => `At ${num(t)} min the ${name} is ${read(gapAt(view, t))} and the slope is ${num(slopeAt(view, t), 2)}${unit} per minute`;
     if (p === ghost) {
       return growth
-        ? `${steep(p)}. The tangent leaves the floor ${wide} minutes before this point. How long before an earlier point does its tangent leave the floor? Drag the purple point to the left.`
+        ? `${steep(p)}. The tangent leaves the floor ${wide} minutes before this point. How long before an earlier point does its tangent leave the floor? Drag the purple point left, to about ${num(Math.floor(p / 2))} min.`
         : `${steep(p)}. From here the tangent reaches the floor after ${wide} minutes. How long will it take from a later start? Drag the purple point.`;
     }
-    return `${steep(ghost)}. ${steep(p)}. Both numbers are multiplied by ${num(now / gapAt(view, ghost), 2)}, so the two triangles have the same base, 1/k = ${wide} minutes. ${growth ? 'The same base from every point means the same doubling time' : 'The curve bends away from the tangent and is halfway after 0.693 of this time'}: ${num(period)} minutes.`;
+    return `${steep(ghost)}. ${steep(p)}. ${growth ? 'An amount' : 'A gap'} ${num(now / gapAt(view, ghost), 2)} times as large has a slope ${num(now / gapAt(view, ghost), 2)} times as steep, so the two triangles have the same base, 1/k = ${wide} minutes. ${growth ? 'The same base from every point means the same doubling time' : 'The curve bends away from the tangent and is halfway after 0.693 of this time'}: ${num(period)} minutes.`;
   }
 
   if (when !== null) {
@@ -168,6 +168,8 @@ export function ExponentialGrowthDecayViz() {
   // While the student predicts a faster growth, the picture is still the slower one.
   const drawn: View = !shown && before ? { ...view, period: before } : view;
   const { period } = drawn;
+  // The slower growth is there to compare the steps. The tangent compares two starts on one curve.
+  const old = shown && !tangent ? before : null;
   const unit = heat ? '°' : '';
   const read = (value: number) => num(value) + unit;
 
@@ -184,7 +186,7 @@ export function ExponentialGrowthDecayViz() {
   const ruler = bottom + 24;
   // The row of the faint copy, under the others.
   const faintRow = ruler + (tangent ? 52 : 24);
-  const total = (ghost !== null || (shown && before) ? faintRow : faintRow - 22) + 28;
+  const total = (ghost !== null || old ? faintRow : faintRow - 22) + 28;
   const sx = (t: number) => x0 + (t / END) * (right - x0);
   const sy = (y: number) => bottom - (y / TOP) * (bottom - top);
 
@@ -250,7 +252,7 @@ export function ExponentialGrowthDecayViz() {
   const boxes = hidden && when !== null ? [] : (hidden ? [p, p + period] : times).slice(1).map((t) => t - period);
   const faint = ghost !== null && ghost !== p ? ghost : null;
   const faintTimes = faint === null ? [] : tangent ? [faint] : [faint, faint + period];
-  const faintBoxes: Array<[number, number]> = shown && before ? [[0, before], [before, 2 * before]] : faint !== null && !tangent ? [[faint, faint + period]] : [];
+  const faintBoxes: Array<[number, number]> = old ? [[0, old], [old, 2 * old]] : faint !== null && !tangent ? [[faint, faint + period]] : [];
 
   const gapBar = (t: number) => {
     const y = sy(valueAt(drawn, t));
@@ -380,10 +382,10 @@ export function ExponentialGrowthDecayViz() {
             <rect x={left} y={sy(floor)} width={edge - left} height={bottom - sy(floor)} fill={FLOOR} fillOpacity={0.1} />
             <g clipPath={`url(#${uid}-plot)`} pointerEvents="none">
               {known > 0 && <path d={`${path(drawn, known)}V${sy(floor)}H${sx(0)}Z`} fill={GAP} fillOpacity={0.1} />}
-              {shown && before && <path d={path({ ...view, period: before })} fill="none" stroke={CURVE} strokeWidth={2} opacity={0.45} />}
+              {old && <path d={path({ ...view, period: old })} fill="none" stroke={CURVE} strokeWidth={2} opacity={0.45} />}
             </g>
-            {shown && before && (
-              <text x={right} y={sy(valueAt({ ...view, period: before }, END)) + 26} textAnchor="end" fill={CURVE} {...HALO}>before</text>
+            {old && (
+              <text x={right} y={sy(valueAt({ ...view, period: old }, END)) + 26} textAnchor="end" fill={CURVE} {...HALO}>before</text>
             )}
 
             <g opacity={0.4} pointerEvents="none">
@@ -415,6 +417,13 @@ export function ExponentialGrowthDecayViz() {
               <path d={path(drawn, known)} clipPath={`url(#${uid}-plot)`} fill="none" stroke={CURVE} strokeWidth="var(--math-curve-width)" pointerEvents="none" />
             )}
 
+            {/* Under the labels, so that the line does not cross them. */}
+            {when !== null && shown && (
+              <g pointerEvents="none">
+                <line x1={sx(when)} x2={sx(when)} y1={sy(58)} y2={bottom} stroke={FLOOR} strokeWidth={2.4} strokeDasharray="5 3" />
+                <text x={Math.min(sx(when), right - 30)} y={sy(58) - 7} textAnchor="middle" fontWeight={700} fill={LABEL} {...HALO}>{phone ? '? ' : 'guess '}{num(when)} min</text>
+              </g>
+            )}
             <g fontWeight={700} pointerEvents="none">
               {times.map((t, i) => {
                 if (i % every || t > END - 3) return null;
@@ -457,7 +466,6 @@ export function ExponentialGrowthDecayViz() {
                 {step > (phone ? 50 : 60) && <text x={sx(t + period / 2) + (phone && shown && i < 2 ? i * 10 - 5 : 0)} y={ruler + 13} textAnchor="middle" fontWeight={600} fill="var(--text-primary)">{num(period)} min</text>}
               </g>
             ))}
-            {tangent && gap !== 0 && footprint(p, ruler + 28)}
             <g pointerEvents="none">
               {tangent && faint !== null && gap !== 0 && footprint(faint, faintRow, 0.6)}
               {faintBoxes.map(([from, to]) => (
@@ -467,26 +475,18 @@ export function ExponentialGrowthDecayViz() {
                 </g>
               ))}
             </g>
+            {tangent && gap !== 0 && footprint(p, ruler + 28)}
 
-            {when !== null && (
-              <g data-drag={shown ? undefined : 'when'} style={{ cursor: shown ? undefined : 'ew-resize' }}>
-                {shown ? (
-                  <>
-                    <line x1={sx(when)} x2={sx(when)} y1={sy(58)} y2={ruler + 18} stroke={FLOOR} strokeWidth={2.4} strokeDasharray="5 3" />
-                    <text x={Math.min(sx(when), right - 30)} y={sy(58) - 7} textAnchor="middle" fontWeight={700} fill={LABEL} {...HALO}>{phone ? '? ' : 'guess '}{num(when)} min</text>
-                  </>
-                ) : (
-                  <>
-                    <rect x={sx(p)} y={ruler} width={sx(when) - sx(p)} height={18} fill="none" stroke={FLOOR} strokeWidth={1.6} strokeDasharray="5 3" />
-                    <rect x={sx(when) - bar / 2} y={halfway} width={bar} height={sy(floor) - halfway} fill="none" stroke={FLOOR} strokeWidth={2} strokeDasharray="4 2" />
-                    <line x1={sx(when)} x2={sx(when)} y1={sy(floor)} y2={ruler} stroke={FLOOR} strokeWidth={1.4} />
-                    <text x={sx(when)} y={halfway - 7} textAnchor="middle" fontWeight={700} fill={GAP} {...HALO}>{read(gapAt(drawn, p) / 2)}</text>
-                    {sx(when) - sx(p) > 80 && <text x={(sx(p) + sx(when)) / 2} y={ruler + 13} textAnchor="middle" fontWeight={600} fill="var(--text-primary)">{num(when - p)} min</text>}
-                    <circle cx={sx(when)} cy={ruler + 9} r={24} fill="transparent" />
-                    <circle cx={sx(when)} cy={ruler + 9} r={11} fill={FLOOR} {...RING} />
-                    <text x={sx(when)} y={ruler + 14} textAnchor="middle" fontWeight={700} fontSize={14} fill="var(--math-handle-ring)">?</text>
-                  </>
-                )}
+            {when !== null && !shown && (
+              <g data-drag="when" style={{ cursor: 'ew-resize' }}>
+                <rect x={sx(p)} y={ruler} width={sx(when) - sx(p)} height={18} fill="none" stroke={FLOOR} strokeWidth={1.6} strokeDasharray="5 3" />
+                <rect x={sx(when) - bar / 2} y={halfway} width={bar} height={sy(floor) - halfway} fill="none" stroke={FLOOR} strokeWidth={2} strokeDasharray="4 2" />
+                <line x1={sx(when)} x2={sx(when)} y1={sy(floor)} y2={ruler} stroke={FLOOR} strokeWidth={1.4} />
+                <text x={sx(when)} y={halfway - 7} textAnchor="middle" fontWeight={700} fill={GAP} {...HALO}>{read(gapAt(drawn, p) / 2)}</text>
+                {sx(when) - sx(p) > 80 && <text x={(sx(p) + sx(when)) / 2} y={ruler + 13} textAnchor="middle" fontWeight={600} fill="var(--text-primary)">{num(when - p)} min</text>}
+                <circle cx={sx(when)} cy={ruler + 9} r={24} fill="transparent" />
+                <circle cx={sx(when)} cy={ruler + 9} r={11} fill={FLOOR} {...RING} />
+                <text x={sx(when)} y={ruler + 14} textAnchor="middle" fontWeight={700} fontSize={14} fill="var(--math-handle-ring)">?</text>
               </g>
             )}
             {guess && (

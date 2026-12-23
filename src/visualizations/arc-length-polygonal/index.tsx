@@ -98,8 +98,9 @@ function explain(view: View, length: number): string {
     if (n === 2) return 'The solid path takes the long side of each triangle. The dashed stairs take the two short sides, 2 across and 2 up in all. What will finer stairs do? Decide, then raise the number of strips.';
     return `With ${n} ${n === 1 ? 'step' : 'steps'} the stairs still go 2 across and 2 up. However small a triangle is, its two short sides together stay longer than its long side. Coming close to a curve does not mean having its length.`;
   }
-  if (flat === 1) return `Every piece lies level, so its bar is 1 high and exactly as wide as the piece is long. ${smooth ? '' : `At P that is ${formatNum(width * stretch, 3)}. `}Together they are ${total} wide and 1 high: the area is the length. It reaches ${extra} past the end of the floor.`;
-  if (flat > 0) return 'Each piece turns but keeps its length, so it covers more floor. Its bar gets wider and lower and keeps its area. Straighten all the way.';
+  if (flat === 1) return `Every piece lies level, so its bar is 1 high and exactly as wide as the piece is long. ${smooth || halve ? '' : `At P that is ${formatNum(width * stretch, 3)}. `}Together they are ${total} wide and 1 high: the area is the length. It reaches ${extra} past the end of the floor.`;
+  const level = curve === 'wave' && n <= 2;
+  if (flat > 0 && !level) return 'Each piece turns but keeps its length, so it covers more floor. Its bar gets wider and lower and keeps its area. Straighten all the way.';
   if (halve) {
     if (n === 1) return 'One chord is the shortest way between the ends: 2.83. Halve the strips.';
     if (smooth) return 'The chords have become the curve. Their lengths only grew and never passed 2.96, so 2.96 is the length of the curve.';
@@ -118,11 +119,11 @@ function explain(view: View, length: number): string {
     if (x === guess) return `Your place gives ${formatNum(Math.hypot(1, off))}. ${off < 0.3 ? 'Near the top or the bottom the wave is almost level, so it is hardly longer than the floor. ' : ''}Drag P. Is the long side longer anywhere else?`;
     if (off <= 0.97 && Math.abs(slope) > 0.99) return `Longer here: ${formatNum(stretch)}, against ${formatNum(Math.hypot(1, off))} at your first place. The wave is steepest where it crosses the axis. Drag P to draw the rest.`;
   }
-  if (curve === 'wave' && lift > 0) return 'The wave went up, and nothing changed below. Height does not matter. Only slope makes a curve longer than its floor.';
-  if (curve === 'wave' && n <= 2) return 'The chords start and end on the axis, so they miss the whole wave. The path is only as long as the floor. Use more strips.';
+  if (lift > 0) return `The wave went up, and nothing changed below. At every x, sin\u00a0x + ${formatNum(lift, 1)} has the same slope as sin\u00a0x. Only slope makes a curve longer than its floor.`;
+  if (level) return 'The chords start and end on the axis, so they miss the whole wave. The path is only as long as the floor. Use more strips.';
   const wide = formatNum(width, width < 0.2 ? 3 : 2);
   if (!smooth) return `The bar at P is ${wide} wide and ${formatNum(stretch)} high. Its area, ${wide} × ${formatNum(stretch)} ≈ ${formatNum(width * stretch, 3)}, is the length of the thick chord. ${done ? 'Straighten the path to see why.' : 'Drag P to the other strips. Each one leaves its own bar.'}`;
-  if (stretch === Infinity) return `Here the rim is vertical, so the long side has no end. The bars near x = 1 are tall but very thin. ${done ? 'Their area stays finite.' : 'Fill in the rest to see their total area.'}`;
+  if (stretch === Infinity) return `Here the rim is vertical, so the long side has no end. The bars near x = 1 are tall but very thin. ${done ? 'Their area stays finite: π/2 ≈ 1.57.' : 'Fill in the rest to see their total area.'}`;
   if (!done) return 'This upright line is the length above one unit of floor at P. Drag P. At every place the long side leaves its height below.';
   if (curve === 'circle') return 'The graph grows without end near x = 1, but its area is only π/2 ≈ 1.57, a quarter of the unit circle’s rim. These are the bars of the arcsine: each one was a length of rim.';
   if (curve === 'chain') return `The slope is sinh x, and √(1 + sinh² x) is cosh x, so the lower graph is the chain again. Its area is the chain’s length, so a chain is as many units long as the area below it: ${total}.`;
@@ -163,6 +164,7 @@ export function ArcLengthPolygonalViz() {
 
   const curve = CURVES[id];
   const look = LOOK[id];
+  const formula = look.formula + (lift > 0 ? ` + ${formatNum(lift, 1)}` : '');
   const { from, to } = curve;
   const smooth = n === Infinity;
   const strip = stripAt(curve, n, x);
@@ -293,7 +295,7 @@ export function ArcLengthPolygonalViz() {
             style={{ aspectRatio: `${width} / ${height}`, fontFamily: 'var(--font-sans)', fontSize: narrow ? 11 : 13, fontWeight: 600, cursor: 'ew-resize', touchAction: 'pan-y' }}
             viewBox={`0 0 ${width} ${height}`}
             role="img"
-            aria-label={`Above, ${look.formula} with ${smooth ? 'the curve itself' : `${n} chords`}. Below, on the same floor, the length above each unit of floor. ${ask || !shown ? 'The lower graph is still empty.' : `At x = ${formatNum(strip.x)} it is ${strip.stretch === Infinity ? 'without end' : formatNum(strip.stretch)}. ${done ? `The length is ${formatNum(length)}.` : 'The rest is still empty.'}`}`}
+            aria-label={`Above, ${formula} with ${smooth ? 'the curve itself' : `${n} ${n === 1 ? 'chord' : 'chords'}`}. Below, on the same floor, the length above each unit of floor. ${ask || !shown ? 'The lower graph is still empty.' : `At x = ${formatNum(strip.x)} it is ${strip.stretch === Infinity ? 'without end' : formatNum(strip.stretch)}. ${done ? `The length is ${formatNum(length)}.` : 'The rest is still empty.'}`}`}
             onPointerDown={handlePointer}
             onPointerMove={handlePointer}
           >
@@ -386,7 +388,7 @@ export function ArcLengthPolygonalViz() {
               )}
 
               <g style={HALO} fill="var(--math-axis-label)">
-                <text x={8} y={15} fill={CURVE}>{look.formula}</text>
+                <text x={8} y={15} fill={CURVE}>{formula}</text>
                 <text x={8} y={topEnd + 23} fill={LONG_SIDE}>length above 1 unit of floor</text>
                 {[-1, 1, 2, 3].filter((v) => v >= look.low && v <= look.high).map((v) => <text key={v} x={edge - 6} y={sy(v) + 4} textAnchor="end">{v < 0 ? '−1' : v}</text>)}
                 {[1, 2, 3].filter((v) => v <= look.tall).map((v) => <text key={v} x={edge - 6} y={ly(v) + 4} textAnchor="end">{v}</text>)}
@@ -456,7 +458,7 @@ export function ArcLengthPolygonalViz() {
             <label className="control-field">
               <div className="control-label-row">
                 <span>Position of P</span>
-                <span className="mono-val">{formatNum(strip.x)}</span>
+                <span className="mono-val">{signed(strip.x)}</span>
               </div>
               <input
                 className="range-slider"

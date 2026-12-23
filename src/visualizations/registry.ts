@@ -312,7 +312,7 @@ export const VISUALIZATION_REGISTRY: Record<string, VisualizationMeta> = {
     id: 'exponential-growth-decay',
     title: 'Exponential Growth, Decay and Cooling',
     subtitle:
-      'Measure the gap between a curve and its floor. Equal steps in time multiply the gap by equal factors, wherever you start.',
+      'Measure the gap between a curve and its floor. How long does the gap take to halve, and does it matter when you start?',
     component: lazy(() => import('./exponential-growth-decay')),
   },
   'hyperbolic-functions': {

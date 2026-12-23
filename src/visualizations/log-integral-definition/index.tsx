@@ -83,7 +83,7 @@ function explain(view: View): ReactNode {
   const x = base ** n;
   if (mode === 'little') {
     const next = num(x * (Math.exp(0.1) - 1), 3);
-    if (!isAnswered(view)) return `The dark strip is the next 0.1 of area. With the wall at ${short(x)} the strip is about ${num(x / 10)} wide. What happens to that width when the wall is at 4 and the curve is only 1/4 high?`;
+    if (!isAnswered(view)) return `The strip marked +0.1 is the next 0.1 of area. With the wall at ${short(x)} the strip is about ${num(x / 10)} wide. What happens to that width when the wall is at 4 and the curve is only 1/4 high?`;
     if (view.turn) return <>Area now runs across and the wall runs up, so the same curve is the graph of e<sup>A</sup>. It starts at height 1. The triangle has run 1 and rise {short(x)}, so the slope is {short(x)}. That is also the height of the point. Drag the point and compare them again. The slope always equals the height, so e<sup>A</sup> is its own derivative.</>;
     return (
       <>
@@ -470,7 +470,7 @@ export function LogIntegralDefinitionViz() {
 
         <div className="viz-legend">
           {little
-            ? `${turn > 0.5 ? 'Drag the point on the lower curve, or the wall.' : 'Drag the wall.'} The dark strip is the next 0.1 of area.${answered ? ' The ruler cuts the distance from 0 to the wall into ten equal parts, and adds one more.' : ''}`
+            ? `${turn > 0.5 ? 'Drag the point on the lower curve, or the wall.' : 'Drag the wall.'} The strip marked +0.1 is the next 0.1 of area.${answered ? ' The ruler cuts the distance from 0 to the wall into ten equal parts, and adds one more.' : ''}`
             : `Drag the level in the column to choose an area, or drag the wall. A strip under the curve and its slab in the column have the same shade. The height of the slab is the area of the strip${mode === 'two' ? ', measured in tiles' : ''}.`}
         </div>
 
