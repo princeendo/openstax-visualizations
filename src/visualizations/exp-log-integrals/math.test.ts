@@ -1,90 +1,76 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  EXP_K_MIN_ABS,
-  evaluateExpAsymptote,
-  evaluateExpIntegrand,
-  evaluateExpIntegral,
-  evaluateExpLogSummary,
-  evaluateLnIntegral,
-  evaluateReciprocal,
-  sampleLnCurve,
-  sampleReciprocalCurve,
-  sanitizeRateK,
-} from './math';
+import { area, clampTurns, expArea, expScene, factorRange, height, snapRatio, stripEdges, tilesInside, turnRange } from './math';
 
-function simpson(fn: (t: number) => number, a: number, b: number, n = 200): number {
-  if (Math.abs(b - a) < 1e-12) return 0;
-  const h = (b - a) / n;
-  let s = fn(a) + fn(b);
-  for (let i = 1; i < n; i += 1) {
-    s += (i % 2 === 0 ? 2 : 4) * fn(a + i * h);
-  }
-  return (h / 3) * s;
+/** Midpoint sum, which knows nothing about logarithms. */
+function sum(f: (t: number) => number, from: number, to: number, n = 4000): number {
+  const dt = (to - from) / n;
+  let total = 0;
+  for (let i = 0; i < n; i += 1) total += f(from + (i + 0.5) * dt) * dt;
+  return total;
 }
 
 describe('exp-log-integrals math', () => {
-  test('ln(x) as integral of 1/t from 1 to x matches key values and numerical integral', () => {
-    expect(evaluateLnIntegral(1)).toBe(0);
-    expect(evaluateLnIntegral(Math.E)!).toBeCloseTo(1, 12);
-    expect(evaluateLnIntegral(0.25)!).toBeCloseTo(-Math.log(4), 12);
-    expect(evaluateLnIntegral(0)).toBeNull();
-    expect(evaluateLnIntegral(-1)).toBeNull();
-
-    for (const x of [0.25, 0.5, 1.0, 2.0, Math.E, 4.5]) {
-      const exact = evaluateLnIntegral(x)!;
-      const numeric = simpson((t) => evaluateReciprocal(t)!, 1, x, 300);
-      expect(exact).toBeCloseTo(numeric, 6);
-    }
-  });
-
-  test('backward sweep 0 < x < 1 flags isBackward and negative area', () => {
-    const backward = evaluateExpLogSummary('ln', 0.25, 1);
-    expect(backward.isBackward).toBe(true);
-    expect(backward.signedArea).toBeLessThan(0);
-    expect(backward.signedArea).toBeCloseTo(-Math.log(4), 10);
-
-    const forward = evaluateExpLogSummary('ln', Math.E, 1);
-    expect(forward.isBackward).toBe(false);
-    expect(forward.signedArea).toBeCloseTo(1, 10);
-  });
-
-  test('exponential area (e^(kx)-1)/k matches numerical integral and asymptote for k < 0', () => {
-    for (const k of [-1.0, -0.5, 0.4, 1.0]) {
-      for (const x of [-1.2, 0, 0.8, 2.2]) {
-        const exact = evaluateExpIntegral(k, x);
-        const numeric = simpson((t) => evaluateExpIntegrand(k, t), 0, x, 240);
-        expect(exact).toBeCloseTo(numeric, 7);
+  test('areas agree with strips in both directions', () => {
+    for (const power of [1, 2] as const) {
+      for (const [from, to] of [[1, 2], [2, 4], [1, 0.25]]) {
+        expect(area(power, from, to)).toBeCloseTo(sum((t) => height(power, t), from, to), 5);
       }
     }
-
-    // Asymptote for negative k
-    expect(evaluateExpAsymptote(-0.8)).toBeCloseTo(1.25, 10);
-    expect(evaluateExpAsymptote(0.8)).toBeNull();
-
-    // Limit as x -> large for k < 0 approaches -1/k
-    const k = -0.8;
-    const asym = evaluateExpAsymptote(k)!;
-    const farArea = evaluateExpIntegral(k, 12);
-    expect(farArea).toBeLessThan(asym);
-    expect(asym - farArea).toBeLessThan(1e-4);
+    for (const k of [-0.8, 0.5]) for (const x of [-2, 0, 1]) expect(expArea(k, x)).toBeCloseTo(sum((t) => Math.exp(k * t), 0, x), 5);
   });
 
-  test('sanitizeRateK keeps k nonzero and within [-1.2, 1.2]', () => {
-    expect(sanitizeRateK(0)).toBe(EXP_K_MIN_ABS);
-    expect(sanitizeRateK(-0.02)).toBe(-EXP_K_MIN_ABS);
-    expect(sanitizeRateK(0.05)).toBe(EXP_K_MIN_ABS);
-    expect(sanitizeRateK(3)).toBe(1.2);
-    expect(sanitizeRateK(-3)).toBe(-1.2);
-    // Degenerate zero limit in evaluateExpIntegral remains safe
-    expect(evaluateExpIntegral(0, 1.5)).toBeCloseTo(1.5, 10);
+  test('a stretch keeps the area under 1/t and halves it under 1/t²', () => {
+    expect(area(1, 2, 4)).toBeCloseTo(area(1, 1, 2), 12);
+    expect(area(2, 2, 4)).toBeCloseTo(area(2, 1, 2) / 2, 12);
   });
 
-  test('curve samplers handle domain boundary t > 0 cleanly', () => {
-    const recPts = sampleReciprocalCurve(-0.2, 5.4, 100);
-    const lnPts = sampleLnCurve(-0.2, 5.4, 100);
-    expect(Number.isNaN(recPts[0].y)).toBe(true);
-    expect(Number.isNaN(lnPts[0].y)).toBe(true);
-    expect(Number.isFinite(recPts[recPts.length - 1].y)).toBe(true);
-    expect(Number.isFinite(lnPts[lnPts.length - 1].y)).toBe(true);
+  test('tiles land exactly on the ends of both windows', () => {
+    expect(tilesInside(2, 1, 8)).toEqual([0, 1, 2]);
+    expect(tilesInside(2, 0.25, 2)).toEqual([-2, -1, 0]);
+    expect(tilesInside(2, 1, 3.9)).toEqual([0]);
+    expect(Math.floor(turnRange(2, false)[1])).toBe(2);
+    expect(Math.ceil(turnRange(2, true)[0])).toBe(-2);
+    expect(turnRange(2.8, false)[1]).toBeGreaterThan(1);
+  });
+
+  test('a tile dragged past either end lands exactly', () => {
+    expect(clampTurns(-9, turnRange(2, true))).toBe(-2);
+    expect(clampTurns(9, turnRange(2, false))).toBe(2);
+    expect(clampTurns(1.3, turnRange(2, false))).toBe(1.3);
+  });
+
+  test('a dragged ratio catches on e and a product stays inside the window', () => {
+    expect(area(1, 1, snapRatio(2.71, [1.2, 2.8], 0.012))).toBe(1);
+    // An arrow key moves the slider from 2.72 to one of its neighbors.
+    expect([2.71, 2.72, 2.73].map((value) => snapRatio(value, [1.2, 2.8]))).toEqual([2.71, Math.E, 2.73]);
+    expect(snapRatio(9, [1.2, 2.8])).toBe(2.8);
+    expect(factorRange(4)).toEqual([1.2, 2]);
+  });
+
+  test('each strip under e^(kt) has the area of a slab 1/|k| wide', () => {
+    expect(stripEdges(1.2)).toEqual([0, 0.5, 1, 1.2]);
+    expect(stripEdges(-1)).toEqual([0, -0.5, -1]);
+    expect(stripEdges(0)).toEqual([0]);
+    for (const [k, x] of [[-0.8, 2.4], [1.4, 0.85], [0.5, -2.5]]) {
+      const edges = stripEdges(x);
+      edges.slice(1).forEach((edge, i) => {
+        const slab = Math.abs(Math.exp(k * edge) - Math.exp(k * edges[i])) / Math.abs(k);
+        expect(slab).toBeCloseTo(Math.abs(sum((t) => Math.exp(k * t), edges[i], edge)), 5);
+      });
+    }
+  });
+
+  test('every reachable exponential point is inside its window', () => {
+    for (const k of [-1.4, -0.5, 0.5, 1.4]) {
+      const { x, y, total, range, box } = expScene(k);
+      expect(box[1] - box[0]).toBeCloseTo(1 / Math.abs(k), 12);
+      expect(box[0]).toBeGreaterThanOrEqual(x[0]);
+      expect(box[1]).toBeLessThanOrEqual(x[1]);
+      for (const end of range) {
+        expect(Math.exp(k * end)).toBeLessThanOrEqual(y);
+        expect(expArea(k, end)).toBeGreaterThanOrEqual(total[0]);
+        expect(expArea(k, end)).toBeLessThanOrEqual(total[1]);
+      }
+    }
   });
 });

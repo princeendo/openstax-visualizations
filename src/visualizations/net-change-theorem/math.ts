@@ -1,198 +1,108 @@
-import type { ViewportBounds } from '../shared/plot';
+export type StoryId = 'road' | 'tank' | 'turns';
 
-export type NetChangePresetId = 'round-trip' | 'sine-osc' | 'cruise-brake';
-
-export interface NetChangePresetMeta {
-  id: NetChangePresetId;
+export interface Story {
   label: string;
-  formulaTex: string;
-  vBounds: ViewportBounds;
-  trackRange: [number, number];
-  defaultT: number;
+  /** The last time shown. */
+  end: number;
+  /** Times where the rate is zero and changes sign. */
+  turns: number[];
+  rate: (t: number) => number;
+  /** The integral of the rate from 0 to t. */
+  change: (t: number) => number;
+  unit: string;
+  rateTex: string;
+  amountTex: string;
 }
 
-export const NCT_T_MIN = 0;
-export const NCT_T_MAX = 6;
+const LINE = {
+  end: 3,
+  turns: [1],
+  rate: (t: number) => t - 1,
+  change: (t: number) => (t * t) / 2 - t,
+  rateTex: 'v = t - 1',
+  amountTex: String.raw`s = s(0) + \tfrac{1}{2}t^2 - t`,
+};
 
-export const NET_CHANGE_PRESETS: NetChangePresetMeta[] = [
-  {
-    id: 'round-trip',
-    label: 'Round Trip',
-    formulaTex: String.raw`v(t) = 2.4 - 0.9t`,
-    vBounds: { xMin: NCT_T_MIN, xMax: NCT_T_MAX, yMin: -3.4, yMax: 3.4 },
-    trackRange: [-2.4, 3.8],
-    defaultT: 16 / 3,
+export const STORIES: Record<StoryId, Story> = {
+  road: { ...LINE, label: 'Road', unit: 'm' },
+  tank: { ...LINE, label: 'Tank', unit: 'L' },
+  turns: {
+    label: 'Two turns',
+    end: 6,
+    turns: [3 - Math.sqrt(2.6), 3 + Math.sqrt(2.6)],
+    rate: (t) => 0.25 * t * t - 1.5 * t + 1.6,
+    change: (t) => t ** 3 / 12 - 0.75 * t * t + 1.6 * t,
+    unit: 'm',
+    rateTex: 'v = 0.25t^2 - 1.5t + 1.6',
+    amountTex: String.raw`s = s(0) + \tfrac{1}{12}t^3 - 0.75t^2 + 1.6t`,
   },
-  {
-    id: 'sine-osc',
-    label: 'Sine Oscillation',
-    formulaTex: String.raw`v(t) = 2.2\sin(1.15t)`,
-    vBounds: { xMin: NCT_T_MIN, xMax: NCT_T_MAX, yMin: -2.7, yMax: 2.7 },
-    trackRange: [-0.8, 4.4],
-    defaultT: (2 * Math.PI) / 1.15,
-  },
-  {
-    id: 'cruise-brake',
-    label: 'Cruise & Reverse',
-    formulaTex: String.raw`v(t) = 0.25t^2 - 1.5t + 1.6`,
-    vBounds: { xMin: NCT_T_MIN, xMax: NCT_T_MAX, yMin: -1.4, yMax: 2.2 },
-    trackRange: [-0.9, 1.5],
-    defaultT: 3 + Math.sqrt(2.6),
-  },
-];
+};
 
-export function getNetChangePreset(id: NetChangePresetId): NetChangePresetMeta {
-  return NET_CHANGE_PRESETS.find((p) => p.id === id) ?? NET_CHANGE_PRESETS[0];
+/** When the tank runs dry. The level falls by 0.5 before it rises, so from 0.5 or more it never does. */
+export const dryTime = (start: number) => (start < 0.5 ? 1 - Math.sqrt(1 - 2 * start) : null);
+
+export interface Piece {
+  from: number;
+  to: number;
+  change: number;
 }
 
-export function evaluateVelocity(preset: NetChangePresetId, t: number): number {
-  switch (preset) {
-    case 'round-trip':
-      return 2.4 - 0.9 * t;
-    case 'sine-osc':
-      return 2.2 * Math.sin(1.15 * t);
-    case 'cruise-brake':
-      return 0.25 * t * t - 1.5 * t + 1.6;
-  }
+/** Cuts [0, T] at the given times. No piece may contain a turn if its change is to be all of one sign. */
+export function cut(story: Story, T: number, times: number[]): Piece[] {
+  const inside = [...new Set(times)].filter((time) => time > 1e-9 && time < T - 1e-9).sort((a, b) => a - b);
+  const cuts = [0, ...inside, T];
+  return T <= 1e-9
+    ? []
+    : cuts.slice(1).map((to, i) => ({ from: cuts[i], to, change: story.change(to) - story.change(cuts[i]) }));
 }
 
-/**
- * Exact antiderivative s(t) with s(0) = 0.
- */
-export function evaluatePosition(preset: NetChangePresetId, t: number): number {
-  switch (preset) {
-    case 'round-trip':
-      return 2.4 * t - 0.45 * t * t;
-    case 'sine-osc':
-      return (2.2 / 1.15) * (1 - Math.cos(1.15 * t));
-    case 'cruise-brake':
-      return (t * t * t) / 12 - 0.75 * t * t + 1.6 * t;
-  }
+/** One leg for each stretch between turns. */
+export const legsOf = (story: Story, T: number) => cut(story, T, story.turns);
+
+/** One strip for each second, split again at the turns. */
+export const stripsOf = (story: Story, T: number) =>
+  cut(story, T, [...story.turns, ...Array.from({ length: story.end }, (_, i) => i)]);
+
+export const distanceOf = (story: Story, T: number) =>
+  legsOf(story, T).reduce((sum, leg) => sum + Math.abs(leg.change), 0);
+
+/** The change up to t, rounded. Labels are differences of these, so the printed numbers always add up. */
+const shownAt = (story: Story, t: number) => Math.round(story.change(t) * 100) / 100;
+
+export const shownChange = (story: Story, from: number, to: number) => shownAt(story, to) - shownAt(story, from);
+
+export const shownDistance = (story: Story, T: number) =>
+  legsOf(story, T).reduce((sum, leg) => sum + Math.abs(shownChange(story, leg.from, leg.to)), 0);
+
+export interface RulerLeg extends Piece {
+  /** Where the leg starts, measured from the start of the ruler. */
+  x: number;
+  y: number;
+  endX: number;
+  endY: number;
 }
 
-/**
- * Returns sorted roots of v(t) = 0 strictly inside (0, T).
- */
-export function findVelocityRoots(preset: NetChangePresetId, maxT: number): number[] {
-  const eps = 1e-7;
-  const candidates: number[] = [];
-
-  if (preset === 'round-trip') {
-    candidates.push(2.4 / 0.9);
-  } else if (preset === 'sine-osc') {
-    const kMax = Math.floor((1.15 * maxT) / Math.PI) + 1;
-    for (let k = 1; k <= kMax; k += 1) {
-      candidates.push((k * Math.PI) / 1.15);
-    }
-  } else {
-    const disc = Math.sqrt(2.6);
-    candidates.push(3 - disc, 3 + disc);
-  }
-
-  return candidates
-    .filter((r) => r > eps && r < maxT - eps)
-    .sort((a, b) => a - b);
+/** The trip as a ruler with a hinge at each turn. Backward legs have swung through `angle`: 0 points back, π points forward. */
+export function ruler(story: Story, T: number, angle: number): RulerLeg[] {
+  let x = 0;
+  let y = 0;
+  return legsOf(story, T).map((leg) => {
+    const start = { x, y };
+    if (leg.change < 0) {
+      x -= leg.change * Math.sin(angle);
+      y += leg.change * Math.cos(angle);
+    } else y += leg.change;
+    return { ...leg, ...start, endX: x, endY: y };
+  });
 }
 
-export interface MotionSegment {
-  tStart: number;
-  tEnd: number;
-  sStart: number;
-  sEnd: number;
-  deltaS: number;
-  forward: boolean;
-}
+/** Step of the time slider. */
+export const TIME_STEP = 0.05;
 
-export interface NetChangeSummary {
-  T: number;
-  velocityNow: number;
-  /** Net displacement \int_0^T v(t) dt = s(T) - s(0). */
-  netDisplacement: number;
-  /** Total odometer distance \int_0^T |v(t)| dt. */
-  totalDistance: number;
-  /** Forward distance accumulated while v(t) > 0. */
-  forwardDistance: number;
-  /** Backward distance magnitude accumulated while v(t) < 0. */
-  backwardDistance: number;
-  /** Piece-by-piece motion legs up to T for drawing the 1D track trail. */
-  segments: MotionSegment[];
-}
-
-export function computeNetChangeSummary(
-  preset: NetChangePresetId,
-  T: number,
-): NetChangeSummary {
-  const clampedT = Math.max(NCT_T_MIN, Math.min(NCT_T_MAX, T));
-  const velocityNow = evaluateVelocity(preset, clampedT);
-  const netDisplacement = evaluatePosition(preset, clampedT);
-
-  if (clampedT <= 1e-9) {
-    return {
-      T: clampedT,
-      velocityNow,
-      netDisplacement: 0,
-      totalDistance: 0,
-      forwardDistance: 0,
-      backwardDistance: 0,
-      segments: [],
-    };
-  }
-
-  const roots = findVelocityRoots(preset, clampedT);
-  const breaks = [0, ...roots, clampedT];
-  const segments: MotionSegment[] = [];
-  let forwardDistance = 0;
-  let backwardDistance = 0;
-
-  for (let i = 0; i < breaks.length - 1; i += 1) {
-    const tStart = breaks[i];
-    const tEnd = breaks[i + 1];
-    const sStart = evaluatePosition(preset, tStart);
-    const sEnd = evaluatePosition(preset, tEnd);
-    const deltaS = sEnd - sStart;
-    const forward = deltaS >= 0;
-
-    if (forward) {
-      forwardDistance += deltaS;
-    } else {
-      backwardDistance += Math.abs(deltaS);
-    }
-
-    segments.push({
-      tStart,
-      tEnd,
-      sStart,
-      sEnd,
-      deltaS,
-      forward,
-    });
-  }
-
-  return {
-    T: clampedT,
-    velocityNow,
-    netDisplacement,
-    totalDistance: forwardDistance + backwardDistance,
-    forwardDistance,
-    backwardDistance,
-    segments,
-  };
-}
-
-export function sampleVelocityCurves(
-  preset: NetChangePresetId,
-  samples = 240,
-): {
-  vPoints: Array<{ x: number; y: number }>;
-  absPoints: Array<{ x: number; y: number }>;
-} {
-  const vPoints: Array<{ x: number; y: number }> = [];
-  const absPoints: Array<{ x: number; y: number }> = [];
-  for (let i = 0; i <= samples; i += 1) {
-    const t = NCT_T_MIN + (i / samples) * (NCT_T_MAX - NCT_T_MIN);
-    const v = evaluateVelocity(preset, t);
-    vPoints.push({ x: t, y: v });
-    absPoints.push({ x: t, y: Math.abs(v) });
-  }
-  return { vPoints, absPoints };
+/** Moves a time onto a whole second, a turn or the dry time when it is close to one. */
+export function snapTime(story: Story, t: number, reach: number, dry: number | null = null): number {
+  const time = Math.min(story.end, Math.max(0, t));
+  // The slider rounds the dry time to its nearest step. Only that step may mean dry, or an arrow key could not leave it.
+  if (dry !== null && Math.abs(time - dry) <= TIME_STEP / 2) return dry;
+  return [...story.turns, Math.round(time)].find((mark) => Math.abs(mark - time) <= reach) ?? time;
 }

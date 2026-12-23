@@ -212,44 +212,44 @@ export const VISUALIZATION_REGISTRY: Record<string, VisualizationMeta> = {
   },
   'definite-integral-signed': {
     id: 'definite-integral-signed',
-    title: 'Signed Area & Definite Integral Properties',
+    title: 'The Integral as a Walk',
     subtitle:
-      'Drag bounds a, b (even swapping b < a!) and split point c across positive and negative lobes to feel signed cancellation and additivity.',
+      'Lay the strips under a graph end to end on a number line. The integral is the place where the walk ends.',
     component: lazy(() => import('./definite-integral-signed')),
   },
   'ftc-accumulation': {
     id: 'ftc-accumulation',
-    title: "Fundamental Theorem of Calculus: A'(x) = f(x)",
+    title: 'The Next Strip Sets the Slope',
     subtitle:
-      'Drag the upper limit x on f(t) above while watching the thin area sliver dA = f(x)·dx drive the slope of A(x) = ∫ₐˣ f(t) dt below.',
+      'Stand the area under f up as a height, A(x). Divide the next strip of area by its width and see where the slope of A comes from.',
     component: lazy(() => import('./ftc-accumulation')),
   },
   'net-change-theorem': {
     id: 'net-change-theorem',
-    title: 'Net Displacement vs. Total Distance',
+    title: 'Start, Change and Distance',
     subtitle:
-      'Watch positive and negative velocity areas cancel into net displacement while |v(t)| folds negative lobes upward for total distance.',
+      'Turn the area under a rate into steps along a road. Move the start, then fold the backward steps over to measure the distance.',
     component: lazy(() => import('./net-change-theorem')),
   },
   'u-substitution-stretch': {
     id: 'u-substitution-stretch',
-    title: 'u-Substitution Area Warp',
+    title: 'Substitution: New Axis, Same Area',
     subtitle:
-      "See how u = g(x) stretches and flips the domain horizontally while 1/g'(x) rescales the height so the shaded area stays identical.",
+      'Carry the strips of an integral from the x-axis to the u-axis. When a step gets wider, its strip gets shorter, and the area does not change.',
     component: lazy(() => import('./u-substitution-stretch')),
   },
   'exp-log-integrals': {
     id: 'exp-log-integrals',
-    title: 'Area Under 1/t & Exponential Accumulation',
+    title: 'Stretch a Tile Under 1/t',
     subtitle:
-      'Sweep x from 1 rightward (or backward toward 0!) on 1/t to watch signed area trace ln(x)—and compare with e^{kx} area.',
+      'Stretch a tile along 1/t and compare its area with the piece it lands on. Then find out how much area an endless exponential tail can hold.',
     component: lazy(() => import('./exp-log-integrals')),
   },
   'inverse-trig-integrals': {
     id: 'inverse-trig-integrals',
-    title: 'Geometry of Arcsine & Arctangent Integrals',
+    title: 'Why These Areas Are Angles',
     subtitle:
-      'Drag x along 1/√(1−t²) or 1/(1+t²) and watch the shaded area match an exact geometric angle θ in radians.',
+      'Cut a height into level slabs. Each slab marks an arc on a circle and a strip on a graph. Compare their sizes.',
     component: lazy(() => import('./inverse-trig-integrals')),
   },
   'areas-between-curves': {

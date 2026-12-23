@@ -1,249 +1,127 @@
-import { clamp, type ViewportBounds } from '../shared/plot';
+export type ExampleId = 'double' | 'single' | 'fold';
 
-export type USubPresetId = 'linear-sin' | 'quad-gauss' | 'shift-sqrt';
-
-export interface USubPresetMeta {
-  id: USubPresetId;
+export interface Example {
+  id: ExampleId;
   label: string;
-  uSubTex: string;
-  xIntegrandTex: string;
-  uIntegrandTex: string;
-  gPrimeTex: string;
-  xMinBound: number;
-  xMaxBound: number;
-  defaultA: number;
-  defaultB: number;
-  xViewport: ViewportBounds;
-  uViewport: ViewportBounds;
+  g: (x: number) => number;
+  f: (u: number) => number;
+  /** An antiderivative of f. */
+  F: (u: number) => number;
+  /** The integrand on x, as drawn. */
+  y: (x: number) => number;
+  /** Every strip starts at a whole multiple of dx, so x = 0 is always an edge. */
+  dx: number;
+  /** Allowed range of the bounds, counted in strips. */
+  kMin: number;
+  kMax: number;
+  /** For u = 2x: how many blocks of height sin(2x) stand in one strip. */
+  blocks: number | null;
 }
 
-export const USUB_PRESETS: USubPresetMeta[] = [
-  {
-    id: 'linear-sin',
-    label: 'u = 2x (Stretch)',
-    uSubTex: String.raw`u = 2x`,
-    xIntegrandTex: String.raw`2\sin(2x)`,
-    uIntegrandTex: String.raw`\sin(u)`,
-    gPrimeTex: String.raw`du = 2\,dx`,
-    xMinBound: -1.8,
-    xMaxBound: 1.8,
-    defaultA: 0,
-    defaultB: 0.79,
-    xViewport: { xMin: -2.2, xMax: 2.2, yMin: -2.5, yMax: 2.5 },
-    uViewport: { xMin: -4.4, xMax: 4.4, yMin: -2.5, yMax: 2.5 },
+export const EXAMPLES: Record<ExampleId, Example> = {
+  double: {
+    id: 'double',
+    label: '2 sin(2x)',
+    g: (x) => 2 * x,
+    f: Math.sin,
+    F: (u) => -Math.cos(u),
+    y: (x) => 2 * Math.sin(2 * x),
+    dx: Math.PI / 24,
+    kMin: 0,
+    kMax: 12,
+    blocks: 2,
   },
-  {
-    id: 'quad-gauss',
-    label: 'u = x² (Fold & Flip)',
-    uSubTex: String.raw`u = x^2`,
-    xIntegrandTex: String.raw`2x\,e^{-x^2}`,
-    uIntegrandTex: String.raw`e^{-u}`,
-    gPrimeTex: String.raw`du = 2x\,dx`,
-    xMinBound: -1.8,
-    xMaxBound: 1.8,
-    defaultA: -1.2,
-    defaultB: 0.6,
-    xViewport: { xMin: -2.1, xMax: 2.1, yMin: -1.25, yMax: 1.35 },
-    uViewport: { xMin: -0.4, xMax: 3.8, yMin: -1.25, yMax: 1.35 },
+  single: {
+    id: 'single',
+    label: 'sin(2x)',
+    g: (x) => 2 * x,
+    f: Math.sin,
+    F: (u) => -Math.cos(u),
+    y: (x) => Math.sin(2 * x),
+    dx: Math.PI / 24,
+    kMin: 0,
+    kMax: 12,
+    blocks: 1,
   },
-  {
-    id: 'shift-sqrt',
-    label: 'u = x + 2 (Shift)',
-    uSubTex: String.raw`u = x + 2`,
-    xIntegrandTex: String.raw`\sqrt{x + 2}`,
-    uIntegrandTex: String.raw`\sqrt{u}`,
-    gPrimeTex: String.raw`du = dx`,
-    xMinBound: -1.9,
-    xMaxBound: 2.3,
-    defaultA: -1.0,
-    defaultB: 1.5,
-    xViewport: { xMin: -2.3, xMax: 2.7, yMin: -0.4, yMax: 2.5 },
-    uViewport: { xMin: -0.3, xMax: 4.7, yMin: -0.4, yMax: 2.5 },
+  fold: {
+    id: 'fold',
+    label: '2x e^(−x²)',
+    g: (x) => x * x,
+    f: (u) => Math.exp(-u),
+    F: (u) => -Math.exp(-u),
+    y: (x) => 2 * x * Math.exp(-x * x),
+    dx: 0.15,
+    kMin: -9,
+    kMax: 9,
+    blocks: null,
   },
-];
+};
 
-export function getUSubPreset(id: USubPresetId): USubPresetMeta {
-  return USUB_PRESETS.find((p) => p.id === id) ?? USUB_PRESETS[0];
+export interface Strip {
+  x0: number;
+  x1: number;
+  u0: number;
+  u1: number;
+  /** The average of f on the strip, so that its area is exact. */
+  mean: number;
+  /** Signed area. */
+  area: number;
 }
 
-export function clampBoundsForPreset(
-  id: USubPresetId,
-  a: number,
-  b: number,
-  minGap = 0.15,
-): { a: number; b: number } {
-  const meta = getUSubPreset(id);
-  const clampedA = clamp(a, meta.xMinBound, meta.xMaxBound - minGap);
-  const clampedB = clamp(b, clampedA + minGap, meta.xMaxBound);
-  return { a: clampedA, b: clampedB };
+export function strip(ex: Example, k: number): Strip {
+  const x0 = k * ex.dx;
+  const x1 = (k + 1) * ex.dx;
+  const u0 = ex.g(x0);
+  const u1 = ex.g(x1);
+  const whole = ex.F(u1) - ex.F(u0);
+  return { x0, x1, u0, u1, mean: whole / (u1 - u0), area: ex.blocks === 1 ? whole / 2 : whole };
 }
 
-export function evaluateG(id: USubPresetId, x: number): number {
-  switch (id) {
-    case 'linear-sin':
-      return 2 * x;
-    case 'quad-gauss':
-      return x * x;
-    case 'shift-sqrt':
-      return x + 2;
+export interface Rect {
+  x: number;
+  w: number;
+  /** Bottom edge, measured up from the base that travels from the x-axis to the u-axis. */
+  y: number;
+  h: number;
+}
+
+export const mix = (from: number, to: number, t: number) => from + (to - from) * t;
+
+/**
+ * A strip on its way from the x-axis (t = 0) to the u-axis (t = 1). Its area is the same at every t.
+ * It stays centered between its two threads. Blocks keep their shape and the upper one moves to the side.
+ */
+export function carry(ex: Example, k: number, t: number, blocks = ex.blocks): Rect[] {
+  const s = strip(ex, k);
+  if (blocks) {
+    return Array.from({ length: blocks }, (_, j) => ({ x: mix(s.x0, s.u0, t) + j * t * ex.dx, w: ex.dx, y: j * (1 - t) * s.mean, h: s.mean }));
   }
+  const w = mix(ex.dx, Math.abs(s.u1 - s.u0), t);
+  const h = Math.abs(s.area) / w;
+  // A strip that hangs below the x-axis arrives standing on the u-axis: the minus sign is now in its step.
+  return [{ x: mix(s.x0 + s.x1, s.u0 + s.u1, t) / 2 - w / 2, w, y: s.area < 0 ? -(1 - t) * h : 0, h }];
 }
 
-export function evaluateGPrime(id: USubPresetId, x: number): number {
-  switch (id) {
-    case 'linear-sin':
-      return 2;
-    case 'quad-gauss':
-      return 2 * x;
-    case 'shift-sqrt':
-      return 1;
-  }
+/** In the fold, the strips leave in the order of x. This many are on the way at the same time. */
+const TOGETHER = 3;
+
+/** How far strip k is on its way, 0 to 1, when the whole ride from ka to kb is at t. Blocks all go together. */
+export const rideOf = (ex: Example, k: number, ka: number, kb: number, t: number) =>
+  ex.blocks ? t : Math.min(1, Math.max(0, (t * (kb - ka + TOGETHER - 1) - (k - ka)) / TOGETHER));
+
+/** The t of the whole ride that puts strip k at the point `ride` of its own way. */
+export const rideFor = (ex: Example, k: number, ka: number, kb: number, ride: number) =>
+  ex.blocks ? ride : (k - ka + ride * TOGETHER) / (kb - ka + TOGETHER - 1);
+
+/** How far the path on u has grown, in strips. A whole number is reached when that strip lands. */
+export const front = (ex: Example, ka: number, kb: number, t: number) =>
+  ex.blocks ? (t === 1 ? kb : ka) : ka + Math.max(0, t * (kb - ka + TOGETHER - 1) - TOGETHER + 1);
+
+/** Signed area from strip ka up to strip kb. */
+export function total(ex: Example, ka: number, kb: number): number {
+  const whole = ex.F(ex.g(kb * ex.dx)) - ex.F(ex.g(ka * ex.dx));
+  return ex.blocks === 1 ? whole / 2 : whole;
 }
 
-export function evaluateXIntegrand(id: USubPresetId, x: number): number | null {
-  switch (id) {
-    case 'linear-sin':
-      return 2 * Math.sin(2 * x);
-    case 'quad-gauss':
-      return 2 * x * Math.exp(-x * x);
-    case 'shift-sqrt':
-      if (x < -2) return null;
-      return Math.sqrt(Math.max(0, x + 2));
-  }
-}
-
-export function evaluateUIntegrand(id: USubPresetId, u: number): number | null {
-  switch (id) {
-    case 'linear-sin':
-      return Math.sin(u);
-    case 'quad-gauss':
-      return Math.exp(-u);
-    case 'shift-sqrt':
-      if (u < 0) return null;
-      return Math.sqrt(Math.max(0, u));
-  }
-}
-
-export function exactXAntiderivative(id: USubPresetId, x: number): number {
-  switch (id) {
-    case 'linear-sin':
-      return -Math.cos(2 * x);
-    case 'quad-gauss':
-      return -Math.exp(-x * x);
-    case 'shift-sqrt':
-      return (2 / 3) * Math.pow(Math.max(0, x + 2), 1.5);
-  }
-}
-
-export function exactUAntiderivative(id: USubPresetId, u: number): number {
-  switch (id) {
-    case 'linear-sin':
-      return -Math.cos(u);
-    case 'quad-gauss':
-      return -Math.exp(-u);
-    case 'shift-sqrt':
-      return (2 / 3) * Math.pow(Math.max(0, u), 1.5);
-  }
-}
-
-export function exactXIntegral(id: USubPresetId, a: number, b: number): number {
-  return exactXAntiderivative(id, b) - exactXAntiderivative(id, a);
-}
-
-export function exactUIntegral(id: USubPresetId, ua: number, ub: number): number {
-  return exactUAntiderivative(id, ub) - exactUAntiderivative(id, ua);
-}
-
-export interface USubEvaluation {
-  a: number;
-  b: number;
-  ua: number;
-  ub: number;
-  isReversed: boolean;
-  xIntegral: number;
-  uIntegral: number;
-  difference: number;
-  xSpan: number;
-  uSignedSpan: number;
-  uMagnitudeSpan: number;
-  widthRatio: number;
-  midpointX: number;
-  midpointU: number;
-  midpointGPrime: number;
-}
-
-export function evaluateUSub(id: USubPresetId, a: number, b: number): USubEvaluation {
-  const ua = evaluateG(id, a);
-  const ub = evaluateG(id, b);
-  const xIntegral = exactXIntegral(id, a, b);
-  const uIntegral = exactUIntegral(id, ua, ub);
-  const xSpan = b - a;
-  const uSignedSpan = ub - ua;
-  const uMagnitudeSpan = Math.abs(uSignedSpan);
-  const midpointX = 0.5 * (a + b);
-
-  return {
-    a,
-    b,
-    ua,
-    ub,
-    isReversed: ub < ua - 1e-9,
-    xIntegral,
-    uIntegral,
-    difference: Math.abs(xIntegral - uIntegral),
-    xSpan,
-    uSignedSpan,
-    uMagnitudeSpan,
-    widthRatio: xSpan > 1e-9 ? uMagnitudeSpan / xSpan : 0,
-    midpointX,
-    midpointU: evaluateG(id, midpointX),
-    midpointGPrime: evaluateGPrime(id, midpointX),
-  };
-}
-
-export function sampleXCurve(
-  id: USubPresetId,
-  xMin: number,
-  xMax: number,
-  steps = 220,
-): Array<{ x: number; y: number }> {
-  const pts: Array<{ x: number; y: number }> = [];
-  for (let i = 0; i <= steps; i += 1) {
-    const x = xMin + (i / steps) * (xMax - xMin);
-    const y = evaluateXIntegrand(id, x);
-    pts.push({ x, y: y ?? Number.NaN });
-  }
-  return pts;
-}
-
-export function sampleUCurve(
-  id: USubPresetId,
-  uMin: number,
-  uMax: number,
-  steps = 220,
-): Array<{ x: number; y: number }> {
-  const pts: Array<{ x: number; y: number }> = [];
-  for (let i = 0; i <= steps; i += 1) {
-    const u = uMin + (i / steps) * (uMax - uMin);
-    const y = evaluateUIntegrand(id, u);
-    pts.push({ x: u, y: y ?? Number.NaN });
-  }
-  return pts;
-}
-
-export function simpsonIntegrate(
-  fn: (t: number) => number,
-  a: number,
-  b: number,
-  subintervals = 200,
-): number {
-  if (Math.abs(b - a) < 1e-12) return 0;
-  const n = subintervals % 2 === 0 ? subintervals : subintervals + 1;
-  const h = (b - a) / n;
-  let sum = fn(a) + fn(b);
-  for (let i = 1; i < n; i += 1) {
-    const x = a + i * h;
-    sum += (i % 2 === 0 ? 2 : 4) * fn(x);
-  }
-  return (h / 3) * sum;
-}
+/** The strips at x and −x land in the same place. True if both are in the range. */
+export const hasPartner = (ex: Example, k: number, ka: number, kb: number) => ex.id === 'fold' && -1 - k >= ka && -1 - k < kb;

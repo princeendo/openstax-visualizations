@@ -1,1164 +1,549 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { MathTex } from '../../components/MathTex';
-import { PlotGrid } from '../shared/PlotGrid';
-import { buildPolylinePath, clamp, createPlotTransform, formatNum } from '../shared/plot';
-import {
-  ARCSIN_VIEWPORT,
-  ARCSIN_X_MAX,
-  ARCSIN_X_MIN,
-  ARCTAN_VIEWPORT,
-  ARCTAN_X_MAX,
-  ARCTAN_X_MIN,
-  buildAngleSectorPath,
-  buildArcPath,
-  clampXForPreset,
-  evaluateIntegrand,
-  evaluateInverseTrigSummary,
-  matchPiFractionLabel,
-  sampleArcsinCurve,
-  sampleArctanCurve,
-  type InverseTrigPresetId,
-} from './math';
+import { clamp, formatNum } from '../shared/plot';
+import { formatAngle, snapAngle } from '../unit-circle-trig/math';
+import { AT_RIM, MAX_ANGLE, angleAt, areaTo, barLength, carriedStep, heightAt, slabEdges, type Kind } from './math';
 
-const SVG_WIDTH = 800;
-const SVG_HEIGHT = 550;
+const QUARTER = Math.PI / 2;
+const THETA = 'var(--math-parameter)';
+const CURVE = 'var(--math-curve)';
+const STEP = 'var(--math-secant)';
+const GUESS = 'var(--math-axis)';
+const HEIGHT: Record<Kind, string> = { rim: 'var(--math-area)', wall: 'var(--math-tangent)' };
+const HALO = { paintOrder: 'stroke', stroke: 'var(--math-canvas-bg)', strokeWidth: 4, strokeLinejoin: 'round' } as const;
+/** Half the thickness of the thin slab. The wall's slabs cut shorter arcs, so its slab is thicker. */
+const THIN: Record<Kind, number> = { rim: 0.03, wall: 0.04 };
+/** Bars longer than this always leave the picture. */
+const LONG = 12;
 
-const LEFT_X = 20;
-const LEFT_W = 376;
-const PANEL_Y = 46;
-const PANEL_H = 426;
+const short = (value: number, digits = 2) => String(Number(value.toFixed(digits)));
+const shade = (k: number) => (k % 2 ? 0.62 : 0.34);
 
-const RIGHT_X = 414;
-const RIGHT_W = 366;
-
-// Right panel geometry constants
-const CIRCLE_CX = 164;
-const CIRCLE_CY = 213;
-const CIRCLE_R = 132;
-
-const TAN_VX = 104;
-const TAN_VY = 213;
-const TAN_BASE_PX = 48;
-
-interface DiscoveryPrompt {
-  id: string;
-  title: string;
-  description: string;
-  preset: InverseTrigPresetId;
+interface View {
+  kind: Kind;
   x: number;
+  /** Radius of the circle, or distance to the wall. */
+  a: number;
+  /** One thin slab, enlarged, in place of the equal slabs. */
+  thin: boolean;
+  /** How far the enlarged step has moved from the circle (0) to the graph (1). */
+  carry: number;
+  /** Where the enlarged step is going, while it moves by itself. */
+  goal: number | null;
+  /** A prediction: the answer waits, then shows beside the usual guess. */
+  guess: 'open' | 'checked' | null;
 }
 
-const DISCOVERY_PROMPTS: DiscoveryPrompt[] = [
+const START: View = { kind: 'rim', x: 0.25, a: 1, thin: false, carry: 0, goal: null, guess: null };
+
+const PROMPTS: Array<{ title: string; description: string; view: Partial<View> }> = [
   {
-    id: 'arcsin-half',
-    title: '1. Area of 1/√(1 − t²) at x = 1/2 equals π/6',
-    description:
-      'Set x = 0.50: in a unit-hypotenuse right triangle, opposite side 1/2 gives a 30° = π/6 radian angle (≈ 0.5236)—matching the shaded area on the left!',
-    preset: 'arcsin',
-    x: 0.5,
+    title: '1. Four equal slabs',
+    description: 'The height is cut into four equal slabs. Do they cut the quarter rim into four equal arcs? Decide, then show the cuts.',
+    view: { x: 1, guess: 'open' },
   },
   {
-    id: 'arctan-limit',
-    title: '2. Why ∫₀^∞ dt/(1 + t²) = π/2',
-    description:
-      'Push x out to 4.0 on 1/(1 + t²): the bell curve’s tail gets tiny while the triangle’s vertical leg towers over base 1, steering θ toward the vertical asymptote π/2 ≈ 1.5708.',
-    preset: 'arctan',
-    x: 4.0,
+    title: '2. A longer bar',
+    description: 'Lay the enlarged step level. At x = 0.5 the bar is 1.15 long. At what angle is it √2 ≈ 1.41 long? Think of the spoke’s triangle, then drag P there.',
+    view: { x: 0.5, thin: true },
   },
   {
-    id: 'negative-symmetry',
-    title: '3. Negative x flips angle and signed area',
-    description:
-      'Sweeping backward to x = −0.50 integrates from 0 to −0.50, making the signed area negative (−π/6 ≈ −0.5236) and swinging θ clockwise below the axis.',
-    preset: 'arcsin',
-    x: -0.5,
+    title: '3. The rest of the wall',
+    description: 'The first unit of wall covers an angle of π/4. How much angle does all the wall above it cover? Guess, then drag P up the rim.',
+    view: { kind: 'wall', x: 1 },
+  },
+  {
+    title: '4. A circle of radius 2',
+    description: 'On radius 1, the height 0.5 gives π/6. Which height gives π/6 on radius 2? Guess, then change the radius and drag x.',
+    view: { x: 0.5 },
+  },
+  {
+    title: '5. A wall twice as far away',
+    description: 'The wall is at distance 2, and x = 2, so θ is π/4 again. Is the area under 1/(4 + t²) also π/4? Decide, then show the area.',
+    view: { kind: 'wall', a: 2, x: 2, guess: 'open' },
   },
 ];
 
-function buildAreaPolygon(
-  preset: InverseTrigPresetId,
-  x: number,
-  transform: ReturnType<typeof createPlotTransform>,
-  steps = 160,
-): string {
-  if (Math.abs(x) < 1e-6) return '';
-  const lo = Math.min(0, x);
-  const hi = Math.max(0, x);
-  const yZero = transform.toScreenY(0);
-  const pts: string[] = [`${transform.toScreenX(lo).toFixed(2)},${yZero.toFixed(2)}`];
+/** The wall goes on above the picture, which ends at this height. */
+const WALL_TOP = 2.6;
+/** The enlarged step needs a bar that is inside the picture. */
+const hidden = ({ kind, x, thin }: View) => thin && kind === 'wall' && x > WALL_TOP - 0.15;
 
-  for (let i = 0; i <= steps; i += 1) {
-    const t = lo + (i / steps) * (hi - lo);
-    const y = evaluateIntegrand(preset, t) ?? 0;
-    const clampedY = clamp(y, transform.bounds.yMin - 1, transform.bounds.yMax + 1);
-    pts.push(`${transform.toScreenX(t).toFixed(2)},${transform.toScreenY(clampedY).toFixed(2)}`);
+function explain(view: View): string {
+  const { kind, x, a, thin, carry, guess } = view;
+  const theta = angleAt(kind, x, a);
+  if (guess === 'open') {
+    return kind === 'rim'
+      ? 'The dashed marks divide the quarter rim into four equal arcs. Will level cuts from the four slabs meet the rim there?'
+      : 'The rim shows the angle that the wall covers, seen from the center. The bars are hidden.';
   }
-
-  pts.push(`${transform.toScreenX(hi).toFixed(2)},${yZero.toFixed(2)}`);
-  return pts.join(' ');
+  if (guess === 'checked') {
+    return kind === 'rim'
+      ? 'The arcs are not equal. The lower half of the height covers only 0.25 + 0.27 = 0.52, which is π/6, a third of the quarter turn. Near the top the rim is almost level, so one slab cuts a long arc.'
+      : 'The area is only half of the angle: π/8. The dashed curve is 2/(4 + t²), and its area is π/4. The bars of 1/(4 + t²) are half as long, so a factor ½ stays in front of the arctangent.';
+  }
+  if (x === 0) return 'The slabs start at height 0. Drag P up. Below 0 the picture is a mirror image, and both the angle and the area count as negative.';
+  const [r, square] = [short(a), short(a * a)];
+  if (thin && kind === 'rim') {
+    const [base, long] = [formatNum(a * Math.cos(theta)), formatNum(1 / Math.cos(theta))];
+    if (theta === QUARTER) return 'At the top the rim is level, so no length of it rises 1. The bar has no end.';
+    if (carry === 1) return `The step fits the bar. It is the rim cut off per unit of height, 1/√(${square} − x²) = ${formatNum(barLength(kind, x, a))}. Times the thickness dt, it is both the area of the thin bar and the length of the thin arc on the unit rim.`;
+    if (a > 1 && carry >= AT_RIM) return `The unit rim is ${r} times closer, so the step shrinks to ${long} ÷ ${r} = ${formatNum(barLength(kind, x, a))}. The ${r} cancels, and 1/√(${square} − x²) is left. Lay it level.`;
+    return `The thin slab cuts a tiny arc${a > 1 ? ' from the large circle' : ', inside the ring at P'}. The long step is that arc, enlarged until it rises 1. Its triangle has the shape of the spoke’s triangle after a quarter turn, so its length is ${r} ÷ ${base} = ${long}. ${a > 1 ? 'Shrink it to the unit rim, where angles are measured.' : 'Lay it level.'}`;
+  }
+  if (thin) {
+    const sight = Math.hypot(a, x);
+    const [far, tilted, seen] = [sight, a / sight, a / sight / sight].map((v) => formatNum(v));
+    if (hidden(view)) return 'This slab is above the picture, so its step cannot be shown. Drag P down.';
+    if (carry === 1) return a > 1
+      ? `The step is the angle per unit of wall, ${r}/(${square} + x²) = ${seen}, so it fits the dashed curve. The bar 1/(${square} + x²) is ${r} times shorter. On the circle the ${r} cancels. On the wall one ${r} stays on top, so the area needs the factor 1/${r}.`
+      : `The step fits the bar: 1/(1 + x²) = ${seen}. It is the angle covered per unit of wall at this height.`;
+    if (carry >= AT_RIM) return `The step was ${far} away and the rim is 1 away, so it shrinks by ${far} again: ${tilted} ÷ ${far} = ${seen}. The line of sight has divided twice, which gives ${r}/(${square} + x²). Lay the step level.`;
+    return `One unit of wall is enlarged from the thin slab. It is tilted to your line of sight, which is √(${square} + x²) = ${far} long. The small triangles have the shape of the large one, so across your view the unit measures only ${r} ÷ ${far} = ${tilted}. Now shrink it to the rim.`;
+  }
+  if (kind === 'rim') {
+    if (theta === QUARTER) return 'At the top the bar has no end, so the area is a limit. The quarter rim does have an end, so the areas close on π/2.';
+    if (a > 1) return `Four equal slabs of the radius still cut the arcs 0.25, 0.27, 0.32 and 0.72 on the unit rim. Only the ratio x/${short(a)} matters, and no factor is left in front.`;
+    if (x <= 0.5) return 'Each slab cuts one arc from the rim and one strip from the graph. Drag P up to add slabs. How does each new arc compare with its strip, and with the arc below it?';
+    return 'Each slab makes one arc on the rim and one strip on the graph, with the same shade and the same size. Together the arcs are θ, so the area is θ.';
+  }
+  if (a > 1) return `Equal steps on the wall cover the same angles as before, but each strip is ${short(a)} times smaller than its arc. The dashed curve shows the area that would equal θ.`;
+  if (x > 3) return 'However far up you stop, the wall above the first unit has covered less than π/4. The whole endless wall covers exactly π/4 more, so the area under the whole curve is π/2.';
+  return 'Now the equal steps go up a wall. Seen from the center, a higher step is farther away and more tilted, so it covers a smaller arc. Its strip has the same size.';
 }
 
 export function InverseTrigIntegralsViz() {
-  const [preset, setPreset] = useState<InverseTrigPresetId>('arcsin');
-  const [arcsinX, setArcsinX] = useState<number>(0.5);
-  const [arctanX, setArctanX] = useState<number>(1.0);
-  const [dragging, setDragging] = useState<'left' | 'right' | null>(null);
-  const [activePromptId, setActivePromptId] = useState<string>('arcsin-half');
+  const [view, setView] = useState(START);
+  const [prompt, setPrompt] = useState('');
+  const [width, setWidth] = useState(700);
+  const svgRef = useRef<SVGSVGElement>(null);
+  const drag = useRef<'angle' | 'height' | null>(null);
 
-  const svgRef = useRef<SVGSVGElement | null>(null);
+  const { kind, x, a, thin, carry, goal, guess } = view;
+  const change = (next: Partial<View>) => setView((prev) => ({ ...prev, goal: null, guess: null, ...next }));
 
-  const rawX = preset === 'arcsin' ? arcsinX : arctanX;
-  const summary = useMemo(() => evaluateInverseTrigSummary(preset, rawX), [preset, rawX]);
-  const viewport = preset === 'arcsin' ? ARCSIN_VIEWPORT : ARCTAN_VIEWPORT;
-
-  const transform = useMemo(
-    () => createPlotTransform(viewport, LEFT_W, PANEL_H),
-    [viewport],
-  );
-
-  const curvePath = useMemo(() => {
-    const pts =
-      preset === 'arcsin'
-        ? sampleArcsinCurve(240)
-        : sampleArctanCurve(viewport.xMin, viewport.xMax, 240);
-    return buildPolylinePath(pts, transform);
-  }, [preset, viewport, transform]);
-
-  const areaPolygon = useMemo(
-    () => buildAreaPolygon(preset, summary.x, transform, 160),
-    [preset, summary.x, transform],
-  );
-
-  const setCurrentX = (nextVal: number) => {
-    const clamped = clampXForPreset(preset, nextVal);
-    if (preset === 'arcsin') {
-      const snapped =
-        Math.abs(clamped - 0.5) < 0.025
-          ? 0.5
-          : Math.abs(clamped + 0.5) < 0.025
-            ? -0.5
-            : Math.abs(clamped) < 0.025
-              ? 0
-              : clamped;
-      setArcsinX(snapped);
-    } else {
-      const snapped =
-        Math.abs(clamped - 1) < 0.08
-          ? 1
-          : Math.abs(clamped + 1) < 0.08
-            ? -1
-            : Math.abs(clamped) < 0.08
-              ? 0
-              : clamped;
-      setArctanX(snapped);
-    }
-  };
-
-  const updateFromPointer = (which: 'left' | 'right', clientX: number, clientY: number) => {
+  useEffect(() => {
     const svg = svgRef.current;
     if (!svg) return;
-    const rect = svg.getBoundingClientRect();
-    const svgX = ((clientX - rect.left) / rect.width) * SVG_WIDTH;
-    const svgY = ((clientY - rect.top) / rect.height) * SVG_HEIGHT;
+    const observer = new ResizeObserver(([entry]) => setWidth(Math.max(240, entry.contentRect.width)));
+    observer.observe(svg);
+    return () => observer.disconnect();
+  }, []);
 
-    setActivePromptId('');
-    if (which === 'left') {
-      const localX = clamp(svgX - LEFT_X, 0, LEFT_W);
-      setCurrentX(transform.toWorldX(localX));
-    } else {
-      const localX = svgX - RIGHT_X;
-      const localY = svgY - PANEL_Y;
-      if (preset === 'arcsin') {
-        const dx = Math.max(0.05, localX - CIRCLE_CX);
-        const dy = -(localY - CIRCLE_CY);
-        const angle = Math.atan2(dy, dx);
-        setCurrentX(Math.sin(angle));
-      } else {
-        const nextX = (TAN_VY - localY) / TAN_BASE_PX;
-        setCurrentX(nextX);
-      }
-    }
+  useEffect(() => {
+    if (goal === null) return;
+    let last: number | null = null;
+    let frame = requestAnimationFrame(function tick(now) {
+      const dt = last === null ? 0 : Math.min(0.05, (now - last) / 1000);
+      last = now;
+      setView((prev) => {
+        if (prev.goal === null) return prev;
+        const next = Math.min(prev.goal, prev.carry + dt * 0.5);
+        return { ...prev, carry: next, goal: next < prev.goal ? prev.goal : null };
+      });
+      frame = requestAnimationFrame(tick);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [goal]);
+
+  const rimKind = kind === 'rim';
+  const open = guess === 'open';
+  // Until something moves, the panel does not name the result.
+  const untouched = view === START;
+  const narrow = width < 480;
+  const theta = angleAt(kind, x, a);
+  const atTop = rimKind && theta === QUARTER;
+  const heightColor = HEIGHT[kind];
+  const area = areaTo(kind, x, a);
+
+  // Circle and graph share one unit in both directions, so an arc, a step and a bar can be compared by eye.
+  const margin = narrow ? 20 : 30;
+  const gap = narrow ? 40 : 64;
+  const unit = Math.min((width - margin - gap - 8) / (rimKind ? 1.85 + 0.7 * a : a + Math.max(0.75, 1.1 / a)), rimKind ? 240 : 175);
+  const base = rimKind ? Math.max((0.8 + 0.7 * a) * unit, a * unit + 48) : WALL_TOP * unit;
+  const svgHeight = base + 26;
+  const sx = (v: number) => margin + v * unit;
+  const sy = (v: number) => base - v * unit;
+  const graphX = a + gap / unit;
+  const gx = (v: number) => sx(graphX + v);
+  const at = (angle: number, distance: number) => `${sx(distance * Math.cos(angle)).toFixed(2)} ${sy(distance * Math.sin(angle)).toFixed(2)}`;
+  const arc = (from: number, to: number, distance = 1) => `M${at(from, distance)}A${distance * unit} ${distance * unit} 0 0 0 ${at(to, distance)}`;
+  /** Distance from the center to the circle or the wall, at an angle. */
+  const reach = (angle: number) => (rimKind ? a : a / Math.cos(angle));
+
+  /** The graph from one angle to another. Even steps of angle stay close together where the bars grow long. */
+  const graph = (from: number, to: number, factor = 1) =>
+    Array.from({ length: 41 }, (_, i) => {
+      const t = heightAt(kind, from + ((to - from) * i) / 40, a);
+      return `${gx(Math.min(LONG, factor * barLength(kind, t, a))).toFixed(2)} ${sy(t).toFixed(2)}`;
+    }).join('L');
+  const strip = (from: number, to: number) => `M${gx(0)} ${sy(heightAt(kind, from, a))}L${graph(from, to)}L${gx(0)} ${sy(heightAt(kind, to, a))}Z`;
+
+  const angles = slabEdges(kind, x, a).map((t) => angleAt(kind, t, a));
+  const pieces = thin ? [{ from: 0, to: theta }] : angles.slice(1).map((to, k) => ({ from: angles[k], to }));
+  const marks = open && rimKind ? slabEdges(kind, a, a) : angles.map((v) => heightAt(kind, v, a));
+  const top = sy(0) / unit;
+  const shown = Math.min(x, top);
+
+  const off = hidden(view);
+  // A unit circle needs no shrinking, so its step is laid level at once.
+  const toRim = (!rimKind || a > 1) && carry < AT_RIM;
+  const step = carriedStep(kind, x, a, carry, graphX, 16 / unit);
+  const half = { x: (Math.min(LONG, step.length) / 2) * Math.cos(step.direction), y: (Math.min(LONG, step.length) / 2) * Math.sin(step.direction) };
+  const [thinFrom, thinTo] = [angleAt(kind, x - THIN[kind], a), angleAt(kind, x + THIN[kind], a)];
+  // The enlarged step's own triangle, before it leaves the circle.
+  const corner = rimKind ? { x: step.x - half.x, y: step.y + half.y } : { x: a, y: x + 0.5 };
+
+  const carryOn = () => {
+    if (!thin) return change({ thin: true, carry: 0 });
+    if (carry === 1) return change({ thin: false, carry: 0 });
+    const next = toRim ? AT_RIM : 1;
+    change(window.matchMedia('(prefers-reduced-motion: reduce)').matches ? { carry: next } : { goal: next });
   };
 
-  const handlePointerDown =
-    (which: 'left' | 'right') => (event: React.PointerEvent<SVGGElement>) => {
-      event.stopPropagation();
+  const moveTo = (angle: number) => change({ x: heightAt(kind, clamp(snapAngle(angle, 0.025), 0, MAX_ANGLE[kind]), a) });
+
+  const handlePointer = (event: React.PointerEvent<SVGSVGElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const mx = ((event.clientX - rect.left) / rect.width) * width;
+    const my = ((event.clientY - rect.top) / rect.height) * svgHeight;
+    if (event.type === 'pointerdown') {
+      if (open) return;
       event.currentTarget.setPointerCapture(event.pointerId);
-      setDragging(which);
-      updateFromPointer(which, event.clientX, event.clientY);
-    };
-
-  const handleSvgPointerMove = (event: React.PointerEvent<SVGSVGElement>) => {
-    if (!dragging) return;
-    updateFromPointer(dragging, event.clientX, event.clientY);
+      drag.current = mx > sx(a) + (rimKind ? 20 : -20) ? 'height' : 'angle';
+    }
+    if (drag.current === 'height') moveTo(angleAt(kind, (base - my) / unit, a));
+    else if (drag.current === 'angle' && Math.hypot(mx - sx(0), my - base) > 8) moveTo(Math.atan2(Math.max(0, base - my), mx - sx(0)));
+  };
+  const endDrag = () => {
+    drag.current = null;
   };
 
-  const handleSvgPointerUp = () => {
-    setDragging(null);
+  // Arc sizes stand outside the circle when nothing else is there.
+  const ring = rimKind && a === 1 ? 1 + (narrow ? 17 : 24) / unit : 0.85;
+  const square = short(a * a);
+  const formula = rimKind ? `1/√(${square} − t²)` : `1/(${square} + t²)`;
+  const ratio = a === 1 ? short(x, 3) : String.raw`\tfrac{${short(x, 3)}}{${short(a)}}`;
+  const integral = String.raw`\int_0^{${short(x, 3)}}\!\frac{dt}{${rimKind ? String.raw`\sqrt{${square}-t^2}` : `${square}+t^2`}}`;
+  const inverse = rimKind ? String.raw`\arcsin ${ratio}` : `${a === 1 ? '' : String.raw`\tfrac{1}{${short(a)}}`}\\arctan ${ratio}`;
+  const p = { x: sx(Math.cos(theta)), y: sy(Math.sin(theta)) };
+  const outer = { x: sx(reach(theta) * Math.cos(theta)), y: sy(x) };
+  // The angle's name goes past the unit rim when there is room, and above the spoke when the angle is small.
+  const nameAt = a >= 1.5 ? 1.33 : 0.42;
+  /** A place beside the spoke, on its upper side, with room for level text. */
+  const above = (distance: number) => {
+    const clear = (15 + 20 * Math.sin(theta)) / unit;
+    return { x: Math.max((34 - margin) / unit, distance * Math.cos(theta) - clear * Math.sin(theta)), y: distance * Math.sin(theta) + clear * Math.cos(theta) };
   };
-
-  const applyPrompt = (prompt: DiscoveryPrompt) => {
-    setPreset(prompt.preset);
-    if (prompt.preset === 'arcsin') {
-      setArcsinX(prompt.x);
-    } else {
-      setArctanX(prompt.x);
-    }
-    setActivePromptId(prompt.id);
-  };
-
-  const zeroY = transform.toScreenY(0);
-  const zeroX = transform.toScreenX(0);
-  const xSx = transform.toScreenX(summary.x);
-  const curveYSx = transform.toScreenY(
-    clamp(summary.integrandAtX, viewport.yMin, viewport.yMax + 0.5),
-  );
-  const accentColor = summary.isNegative ? 'var(--math-tangent)' : 'var(--math-area)';
-  const piFraction = matchPiFractionLabel(summary.theta);
-
-  // Pill overlap avoidance on left panel axis
-  const closeToZero = Math.abs(xSx - zeroX) < 74;
-  const zeroPillX = clamp(zeroX - 24, 4, LEFT_W - 52);
-  const xPillX = clamp(xSx - 34, 4, LEFT_W - 72);
-  const zeroPillY = closeToZero ? clamp(zeroY - 32, 6, PANEL_H - 22) : clamp(zeroY + 10, 6, PANEL_H - 22);
-  const xPillY = clamp(zeroY + 10, 6, PANEL_H - 22);
-
-  // Arcsin unit-circle right-panel coordinates
-  const cosTheta = Math.cos(summary.theta);
-  const sinTheta = Math.sin(summary.theta);
-  const circlePtX = CIRCLE_CX + CIRCLE_R * cosTheta;
-  const circlePtY = CIRCLE_CY - CIRCLE_R * sinTheta;
-  const circleBaseX = CIRCLE_CX + CIRCLE_R * cosTheta;
-
-  // Arctan right-triangle right-panel coordinates
-  const tanTipX = TAN_VX + TAN_BASE_PX;
-  const tanTipY = TAN_VY - summary.x * TAN_BASE_PX;
-
-  const intuitionMessage = useMemo(() => {
-    if (preset === 'arcsin') {
-      if (Math.abs(summary.x) > 0.85) {
-        return `Near x = ${formatNum(summary.x, 2)}, 1/√(1−t²) shoots up toward its vertical asymptote at t = ±1, yet the total area converges cleanly to ±π/2 ≈ ±1.5708 because the angle reaches ±90°!`;
-      }
-      if (summary.isNegative) {
-        return `Integrating from 0 backward to x = ${formatNum(summary.x, 2)} flips the shaded area negative (${formatNum(summary.theta, 4)}), matching the clockwise angle θ = ${formatNum(summary.thetaDegrees, 1)}°.`;
-      }
-      return `On the unit circle (hypotenuse = 1), the opposite side is x = ${formatNum(summary.x, 2)}, so the arc length along the rim equals θ = ${formatNum(summary.theta, 4)} rad—identical to the shaded integral!`;
-    }
-
-    if (Math.abs(summary.x) >= 3.2) {
-      return `With height x = ${formatNum(summary.x, 2)} and base 1, the triangle grows steep while 1/(1+t²) shrinks toward 0. Even as x → ±∞, θ never passes ±π/2 ≈ ±1.5708!`;
-    }
-    if (summary.isNegative) {
-      return `For x = ${formatNum(summary.x, 2)} < 0, integrating backward from 0 produces negative area ${formatNum(summary.theta, 4)}, matching the downward triangle angle θ = ${formatNum(summary.thetaDegrees, 1)}°.`;
-    }
-    return `Every slice of area under 1/(1+t²) from 0 to x adds an equal amount of radian sweep θ to the base-1 right triangle: Area = θ = ${formatNum(summary.theta, 4)} rad.`;
-  }, [preset, summary]);
+  const thetaAt = (thin && rimKind) || (a < 1.5 && theta < 0.45)
+    ? above(0.36)
+    : { x: nameAt * Math.cos(theta / 2), y: Math.max(14 / unit, nameAt * Math.sin(theta / 2)) };
+  const sight = Math.hypot(a, x);
+  const sightAt = above(sight > 1.7 ? (1 + sight) / 2 : 0.6);
+  const areaY = Math.max(32, sy(x) - 15);
+  const showsArea = !open && !thin && !untouched && x > 0;
+  // While one slab is enlarged, P is an open ring around the thin arc and its name stands inside the rim.
+  const nameTurn = (3 * Math.PI) / 4 + theta / 2;
+  const ringed = thin && !off;
+  const pName = ringed ? { x: p.x + 23 * Math.cos(nameTurn), y: p.y - 23 * Math.sin(nameTurn) } : p;
 
   return (
     <div className="viz-workspace">
       <div className="surface-card viz-stage-card">
         <div className="viz-toolbar">
-          <div className="preset-pills" role="group" aria-label="Choose inverse trig integral">
-            <button
-              type="button"
-              className={`btn btn-sm ${preset === 'arcsin' ? 'is-selected' : ''}`}
-              aria-label="Arcsine integral 1 over square root of 1 minus t squared"
-              onClick={() => {
-                setPreset('arcsin');
-                setActivePromptId('');
-              }}
-            >
-              <MathTex tex={String.raw`\int_0^x \frac{dt}{\sqrt{1-t^2}} = \arcsin x`} />
-            </button>
-            <button
-              type="button"
-              className={`btn btn-sm ${preset === 'arctan' ? 'is-selected' : ''}`}
-              aria-label="Arctangent integral 1 over 1 plus t squared"
-              onClick={() => {
-                setPreset('arctan');
-                setActivePromptId('');
-              }}
-            >
-              <MathTex tex={String.raw`\int_0^x \frac{dt}{1+t^2} = \arctan x`} />
-            </button>
+          <div className="preset-pills" role="group" aria-label="Choose where the height is measured">
+            {(['rim', 'wall'] as const).map((k) => (
+              <button
+                key={k}
+                type="button"
+                className={`btn btn-sm ${kind === k ? 'is-selected' : ''}`}
+                aria-pressed={kind === k}
+                onClick={() => {
+                  setView(k === 'rim' ? START : { ...START, kind: k, x: 1 });
+                  setPrompt('');
+                }}
+              >
+                {k === 'rim' ? 'Height on a circle' : 'Height on a wall'}
+              </button>
+            ))}
           </div>
-
-          <div className="preset-pills">
-            {preset === 'arcsin' ? (
-              <>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => {
-                    setArcsinX(-0.5);
-                    setActivePromptId('');
-                  }}
-                >
-                  x = −0.5
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => {
-                    setArcsinX(0.5);
-                    setActivePromptId('');
-                  }}
-                >
-                  x = 0.5
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => {
-                    setArcsinX(Math.SQRT1_2);
-                    setActivePromptId('');
-                  }}
-                >
-                  x = √2/2
-                </button>
-              </>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => {
-                    setArctanX(-1);
-                    setActivePromptId('');
-                  }}
-                >
-                  x = −1
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => {
-                    setArctanX(1);
-                    setActivePromptId('');
-                  }}
-                >
-                  x = 1
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => {
-                    setArctanX(4);
-                    setActivePromptId('');
-                  }}
-                >
-                  x = 4
-                </button>
-              </>
-            )}
-          </div>
+          <button type="button" className="btn btn-sm btn-primary" disabled={thin && carry < 1 && (off || atTop)} onClick={open ? () => change({ guess: 'checked' }) : carryOn}>
+            {open ? (rimKind ? 'Show the cuts' : 'Show the area') : !thin ? 'Enlarge one thin slab' : carry === 1 ? 'Back to equal slabs' : toRim ? 'Shrink the step to the rim' : 'Lay the step level'}
+          </button>
         </div>
 
         <div className="svg-stage-wrap">
           <svg
             ref={svgRef}
             className="viz-svg"
-            viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
-            onPointerMove={handleSvgPointerMove}
-            onPointerUp={handleSvgPointerUp}
-            onPointerCancel={handleSvgPointerUp}
-            aria-label="Geometry of arcsine and arctangent integrals"
+            style={{ aspectRatio: `${width} / ${svgHeight}`, fontFamily: 'var(--font-sans)', fontSize: narrow ? 11 : 13, fontWeight: 600, cursor: open ? 'default' : 'grab' }}
+            viewBox={`0 0 ${width} ${svgHeight}`}
+            role="img"
+            aria-label={`${rimKind ? `Quarter circle of radius ${short(a)}` : `Unit quarter circle and a wall at distance ${short(a)}`}, beside the graph of ${formula} turned on its side, on the same heights. ${open ? 'The answer is hidden.' : `At height ${short(x)} the angle is ${formatAngle(theta)} and the area is ${formatNum(area)}.`}`}
+            onPointerDown={handlePointer}
+            onPointerMove={handlePointer}
+            onPointerUp={endDrag}
+            onPointerCancel={endDrag}
           >
-            <defs>
-              <clipPath id="invtrig-left-clip">
-                <rect x={0} y={0} width={LEFT_W} height={PANEL_H} rx={6} />
-              </clipPath>
-              <clipPath id="invtrig-right-clip">
-                <rect x={0} y={0} width={RIGHT_W} height={PANEL_H} rx={6} />
-              </clipPath>
-            </defs>
-
-            {/* Panel titles */}
-            <text
-              x={LEFT_X}
-              y={26}
-              fontSize="12.5"
-              fontWeight="700"
-              fill="var(--text-primary)"
-              fontFamily="var(--font-sans)"
-            >
-              {preset === 'arcsin'
-                ? 'Signed Area Under 1/√(1 − t²)'
-                : 'Signed Area Under 1/(1 + t²)'}
-            </text>
-
-            <text
-              x={RIGHT_X}
-              y={26}
-              fontSize="12.5"
-              fontWeight="700"
-              fill="var(--text-primary)"
-              fontFamily="var(--font-sans)"
-            >
-              {preset === 'arcsin'
-                ? 'Unit Circle Angle θ = arcsin(x)'
-                : 'Right Triangle Angle θ = arctan(x)'}
-            </text>
-
-            {/* LEFT PANEL: INTEGRAL */}
-            <g transform={`translate(${LEFT_X}, ${PANEL_Y})`}>
-              <rect
-                x={0}
-                y={0}
-                width={LEFT_W}
-                height={PANEL_H}
-                rx={6}
-                fill="var(--math-canvas-bg)"
-                stroke="var(--math-callout-border)"
-                strokeWidth={1.1}
-              />
-
-              <g clipPath="url(#invtrig-left-clip)">
-                <PlotGrid transform={transform} xLabel="t" yLabel="y" />
-
-                {/* Vertical asymptotes at t = ±1 for arcsin */}
-                {preset === 'arcsin' && (
-                  <>
-                    <line
-                      x1={transform.toScreenX(-1)}
-                      y1={0}
-                      x2={transform.toScreenX(-1)}
-                      y2={PANEL_H}
-                      stroke="var(--math-tangent)"
-                      strokeWidth={1.3}
-                      strokeDasharray="5 4"
-                      opacity={0.6}
-                    />
-                    <line
-                      x1={transform.toScreenX(1)}
-                      y1={0}
-                      x2={transform.toScreenX(1)}
-                      y2={PANEL_H}
-                      stroke="var(--math-tangent)"
-                      strokeWidth={1.3}
-                      strokeDasharray="5 4"
-                      opacity={0.6}
-                    />
-                    <rect
-                      x={transform.toScreenX(-1) - 22}
-                      y={10}
-                      width={44}
-                      height={19}
-                      rx={4}
-                      fill="var(--math-callout-bg)"
-                      stroke="var(--math-tangent)"
-                      strokeWidth={1}
-                    />
-                    <text
-                      x={transform.toScreenX(-1)}
-                      y={23}
-                      textAnchor="middle"
-                      fontSize="10"
-                      fontWeight="700"
-                      fill="var(--math-tangent)"
-                      fontFamily="var(--font-mono)"
-                    >
-                      t=−1
-                    </text>
-                    <rect
-                      x={transform.toScreenX(1) - 22}
-                      y={10}
-                      width={44}
-                      height={19}
-                      rx={4}
-                      fill="var(--math-callout-bg)"
-                      stroke="var(--math-tangent)"
-                      strokeWidth={1}
-                    />
-                    <text
-                      x={transform.toScreenX(1)}
-                      y={23}
-                      textAnchor="middle"
-                      fontSize="10"
-                      fontWeight="700"
-                      fill="var(--math-tangent)"
-                      fontFamily="var(--font-mono)"
-                    >
-                      t=+1
-                    </text>
-                  </>
-                )}
-
-                {/* Shaded signed area */}
-                {areaPolygon && (
-                  <polygon points={areaPolygon} fill={accentColor} fillOpacity={0.25} />
-                )}
-
-                {/* Curve */}
-                <path
-                  d={curvePath}
-                  fill="none"
-                  stroke="var(--math-curve)"
-                  strokeWidth="var(--math-curve-width)"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  style={{ filter: 'var(--math-glow)' }}
-                />
-
-                {/* Vertical guide at x */}
-                <line
-                  x1={xSx}
-                  y1={zeroY}
-                  x2={xSx}
-                  y2={curveYSx}
-                  stroke="var(--math-handle-q)"
-                  strokeWidth={1.8}
-                  strokeDasharray="4 3"
-                />
-
-                {/* Sweep arrow along axis */}
-                {Math.abs(xSx - zeroX) > 10 && (
-                  <g>
-                    <line
-                      x1={zeroX}
-                      y1={zeroY}
-                      x2={xSx}
-                      y2={zeroY}
-                      stroke={accentColor}
-                      strokeWidth={3.2}
-                    />
-                    <polygon
-                      points={
-                        xSx >= zeroX
-                          ? `${xSx},${zeroY} ${xSx - 9},${zeroY - 5} ${xSx - 9},${zeroY + 5}`
-                          : `${xSx},${zeroY} ${xSx + 9},${zeroY - 5} ${xSx + 9},${zeroY + 5}`
-                      }
-                      fill={accentColor}
-                    />
-                  </g>
-                )}
-
-                {/* Anchor at t = 0 */}
-                <circle
-                  cx={zeroX}
-                  cy={zeroY}
-                  r={5.5}
-                  fill="var(--math-handle-p)"
-                  stroke="var(--math-handle-ring)"
-                  strokeWidth={2}
-                />
-                <rect
-                  x={zeroPillX}
-                  y={zeroPillY}
-                  width={48}
-                  height={19}
-                  rx={5}
-                  fill="var(--math-callout-bg)"
-                  stroke="var(--math-callout-border)"
-                  strokeWidth={1}
-                />
-                <text
-                  x={zeroPillX + 24}
-                  y={zeroPillY + 13}
-                  textAnchor="middle"
-                  fontSize="10"
-                  fontWeight="700"
-                  fill="var(--math-curve)"
-                  fontFamily="var(--font-mono)"
-                >
-                  t=0
-                </text>
-
-                {/* Draggable handle x */}
-                <g
-                  onPointerDown={handlePointerDown('left')}
-                  style={{ cursor: dragging === 'left' ? 'grabbing' : 'ew-resize' }}
-                  role="slider"
-                  aria-label="Drag upper integration bound x"
-                  aria-valuenow={Number(summary.x.toFixed(2))}
-                >
-                  <circle cx={xSx} cy={zeroY} r={22} fill="transparent" />
-                  <circle
-                    cx={xSx}
-                    cy={zeroY}
-                    r={8.5}
-                    fill="var(--math-handle-q)"
-                    stroke="var(--math-handle-ring)"
-                    strokeWidth={2.5}
-                  />
-                  <rect
-                    x={xPillX}
-                    y={xPillY}
-                    width={68}
-                    height={19}
-                    rx={5}
-                    fill="var(--math-callout-bg)"
-                    stroke="var(--math-callout-border)"
-                    strokeWidth={1}
-                  />
-                  <text
-                    x={xPillX + 34}
-                    y={xPillY + 13}
-                    textAnchor="middle"
-                    fontSize="10.2"
-                    fontWeight="700"
-                    fill="var(--math-secant)"
-                    fontFamily="var(--font-mono)"
-                  >
-                    x={formatNum(summary.x, 2)}
-                  </text>
-                </g>
-
-                {/* Area badge */}
-                <g transform={`translate(${LEFT_W - 152}, ${PANEL_H - 36})`}>
-                  <rect
-                    x={0}
-                    y={0}
-                    width={142}
-                    height={26}
-                    rx={6}
-                    fill="var(--math-callout-bg)"
-                    stroke={accentColor}
-                    strokeWidth={1.2}
-                  />
-                  <text
-                    x={71}
-                    y={17}
-                    textAnchor="middle"
-                    fontSize="11"
-                    fontWeight="700"
-                    fill={accentColor}
-                    fontFamily="var(--font-mono)"
-                  >
-                    Area = {formatNum(summary.theta, 4)}
-                  </text>
-                </g>
+            <rect width={width} height={svgHeight} fill="transparent" />
+            <g pointerEvents="none" fill="none">
+              {/* Shared heights and the graph's own unit. */}
+              <g stroke="var(--math-grid-major)">
+                {[1, 2].filter((v) => v < top).map((v) => <path key={v} d={`M${sx(0)} ${sy(v)}H${width}`} />)}
+                <path d={`M${gx(1)} 0V${base}`} />
               </g>
-            </g>
+              <path d={`M${sx(0)} ${base}H${width}M${sx(0)} ${base}V0M${gx(0)} ${base}V0`} stroke="var(--math-axis)" strokeWidth={1.3} />
+              <g fill="var(--math-axis-label)" style={HALO} textAnchor="middle">
+                {[1, 2].filter((v) => v < top).map((v) => <text key={v} x={sx(0) - 15} y={sy(v) + 4}>{v}</text>)}
+                {a > 1.2 && <text x={sx(1)} y={base + 17}>1</text>}
+                <text x={sx(a)} y={base + 17}>{short(a)}</text>
+                <text x={gx(1)} y={base + 17}>1</text>
+              </g>
 
-            {/* RIGHT PANEL: GEOMETRY */}
-            <g transform={`translate(${RIGHT_X}, ${PANEL_Y})`}>
-              <rect
-                x={0}
-                y={0}
-                width={RIGHT_W}
-                height={PANEL_H}
-                rx={6}
-                fill="var(--math-canvas-bg)"
-                stroke="var(--math-callout-border)"
-                strokeWidth={1.1}
-              />
+              {/* Level cuts, from the height to the circle or wall and on to the graph. */}
+              {!thin && (
+                <g stroke={STEP} strokeWidth={1.2}>
+                  {marks.filter((t) => t > 0 && t < top).map((t) => {
+                    const angle = angleAt(kind, t, a);
+                    const seen = angle > 0 && (a > 1 || !rimKind) && !open;
+                    return (
+                      <g key={t}>
+                        {open && rimKind ? <path d={`M${sx(0) - 5} ${sy(t)}h10`} strokeWidth={3} /> : <path d={`M${rimKind ? sx(0) : sx(a)} ${sy(t)}H${open ? sx(a) : gx(Math.min(LONG, barLength(kind, t, a)))}`} />}
+                        {seen && <path d={`M${at(angle, 0)}L${at(angle, reach(angle))}`} stroke="var(--text-muted)" strokeWidth={1} opacity={0.7} />}
+                      </g>
+                    );
+                  })}
+                </g>
+              )}
 
-              <g clipPath="url(#invtrig-right-clip)">
-                {preset === 'arcsin' ? (
+              {/* The circle or the wall that carries the height, and the unit rim that measures the angle. */}
+              {rimKind ? <path d={arc(0, QUARTER, a)} stroke={CURVE} strokeWidth={2.4} /> : <path d={`M${sx(a)} ${base}V0`} stroke={CURVE} strokeWidth={2.4} />}
+              {(a > 1 || !rimKind) && <path d={arc(0, QUARTER)} stroke={CURVE} strokeWidth={1.4} />}
+
+              {!(open && rimKind) && pieces.map(({ from, to }, k) => (
+                <path key={k} d={arc(from, to)} stroke={THETA} strokeWidth={10} opacity={thin ? 0.3 : shade(k)} />
+              ))}
+              {!open && (
+                <>
+                  {pieces.map(({ from, to }, k) => <path key={k} d={strip(from, to)} fill={THETA} opacity={thin ? 0.2 : shade(k)} />)}
+                  {!rimKind && a > 1 && <path d={`M${graph(0, 1.45, a)}`} stroke={GUESS} strokeWidth={1.6} strokeDasharray="5 4" />}
+                  <path d={`M${graph(0, rimKind ? QUARTER : 1.45)}`} stroke={CURVE} strokeWidth={2.6} />
+                </>
+              )}
+              {guess && rimKind && [1, 2, 3].map((k) => (
+                <path key={k} d={`M${at((k * Math.PI) / 8, 0.84)}L${at((k * Math.PI) / 8, 1.05)}`} stroke={GUESS} strokeWidth={2} strokeDasharray="4 3" />
+              ))}
+
+              {!(open && rimKind) && (
+                <g>
+                  {thin && !off && (
+                    <>
+                      <path d={`M${at(0, 0)}H${outer.x}V${outer.y}Z`} fill={CURVE} opacity={0.14} />
+                      <path d={`M${at(0, 0)}H${outer.x}`} stroke="var(--text-primary)" strokeWidth={4} />
+                    </>
+                  )}
+                  {/* One height, on the circle or wall and on the graph. */}
+                  <path d={`M${outer.x} ${base}V${sy(shown)}M${gx(0)} ${base}V${sy(shown)}`} stroke={heightColor} strokeWidth={4} />
+                  <path d={`M${at(0, 0)}L${at(theta, Math.min(reach(theta), 9))}`} stroke="var(--text-primary)" strokeWidth={2} />
+                </g>
+              )}
+
+              {thin && !off && (
+                <g>
+                  <rect x={rimKind ? sx(0) : sx(a)} y={sy(x + THIN[kind])} width={rimKind ? gx(0) - sx(0) : gx(0) - sx(a)} height={2 * THIN[kind] * unit} fill={STEP} opacity={0.4} />
+                  {/* The bar is empty until the step lands on it. */}
+                  <path d={strip(thinFrom, thinTo)} fill={carry === 1 ? THETA : 'none'} fillOpacity={0.5} stroke={THETA} strokeWidth={1.5} />
+                  <path d={arc(thinFrom, thinTo)} stroke={THETA} strokeWidth={10} />
+                  {carry < 0.02 && (
+                    <>
+                      <path
+                        d={rimKind
+                          ? `M${sx(corner.x)} ${sy(corner.y)}L${sx(step.x - half.x)} ${sy(step.y - half.y)}L${sx(step.x + half.x)} ${sy(step.y + half.y)}Z`
+                          : `M${sx(a)} ${sy(x)}V${sy(x + 0.5)}L${sx(step.x + half.x)} ${sy(step.y + half.y)}L${sx(step.x - half.x)} ${sy(step.y - half.y)}L${sx(a)} ${sy(x - 0.5)}Z`}
+                        fill={CURVE}
+                        opacity={0.14}
+                      />
+                      <path d={`M${sx(corner.x)} ${sy(corner.y)}v${unit}`} stroke={STEP} strokeWidth={4} />
+                      {rimKind && !atTop && <path d={`M${at(thinFrom, a)}L${sx(step.x - half.x)} ${sy(step.y - half.y)}M${at(thinTo, a)}L${sx(step.x + half.x)} ${sy(step.y + half.y)}`} stroke="var(--text-muted)" strokeDasharray="3 3" />}
+                    </>
+                  )}
+                  {!rimKind && carry <= AT_RIM && <path d={`M${at(0, 0)}L${sx(step.x + half.x)} ${sy(step.y + half.y)}M${at(0, 0)}L${sx(step.x - half.x)} ${sy(step.y - half.y)}`} stroke="var(--text-muted)" strokeDasharray="3 3" />}
+                  {carry < 1 && <path d={`M${sx(step.x - half.x)} ${sy(step.y - half.y)}L${sx(step.x + half.x)} ${sy(step.y + half.y)}`} stroke="var(--math-canvas-bg)" strokeWidth={8} />}
+                  <path d={`M${sx(step.x - half.x)} ${sy(step.y - half.y)}L${sx(step.x + half.x)} ${sy(step.y + half.y)}`} stroke={THETA} strokeWidth={5} />
+                </g>
+              )}
+
+              {/* The end of the quarter turn is never reached. */}
+              {!rimKind && theta > 1.2 && <circle cx={sx(0)} cy={sy(1)} r={5} fill="var(--math-canvas-bg)" stroke={THETA} strokeWidth={2} />}
+              {!(open && rimKind) && (
+                <g>
+                  {(a > 1 || !rimKind) && x < top && <circle cx={outer.x} cy={outer.y} r={6} fill={heightColor} stroke="var(--math-handle-ring)" strokeWidth={2} />}
+                  {x >= top && <path d={`M${sx(a) - 7} 12l7 -10l7 10z`} fill={heightColor} />}
+                  {x < top && <circle cx={gx(0)} cy={sy(x)} r={6} fill={atTop ? 'var(--math-canvas-bg)' : heightColor} stroke={atTop ? heightColor : 'var(--math-handle-ring)'} strokeWidth={2} />}
+                  {ringed && <circle cx={p.x} cy={p.y} r={13} stroke="var(--math-canvas-bg)" strokeWidth={5} />}
+                  <circle cx={p.x} cy={p.y} r={ringed ? 13 : 9} fill={ringed ? 'none' : atTop ? 'var(--math-canvas-bg)' : 'var(--math-handle-p)'} stroke={atTop ? CURVE : ringed ? 'var(--math-handle-p)' : 'var(--math-handle-ring)'} strokeWidth={2} />
+                  <text x={pName.x} y={pName.y + 4} textAnchor="middle" fontSize={11} fill={atTop ? CURVE : ringed ? 'var(--math-handle-p)' : 'var(--math-handle-label)'} style={ringed ? HALO : undefined}>P</text>
+                </g>
+              )}
+
+              <g style={HALO} textAnchor="middle" dominantBaseline="central">
+                {!thin && !(open && rimKind) && pieces.map(({ from, to }, k) => {
+                  const mid = (from + to) / 2;
+                  const [low, high] = [heightAt(kind, from, a), heightAt(kind, to, a)];
+                  const bar = barLength(kind, (low + high) / 2, a) * unit;
+                  return (
+                    <g key={k} fill={THETA}>
+                      {(to - from) * unit > 21 && <text x={sx(ring * Math.cos(mid))} y={sy(ring * Math.sin(mid))}>{formatNum(to - from)}</text>}
+                      {!open && (high - low) * unit > 17 && high < top && !(showsArea && Math.abs(sy((low + high) / 2) - areaY) < 16) && (
+                        <text x={gx(0) + (bar < 48 ? bar + 20 : 24)} y={sy((low + high) / 2)} {...(bar < 48 ? {} : { stroke: 'none', fill: 'var(--text-primary)' })}>
+                          {formatNum(areaTo(kind, high, a) - areaTo(kind, low, a))}
+                        </text>
+                      )}
+                    </g>
+                  );
+                })}
+                {!(open && rimKind) && !untouched && x > 0 && <text x={sx(thetaAt.x)} y={sy(thetaAt.y)} fill={THETA}>{atTop ? 'θ → π/2' : `θ = ${formatAngle(theta)}`}</text>}
+                <text x={gx(0)} y={base + 13} fill={heightColor}>x = {short(x)}</text>
+                {!open && (
                   <>
-                    {/* Axes */}
-                    <line
-                      x1={16}
-                      y1={CIRCLE_CY}
-                      x2={RIGHT_W - 16}
-                      y2={CIRCLE_CY}
-                      stroke="var(--math-axis)"
-                      strokeWidth={1.3}
-                    />
-                    <line
-                      x1={CIRCLE_CX}
-                      y1={16}
-                      x2={CIRCLE_CX}
-                      y2={PANEL_H - 16}
-                      stroke="var(--math-axis)"
-                      strokeWidth={1.3}
-                    />
-
-                    {/* Unit circle */}
-                    <circle
-                      cx={CIRCLE_CX}
-                      cy={CIRCLE_CY}
-                      r={CIRCLE_R}
-                      fill="none"
-                      stroke="var(--math-grid-major)"
-                      strokeWidth={2}
-                    />
-
-                    {/* Inner angle sector */}
-                    {Math.abs(summary.theta) > 1e-4 && (
-                      <path
-                        d={buildAngleSectorPath(CIRCLE_CX, CIRCLE_CY, 44, summary.theta)}
-                        fill={accentColor}
-                        fillOpacity={0.22}
-                      />
-                    )}
-
-                    {/* Unit circle arc of length |theta| */}
-                    {Math.abs(summary.theta) > 1e-4 && (
-                      <path
-                        d={buildArcPath(CIRCLE_CX, CIRCLE_CY, CIRCLE_R, summary.theta)}
-                        fill="none"
-                        stroke={accentColor}
-                        strokeWidth={4.2}
-                        strokeLinecap="round"
-                      />
-                    )}
-
-                    {/* Right triangle */}
-                    <polygon
-                      points={`${CIRCLE_CX},${CIRCLE_CY} ${circleBaseX},${CIRCLE_CY} ${circlePtX},${circlePtY}`}
-                      fill="var(--math-curve)"
-                      fillOpacity={0.12}
-                    />
-                    {/* Adjacent leg */}
-                    <line
-                      x1={CIRCLE_CX}
-                      y1={CIRCLE_CY}
-                      x2={circleBaseX}
-                      y2={CIRCLE_CY}
-                      stroke="var(--math-axis-label)"
-                      strokeWidth={2}
-                    />
-                    {/* Opposite leg = x */}
-                    <line
-                      x1={circleBaseX}
-                      y1={CIRCLE_CY}
-                      x2={circlePtX}
-                      y2={circlePtY}
-                      stroke="var(--math-secant)"
-                      strokeWidth={2.8}
-                    />
-                    {/* Hypotenuse = 1 */}
-                    <line
-                      x1={CIRCLE_CX}
-                      y1={CIRCLE_CY}
-                      x2={circlePtX}
-                      y2={circlePtY}
-                      stroke="var(--math-curve)"
-                      strokeWidth={2.6}
-                    />
-
-                    {/* Right-angle square */}
-                    {Math.abs(summary.x) > 0.08 && summary.adjacent > 0.12 && (
-                      <path
-                        d={`M ${circleBaseX - 10} ${CIRCLE_CY} L ${circleBaseX - 10} ${CIRCLE_CY + (summary.x > 0 ? -10 : 10)} L ${circleBaseX} ${CIRCLE_CY + (summary.x > 0 ? -10 : 10)}`}
-                        fill="none"
-                        stroke="var(--math-axis-label)"
-                        strokeWidth={1.3}
-                      />
-                    )}
-
-                    {/* Hypotenuse label */}
-                    <g
-                      transform={`translate(${0.5 * (CIRCLE_CX + circlePtX) - 28}, ${0.5 * (CIRCLE_CY + circlePtY) - 24})`}
-                    >
-                      <rect
-                        x={0}
-                        y={0}
-                        width={56}
-                        height={19}
-                        rx={4}
-                        fill="var(--math-callout-bg)"
-                        stroke="var(--math-callout-border)"
-                        strokeWidth={1}
-                      />
-                      <text
-                        x={28}
-                        y={13}
-                        textAnchor="middle"
-                        fontSize="10.2"
-                        fontWeight="700"
-                        fill="var(--math-curve)"
-                        fontFamily="var(--font-mono)"
-                      >
-                        hyp = 1
+                    <text x={width - 8} y={14} textAnchor="end" fill={CURVE}>{formula}</text>
+                    {showsArea && (
+                      <text x={gx(0) + 10} y={areaY} textAnchor="start" fill={THETA}>
+                        {atTop ? 'area → π/2' : rimKind || a === 1 ? `area = ${formatAngle(area)}` : `area = θ/${short(a)}`}
                       </text>
-                    </g>
-
-                    {/* Opposite label */}
-                    <g
-                      transform={`translate(${clamp(circleBaseX + 10, 8, RIGHT_W - 86)}, ${0.5 * (CIRCLE_CY + circlePtY) - 9})`}
-                    >
-                      <rect
-                        x={0}
-                        y={0}
-                        width={76}
-                        height={19}
-                        rx={4}
-                        fill="var(--math-callout-bg)"
-                        stroke="var(--math-secant)"
-                        strokeWidth={1}
-                      />
-                      <text
-                        x={38}
-                        y={13}
-                        textAnchor="middle"
-                        fontSize="10.2"
-                        fontWeight="700"
-                        fill="var(--math-secant)"
-                        fontFamily="var(--font-mono)"
-                      >
-                        opp={formatNum(summary.x, 2)}
-                      </text>
-                    </g>
-
-                    {/* Draggable handle on unit circle */}
-                    <g
-                      onPointerDown={handlePointerDown('right')}
-                      style={{ cursor: dragging === 'right' ? 'grabbing' : 'grab' }}
-                      role="slider"
-                      aria-label="Drag point on unit circle to set x = sin(theta)"
-                      aria-valuenow={Number(summary.x.toFixed(2))}
-                    >
-                      <circle cx={circlePtX} cy={circlePtY} r={22} fill="transparent" />
-                      <circle
-                        cx={circlePtX}
-                        cy={circlePtY}
-                        r={8}
-                        fill="var(--math-handle-q)"
-                        stroke="var(--math-handle-ring)"
-                        strokeWidth={2.4}
-                      />
-                    </g>
-                  </>
-                ) : (
-                  <>
-                    {/* Arctan right triangle */}
-                    {/* Horizontal axis through vertex */}
-                    <line
-                      x1={20}
-                      y1={TAN_VY}
-                      x2={RIGHT_W - 20}
-                      y2={TAN_VY}
-                      stroke="var(--math-axis)"
-                      strokeWidth={1.3}
-                    />
-                    {/* Vertical asymptote line theta -> ±pi/2 */}
-                    <line
-                      x1={TAN_VX}
-                      y1={16}
-                      x2={TAN_VX}
-                      y2={PANEL_H - 16}
-                      stroke="var(--math-tangent)"
-                      strokeWidth={1.2}
-                      strokeDasharray="5 4"
-                      opacity={0.55}
-                    />
-
-                    {/* Dashed unit circle centered at vertex */}
-                    <circle
-                      cx={TAN_VX}
-                      cy={TAN_VY}
-                      r={TAN_BASE_PX}
-                      fill="none"
-                      stroke="var(--math-grid-major)"
-                      strokeWidth={1.4}
-                      strokeDasharray="3 3"
-                    />
-
-                    {/* Angle sector + unit arc of length |theta| */}
-                    {Math.abs(summary.theta) > 1e-4 && (
-                      <>
-                        <path
-                          d={buildAngleSectorPath(TAN_VX, TAN_VY, TAN_BASE_PX, summary.theta)}
-                          fill={accentColor}
-                          fillOpacity={0.22}
-                        />
-                        <path
-                          d={buildArcPath(TAN_VX, TAN_VY, TAN_BASE_PX, summary.theta)}
-                          fill="none"
-                          stroke={accentColor}
-                          strokeWidth={3.8}
-                          strokeLinecap="round"
-                        />
-                      </>
                     )}
-
-                    {/* Right triangle */}
-                    <polygon
-                      points={`${TAN_VX},${TAN_VY} ${tanTipX},${TAN_VY} ${tanTipX},${tanTipY}`}
-                      fill="var(--math-curve)"
-                      fillOpacity={0.12}
-                    />
-                    {/* Base = 1 */}
-                    <line
-                      x1={TAN_VX}
-                      y1={TAN_VY}
-                      x2={tanTipX}
-                      y2={TAN_VY}
-                      stroke="var(--math-axis-label)"
-                      strokeWidth={2.4}
-                    />
-                    {/* Height = x */}
-                    <line
-                      x1={tanTipX}
-                      y1={TAN_VY}
-                      x2={tanTipX}
-                      y2={tanTipY}
-                      stroke="var(--math-secant)"
-                      strokeWidth={2.8}
-                    />
-                    {/* Hypotenuse */}
-                    <line
-                      x1={TAN_VX}
-                      y1={TAN_VY}
-                      x2={tanTipX}
-                      y2={tanTipY}
-                      stroke="var(--math-curve)"
-                      strokeWidth={2.6}
-                    />
-
-                    {/* Right-angle square */}
-                    {Math.abs(summary.x) > 0.2 && (
-                      <path
-                        d={`M ${tanTipX - 9} ${TAN_VY} L ${tanTipX - 9} ${TAN_VY + (summary.x > 0 ? -9 : 9)} L ${tanTipX} ${TAN_VY + (summary.x > 0 ? -9 : 9)}`}
-                        fill="none"
-                        stroke="var(--math-axis-label)"
-                        strokeWidth={1.3}
-                      />
-                    )}
-
-                    {/* Base label */}
-                    <rect
-                      x={TAN_VX + 2}
-                      y={TAN_VY + (summary.x >= 0 ? 10 : -29)}
-                      width={68}
-                      height={19}
-                      rx={4}
-                      fill="var(--math-callout-bg)"
-                      stroke="var(--math-callout-border)"
-                      strokeWidth={1}
-                    />
-                    <text
-                      x={TAN_VX + 36}
-                      y={TAN_VY + (summary.x >= 0 ? 23 : -16)}
-                      textAnchor="middle"
-                      fontSize="10"
-                      fontWeight="700"
-                      fill="var(--text-secondary)"
-                      fontFamily="var(--font-mono)"
-                    >
-                      base = 1
-                    </text>
-
-                    {/* Height = x label */}
-                    <g
-                      transform={`translate(${tanTipX + 12}, ${clamp(0.5 * (TAN_VY + tanTipY) - 10, 14, PANEL_H - 30)})`}
-                    >
-                      <rect
-                        x={0}
-                        y={0}
-                        width={82}
-                        height={20}
-                        rx={4}
-                        fill="var(--math-callout-bg)"
-                        stroke="var(--math-secant)"
-                        strokeWidth={1}
-                      />
-                      <text
-                        x={41}
-                        y={13.5}
-                        textAnchor="middle"
-                        fontSize="10.2"
-                        fontWeight="700"
-                        fill="var(--math-secant)"
-                        fontFamily="var(--font-mono)"
-                      >
-                        opp={formatNum(summary.x, 2)}
-                      </text>
-                    </g>
-
-                    {/* Asymptote label */}
-                    <rect
-                      x={12}
-                      y={12}
-                      width={136}
-                      height={20}
-                      rx={4}
-                      fill="var(--math-callout-bg)"
-                      stroke="var(--math-tangent)"
-                      strokeWidth={1}
-                    />
-                    <text
-                      x={80}
-                      y={25.5}
-                      textAnchor="middle"
-                      fontSize="10"
-                      fontWeight="700"
-                      fill="var(--math-tangent)"
-                      fontFamily="var(--font-mono)"
-                    >
-                      limit θ = ±π/2
-                    </text>
-
-                    {/* Draggable tip handle */}
-                    <g
-                      onPointerDown={handlePointerDown('right')}
-                      style={{ cursor: dragging === 'right' ? 'grabbing' : 'ns-resize' }}
-                      role="slider"
-                      aria-label="Drag vertical opposite leg height x"
-                      aria-valuenow={Number(summary.x.toFixed(2))}
-                    >
-                      <circle cx={tanTipX} cy={tanTipY} r={22} fill="transparent" />
-                      <circle
-                        cx={tanTipX}
-                        cy={tanTipY}
-                        r={8}
-                        fill="var(--math-handle-q)"
-                        stroke="var(--math-handle-ring)"
-                        strokeWidth={2.4}
-                      />
-                    </g>
                   </>
                 )}
-
-                {/* Angle readout badge in right panel */}
-                <g transform={`translate(${RIGHT_W - 196}, ${PANEL_H - 42})`}>
-                  <rect
-                    x={0}
-                    y={0}
-                    width={186}
-                    height={32}
-                    rx={6}
-                    fill="var(--math-callout-bg)"
-                    stroke={accentColor}
-                    strokeWidth={1.2}
-                  />
-                  <text
-                    x={93}
-                    y={20}
-                    textAnchor="middle"
-                    fontSize="11"
-                    fontWeight="700"
-                    fill={accentColor}
-                    fontFamily="var(--font-mono)"
-                  >
-                    θ = {formatNum(summary.theta, 4)} rad{piFraction ? ` (${piFraction})` : ''}
-                  </text>
-                </g>
+                {!rimKind && theta > 1.2 && <text x={sx(0) + 11} y={sy(1) - 13} textAnchor="start" fill={THETA}>π/2</text>}
+                {thin && !off && !atTop && (
+                  <>
+                    {carry < 0.02 && <text x={sx(corner.x) + (rimKind && Math.tan(theta) * unit > 34 ? -10 : 10)} y={sy(step.y + 0.25)} fill={STEP}>1</text>}
+                    {step.length < 2.5 && (carry < 0.02 || carry === AT_RIM || carry === 1) && (
+                      <text
+                        x={carry === 1 ? gx(step.length / 2) : Math.max(18, sx(step.x + half.x) - 20 * Math.sin(theta))}
+                        y={carry === 1 ? sy(x) - 18 : sy(step.y + half.y) - 13 * Math.cos(theta)}
+                        fill={THETA}
+                      >
+                        {formatNum(step.length)}
+                      </text>
+                    )}
+                    {rimKind && a * Math.cos(theta) * unit > 45 && x * unit > 26 && <text x={outer.x - 20} y={base - 12} fill="var(--text-primary)">{formatNum(a * Math.cos(theta))}</text>}
+                    {!rimKind && carry < 1 && <text x={sx(sightAt.x)} y={sy(sightAt.y)} fill="var(--text-primary)">{formatNum(sight)}</text>}
+                  </>
+                )}
               </g>
-            </g>
-
-            {/* Bottom Equivalence Banner */}
-            <g transform="translate(80, 492)">
-              <rect
-                x={0}
-                y={0}
-                width={640}
-                height={36}
-                rx={8}
-                fill="var(--math-callout-bg)"
-                stroke="var(--math-callout-border)"
-                strokeWidth={1.2}
-              />
-              <text
-                x={320}
-                y={22.5}
-                textAnchor="middle"
-                fontSize="12"
-                fontWeight="700"
-                fill="var(--text-primary)"
-                fontFamily="var(--font-mono)"
-              >
-                Shaded Area = {formatNum(summary.theta, 4)}   ≡   Angle θ = {formatNum(summary.theta, 4)} rad ({formatNum(summary.thetaDegrees, 1)}°)
-              </text>
             </g>
           </svg>
         </div>
 
         <div className="viz-legend">
-          <span className="legend-item">
-            <span className="legend-swatch" style={{ background: 'var(--math-curve)' }} />
-            <MathTex
-              tex={
-                preset === 'arcsin'
-                  ? String.raw`\frac{1}{\sqrt{1-t^2}}`
-                  : String.raw`\frac{1}{1+t^2}`
-              }
-            />
-          </span>
-          <span className="legend-item">
-            <span className="legend-swatch" style={{ background: 'var(--math-area)' }} />
-            Positive area = arc length θ (rad)
-          </span>
-          <span className="legend-item">
-            <span className="legend-swatch" style={{ background: 'var(--math-tangent)' }} />
-            Negative area (x &lt; 0)
-          </span>
-          <span className="legend-item">
-            <span className="legend-swatch" style={{ background: 'var(--math-secant)' }} />
-            Opposite side x
-          </span>
+          <span>{open ? 'Decide first, then use the button above.' : rimKind ? 'Drag P on the rim, or drag the height on the graph.' : 'Drag P on the rim, or drag the height on the wall or the graph.'}</span>
+          {!open && (
+            <span className="legend-item">
+              <span className="legend-swatch" style={{ background: THETA, height: 8 }} />
+              angle on the unit rim, area on the graph
+            </span>
+          )}
+          {!open && !rimKind && a > 1 && (
+            <span className="legend-item">
+              <span className="legend-swatch" style={{ borderTop: `2px dashed ${GUESS}`, height: 0, borderRadius: 0 }} />
+              {short(a)}/({square} + t²), with area θ
+            </span>
+          )}
         </div>
 
-        <div className="viz-controls-row" style={{ gridTemplateColumns: 'minmax(0, 1fr)' }}>
+        <div className="viz-controls-row">
           <label className="control-field">
             <div className="control-label-row">
-              <span>Upper bound / opposite side x</span>
-              <span className="mono-val">x = {formatNum(summary.x, 3)}</span>
+              <span>Height x</span>
+              <span className="mono-val">{short(x)}</span>
             </div>
             <input
               className="range-slider"
               type="range"
-              min={preset === 'arcsin' ? ARCSIN_X_MIN : ARCTAN_X_MIN}
-              max={preset === 'arcsin' ? ARCSIN_X_MAX : ARCTAN_X_MAX}
-              step={preset === 'arcsin' ? 0.01 : 0.05}
-              value={summary.x}
+              min={0}
+              max={rimKind ? 100 : 98}
+              disabled={open}
+              value={Math.round(rimKind ? (100 * x) / a : (100 * theta) / QUARTER)}
+              aria-valuetext={open ? `height ${short(x)}` : `height ${short(x)}, angle ${formatAngle(theta)}`}
               onChange={(e) => {
-                setCurrentX(Number(e.target.value));
-                setActivePromptId('');
+                const part = Number(e.target.value) / 100;
+                // The nearest slider stop to a special angle takes that angle exactly.
+                change({ x: heightAt(kind, snapAngle(rimKind ? Math.asin(part) : part * QUARTER, 0.009), a) });
               }}
             />
           </label>
+          <label className="control-field">
+            <div className="control-label-row">
+              <span>{rimKind ? 'Radius a' : 'Distance to the wall a'}</span>
+              <span className="mono-val">{short(a)}</span>
+            </div>
+            <input
+              className="range-slider"
+              type="range"
+              min={1}
+              max={2}
+              step={0.1}
+              disabled={open}
+              value={a}
+              onChange={(e) => {
+                const next = Number(e.target.value);
+                change({ a: next, x: Math.min(x, heightAt(kind, MAX_ANGLE[kind], next)) });
+              }}
+            />
+          </label>
+          {thin && (
+            <label className="control-field">
+              <div className="control-label-row">
+                <span>Step to graph</span>
+                <span className="mono-val">{formatNum(carry * 100, 0)}%</span>
+              </div>
+              <input
+                className="range-slider"
+                type="range"
+                min={0}
+                max={100}
+                step={5}
+                disabled={off || atTop}
+                value={Math.round(carry * 100)}
+                onChange={(e) => change({ carry: Number(e.target.value) / 100 })}
+              />
+            </label>
+          )}
         </div>
       </div>
 
       <aside className="surface-card viz-guide-panel">
         <div>
           <span className="eyebrow">Explore → Notice → Connect</span>
-          <h2 className="panel-heading">Inverse Trig Integrals &amp; Angles</h2>
+          <h2 className="panel-heading">One Slab, an Arc and a Strip</h2>
         </div>
 
-        <div className="math-readout-box">
-          <div className="readout-row">
-            <span>Integral</span>
-            <MathTex
-              tex={
-                preset === 'arcsin'
-                  ? String.raw`\int_0^{${formatNum(summary.x, 2)}} \frac{dt}{\sqrt{1-t^2}} = ${formatNum(summary.theta, 4)}`
-                  : String.raw`\int_0^{${formatNum(summary.x, 2)}} \frac{dt}{1+t^2} = ${formatNum(summary.theta, 4)}`
-              }
-            />
+        {!open && !untouched && (
+          <div className="math-readout-box">
+            <MathTex tex={`${integral} ${atTop ? String.raw`\to \frac{\pi}{2}` : `= ${inverse} \\approx ${formatNum(area, 3)}`}`} />
           </div>
-          <div className="readout-row">
-            <span>Angle θ (rad)</span>
-            <MathTex
-              tex={
-                piFraction
-                  ? String.raw`\theta = ${formatNum(summary.theta, 4)} = ${piFraction}`
-                  : String.raw`\theta = ${formatNum(summary.theta, 4)}\text{ rad}`
-              }
-            />
-          </div>
-          <div className="readout-row">
-            <span>Angle (deg)</span>
-            <MathTex tex={String.raw`${formatNum(summary.thetaDegrees, 2)}^\circ`} />
-          </div>
-          <div className="readout-row">
-            <span>Triangle sides</span>
-            <MathTex
-              tex={String.raw`\text{opp}=${formatNum(summary.opposite, 2)},\; \text{adj}=${formatNum(summary.adjacent, 2)},\; \text{hyp}=${formatNum(summary.hypotenuse, 2)}`}
-            />
-          </div>
-        </div>
+        )}
 
-        <div className="insight-callout">{intuitionMessage}</div>
+        <div className="insight-callout">{explain(view)}</div>
 
         <div>
           <h3 className="panel-heading" style={{ fontSize: '1rem', marginBottom: '0.55rem' }}>
-            Try These Discoveries
+            Predict, then check
           </h3>
           <div className="prompt-list">
-            {DISCOVERY_PROMPTS.map((prompt) => (
+            {PROMPTS.map((item) => (
               <button
-                key={prompt.id}
+                key={item.title}
                 type="button"
-                className={`prompt-card ${activePromptId === prompt.id ? 'is-active' : ''}`}
-                onClick={() => applyPrompt(prompt)}
+                className={`prompt-card ${prompt === item.title ? 'is-active' : ''}`}
+                onClick={() => {
+                  setView({ ...START, ...item.view });
+                  setPrompt(item.title);
+                }}
               >
-                <span className="prompt-title">{prompt.title}</span>
-                <span className="prompt-desc">{prompt.description}</span>
+                <span className="prompt-title">{item.title}</span>
+                <span className="prompt-desc">{item.description}</span>
               </button>
             ))}
           </div>

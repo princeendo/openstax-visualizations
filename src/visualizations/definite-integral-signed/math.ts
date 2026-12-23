@@ -1,193 +1,97 @@
-import type { ViewportBounds } from '../shared/plot';
-
-export type SignedPresetId = 'cubic' | 'sine' | 'shifted-parabola';
-
-export interface SignedPresetMeta {
-  id: SignedPresetId;
-  label: string;
-  formulaTex: string;
-  defaultA: number;
-  defaultB: number;
-  defaultC: number;
+export interface Curve {
+  tex: string;
+  f: (x: number) => number;
+  /** An antiderivative. It places the walk, so the walk keeps its place when a and b change roles. */
+  F: (x: number) => number;
+  /** Where a, b and c can go. */
+  range: [number, number];
+  /** Roots of f inside the range. The walk turns here. Each one is a multiple of every strip width. */
+  roots: number[];
+  /** The heights on the graph. */
+  heights: [number, number];
+  /** The lowest and highest F in the range. */
+  walk: [number, number];
 }
 
-export const SIGNED_VIEWPORT: ViewportBounds = {
-  xMin: -3.5,
-  xMax: 3.5,
-  yMin: -2.8,
-  yMax: 2.8,
+export const LINE: Curve = {
+  tex: 'f(x) = x - 1',
+  f: (x) => x - 1,
+  F: (x) => (x * x) / 2 - x,
+  range: [0, 4],
+  roots: [1],
+  heights: [-1.3, 3.3],
+  walk: [-0.5, 4],
 };
 
-export const BOUND_MIN = -3.4;
-export const BOUND_MAX = 3.4;
+export const CUBIC: Curve = {
+  tex: String.raw`f(x) = \tfrac12 x^3 - 2x`,
+  f: (x) => (x * x * x) / 2 - 2 * x,
+  F: (x) => x ** 4 / 8 - x * x,
+  range: [-2.25, 2.25],
+  roots: [-2, 0, 2],
+  heights: [-2.2, 2.2],
+  walk: [-2, 0],
+};
 
-export const SIGNED_PRESETS: SignedPresetMeta[] = [
-  {
-    id: 'cubic',
-    label: 'Odd Cubic',
-    formulaTex: String.raw`f(x) = 0.35x^3 - 1.2x`,
-    defaultA: -2,
-    defaultB: 2,
-    defaultC: 0,
-  },
-  {
-    id: 'sine',
-    label: 'Sine Wave',
-    formulaTex: String.raw`f(x) = 1.8\sin(x)`,
-    defaultA: -2.2,
-    defaultB: 2.8,
-    defaultC: 0.4,
-  },
-  {
-    id: 'shifted-parabola',
-    label: 'Shifted Parabola',
-    formulaTex: String.raw`f(x) = 0.5x^2 - 1.1`,
-    defaultA: -1.8,
-    defaultB: 2.4,
-    defaultC: 0.3,
-  },
-];
-
-export function getSignedPreset(id: SignedPresetId): SignedPresetMeta {
-  return SIGNED_PRESETS.find((p) => p.id === id) ?? SIGNED_PRESETS[0];
+/** One step from x0 to x1 and the piece of the walk that it adds, from p0 to p1. */
+export interface Strip {
+  x0: number;
+  x1: number;
+  height: number;
+  p0: number;
+  p1: number;
 }
 
-export function evaluateSignedFunction(preset: SignedPresetId, x: number): number {
-  switch (preset) {
-    case 'cubic':
-      return 0.35 * x * x * x - 1.2 * x;
-    case 'sine':
-      return 1.8 * Math.sin(x);
-    case 'shifted-parabola':
-      return 0.5 * x * x - 1.1;
-  }
-}
+export const tidy = (value: number) => Math.round(value * 1e6) / 1e6;
 
-export function antiderivativeSigned(preset: SignedPresetId, x: number): number {
-  switch (preset) {
-    case 'cubic':
-      return 0.0875 * x * x * x * x - 0.6 * x * x;
-    case 'sine':
-      return -1.8 * Math.cos(x);
-    case 'shifted-parabola':
-      return (x * x * x) / 6 - 1.1 * x;
-  }
-}
+/** The next multiple of dx in one direction. */
+export const nextLine = (x: number, dx: number, dir: 1 | -1) =>
+  tidy(dx * (dir > 0 ? Math.floor(x / dx + 1e-6) + 1 : Math.ceil(x / dx - 1e-6) - 1));
 
-/**
- * Returns sorted roots of f(x) = 0 strictly inside (lo, hi).
- */
-export function findSignedRoots(preset: SignedPresetId, lo: number, hi: number): number[] {
-  const eps = 1e-7;
-  const candidates: number[] = [];
-
-  if (preset === 'cubic') {
-    const r = Math.sqrt(1.2 / 0.35);
-    candidates.push(-r, 0, r);
-  } else if (preset === 'sine') {
-    const kMin = Math.ceil(lo / Math.PI) - 1;
-    const kMax = Math.floor(hi / Math.PI) + 1;
-    for (let k = kMin; k <= kMax; k += 1) {
-      candidates.push(k * Math.PI);
-    }
-  } else {
-    const r = Math.sqrt(2.2);
-    candidates.push(-r, r);
-  }
-
-  return candidates
-    .filter((r) => r > lo + eps && r < hi - eps)
-    .sort((u, v) => u - v);
-}
-
-export interface SignedIntegralSummary {
-  a: number;
-  b: number;
-  reversed: boolean;
-  /** Exact definite integral \int_a^b f(x) dx (flips sign when b < a). */
-  netIntegral: number;
-  /** Sum of positive signed contributions (>= 0), accounting for orientation. */
-  positiveSigned: number;
-  /** Sum of negative signed contributions (<= 0), accounting for orientation. */
-  negativeSigned: number;
-  /** Geometric area above the x-axis over [min(a,b), max(a,b)] (>= 0). */
-  geometricAboveArea: number;
-  /** Geometric area below the x-axis over [min(a,b), max(a,b)] (>= 0). */
-  geometricBelowArea: number;
-}
-
-export function integrateSignedInterval(
-  preset: SignedPresetId,
-  a: number,
-  b: number,
-): SignedIntegralSummary {
-  if (Math.abs(b - a) < 1e-9) {
-    return {
-      a,
-      b,
-      reversed: false,
-      netIntegral: 0,
-      positiveSigned: 0,
-      negativeSigned: 0,
-      geometricAboveArea: 0,
-      geometricBelowArea: 0,
-    };
-  }
-
-  const reversed = b < a;
-  const direction = reversed ? -1 : 1;
-  const lo = Math.min(a, b);
-  const hi = Math.max(a, b);
-  const roots = findSignedRoots(preset, lo, hi);
-  const breaks = [lo, ...roots, hi];
-
-  let positiveSigned = 0;
-  let negativeSigned = 0;
-  let geometricAboveArea = 0;
-  let geometricBelowArea = 0;
-
-  for (let i = 0; i < breaks.length - 1; i += 1) {
-    const u = breaks[i];
-    const v = breaks[i + 1];
-    const raw = antiderivativeSigned(preset, v) - antiderivativeSigned(preset, u);
-    if (raw >= 0) {
-      geometricAboveArea += raw;
-    } else {
-      geometricBelowArea += Math.abs(raw);
-    }
-
-    const oriented = direction * raw;
-    if (oriented >= 0) {
-      positiveSigned += oriented;
-    } else {
-      negativeSigned += oriented;
+/** Walks through the stops in order. Strips are cut at multiples of dx and use the height at their middle. */
+export function walkThrough({ f, F }: Curve, stops: number[], dx: number): Strip[] {
+  const strips: Strip[] = [];
+  let p = F(stops[0]);
+  for (let i = 1; i < stops.length; i += 1) {
+    const dir = stops[i] > stops[i - 1] ? 1 : -1;
+    for (let x = stops[i - 1]; Math.abs(stops[i] - x) > 1e-6; ) {
+      const line = nextLine(x, dx, dir);
+      const x1 = (stops[i] - line) * dir < 0 ? stops[i] : line;
+      const height = f((x + x1) / 2);
+      const p1 = p + height * (x1 - x);
+      strips.push({ x0: x, x1, height, p0: p, p1 });
+      [x, p] = [x1, p1];
     }
   }
-
-  const netIntegral = antiderivativeSigned(preset, b) - antiderivativeSigned(preset, a);
-
-  return {
-    a,
-    b,
-    reversed,
-    netIntegral,
-    positiveSigned,
-    negativeSigned,
-    geometricAboveArea,
-    geometricBelowArea,
-  };
+  return strips;
 }
 
-export function sampleSignedCurve(
-  preset: SignedPresetId,
-  xMin: number,
-  xMax: number,
-  samples = 240,
-): Array<{ x: number; y: number }> {
-  const pts: Array<{ x: number; y: number }> = [];
-  for (let i = 0; i <= samples; i += 1) {
-    const x = xMin + (i / samples) * (xMax - xMin);
-    pts.push({ x, y: evaluateSignedFunction(preset, x) });
+/** Joins neighboring pieces of the walk that go the same way. */
+export function legsOf(strips: Strip[]): Strip[][] {
+  const legs: Strip[][] = [];
+  for (const strip of strips) {
+    const leg = legs[legs.length - 1];
+    if (leg && (leg[0].p1 - leg[0].p0) * (strip.p1 - strip.p0) > 0) leg.push(strip);
+    else legs.push([strip]);
   }
-  return pts;
+  return legs;
+}
+
+/** The bound whose F is closest to `target`. If several fit, the one nearest to `near`, or the right one in a tie. */
+export function boundFor({ F, range, roots }: Curve, target: number, near: number): number {
+  const ends = [range[0], ...roots, range[1]];
+  const fits = ends.slice(1).map((end, i) => {
+    let [lo, hi] = [ends[i], end];
+    const rises = F(hi) > F(lo);
+    for (let k = 0; k < 40; k += 1) {
+      const mid = (lo + hi) / 2;
+      if (F(mid) < target === rises) lo = mid;
+      else hi = mid;
+    }
+    return { x: lo, miss: Math.abs(F(lo) - target) };
+  });
+  const best = Math.min(...fits.map((fit) => fit.miss));
+  return fits
+    .filter((fit) => fit.miss < best + 1e-6)
+    .reduce((a, b) => (Math.abs(b.x - near) < Math.abs(a.x - near) + 1e-6 ? b : a)).x;
 }

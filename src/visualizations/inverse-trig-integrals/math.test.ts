@@ -1,94 +1,56 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  ARCSIN_X_MAX,
-  ARCSIN_X_MIN,
-  ARCTAN_X_MAX,
-  ARCTAN_X_MIN,
-  buildAngleSectorPath,
-  buildArcPath,
-  clampXForPreset,
-  evaluateArcsinIntegrand,
-  evaluateArctanIntegrand,
-  evaluateInverseTrigSummary,
-  matchPiFractionLabel,
-  sampleArcsinCurve,
-  sampleArctanCurve,
-} from './math';
+import { AT_RIM, MAX_ANGLE, angleAt, areaTo, barLength, carriedStep, heightAt, slabEdges, type Kind } from './math';
 
-function simpson(fn: (t: number) => number, a: number, b: number, n = 400): number {
-  if (Math.abs(b - a) < 1e-12) return 0;
-  const h = (b - a) / n;
-  let sum = fn(a) + fn(b);
-  for (let i = 1; i < n; i += 1) {
-    sum += (i % 2 === 0 ? 2 : 4) * fn(a + i * h);
-  }
-  return (h / 3) * sum;
+const KINDS: Kind[] = ['rim', 'wall'];
+
+function integrate(f: (t: number) => number, to: number, n = 4000) {
+  const dt = to / n;
+  return Array.from({ length: n }, (_, i) => f((i + 0.5) * dt) * dt).reduce((sum, v) => sum + v, 0);
 }
 
-describe('inverse-trig-integrals math', () => {
-  test('arcsin integral from 0 to x equals arcsin(x) and matches numerical integration', () => {
-    const half = evaluateInverseTrigSummary('arcsin', 0.5);
-    expect(half.theta).toBeCloseTo(Math.PI / 6, 12);
-    expect(half.thetaDegrees).toBeCloseTo(30, 10);
-    expect(half.hypotenuse).toBe(1);
-    expect(half.adjacent).toBeCloseTo(Math.sqrt(3) / 2, 12);
+describe('inverse trig integrals', () => {
+  test('the area of the bars is the angle on the rim and the angle over a on the wall', () => {
+    for (const kind of KINDS) for (const a of [1, 1.5, 2]) {
+      expect(areaTo(kind, 0.8, a)).toBeCloseTo(integrate((t) => barLength(kind, t, a), 0.8), 5);
+    }
+    expect(areaTo('rim', 1, 2)).toBeCloseTo(Math.PI / 6, 10);
+    expect(areaTo('wall', 2, 2)).toBeCloseTo(Math.PI / 8, 10);
+  });
 
-    for (const x of [-0.85, -0.5, 0, 0.5, 0.75, 0.92]) {
-      const summary = evaluateInverseTrigSummary('arcsin', x);
-      const numeric = simpson((t) => evaluateArcsinIntegrand(t)!, 0, x, 400);
-      expect(summary.theta).toBeCloseTo(numeric, 7);
+  test('height and angle undo each other, and stay in reach', () => {
+    for (const kind of KINDS) expect(angleAt(kind, heightAt(kind, 0.7, 2), 2)).toBeCloseTo(0.7, 10);
+    expect(angleAt('rim', 5, 1)).toBe(MAX_ANGLE.rim);
+    expect(angleAt('wall', 1e9, 1)).toBe(MAX_ANGLE.wall);
+  });
+
+  test('four equal slabs cut unequal arcs, the same ones for every radius', () => {
+    for (const a of [1, 2]) {
+      const angles = slabEdges('rim', a, a).map((t) => angleAt('rim', t, a));
+      expect(angles.slice(1).map((v, k) => (v - angles[k]).toFixed(2))).toEqual(['0.25', '0.27', '0.32', '0.72']);
+    }
+    expect(slabEdges('rim', 0, 1)).toEqual([0]);
+    expect(slabEdges('wall', 0.7, 1)).toEqual([0, 0.5, 0.7]);
+  });
+
+  test('the enlarged step rises 1 and lands on the graph with the length of the bar', () => {
+    for (const a of [1, 1.6]) {
+      const start = carriedStep('rim', 0.6, a, 0, 3);
+      expect(start.length * Math.sin(start.direction)).toBeCloseTo(1, 10);
+      const end = carriedStep('rim', 0.6, a, 1, 3);
+      expect(end.length).toBeCloseTo(barLength('rim', 0.6, a), 10);
+      expect(end.x - end.length / 2).toBeCloseTo(3, 10);
+      expect(end.y).toBeCloseTo(0.6, 10);
+      // On the wall the landed step is the angle, which is a times the bar.
+      expect(carriedStep('wall', 0.6, a, 1, 3).length).toBeCloseTo(a * barLength('wall', 0.6, a), 10);
     }
   });
 
-  test('arctan integral from 0 to x equals arctan(x) and approaches pi/2', () => {
-    const unit = evaluateInverseTrigSummary('arctan', 1);
-    expect(unit.theta).toBeCloseTo(Math.PI / 4, 12);
-    expect(unit.hypotenuse).toBeCloseTo(Math.SQRT2, 12);
-
-    for (const x of [-3.5, -1.0, 0, 1.0, 2.5, 4.0]) {
-      const summary = evaluateInverseTrigSummary('arctan', x);
-      const numeric = simpson((t) => evaluateArctanIntegrand(t), 0, x, 400);
-      expect(summary.theta).toBeCloseTo(numeric, 7);
-    }
-
-    const far = evaluateInverseTrigSummary('arctan', 4.0);
-    expect(far.theta).toBeLessThan(Math.PI / 2);
-    expect(Math.PI / 2 - far.theta).toBeCloseTo(Math.atan(0.25), 10);
-  });
-
-  test('negative x flips both angle and signed area cleanly', () => {
-    const negSin = evaluateInverseTrigSummary('arcsin', -0.5);
-    const posSin = evaluateInverseTrigSummary('arcsin', 0.5);
-    expect(negSin.isNegative).toBe(true);
-    expect(negSin.theta).toBeCloseTo(-posSin.theta, 12);
-
-    const negTan = evaluateInverseTrigSummary('arctan', -1.0);
-    expect(negTan.isNegative).toBe(true);
-    expect(negTan.theta).toBeCloseTo(-Math.PI / 4, 12);
-  });
-
-  test('arcsin integrand returns null at and beyond ±1 singularities', () => {
-    expect(evaluateArcsinIntegrand(1)).toBeNull();
-    expect(evaluateArcsinIntegrand(-1)).toBeNull();
-    expect(evaluateArcsinIntegrand(1.2)).toBeNull();
-    expect(evaluateArcsinIntegrand(0)).toBe(1);
-  });
-
-  test('clamping, pi-fraction matching, arc paths, and curve samplers work cleanly', () => {
-    expect(clampXForPreset('arcsin', 2)).toBe(ARCSIN_X_MAX);
-    expect(clampXForPreset('arcsin', -2)).toBe(ARCSIN_X_MIN);
-    expect(clampXForPreset('arctan', 10)).toBe(ARCTAN_X_MAX);
-    expect(clampXForPreset('arctan', -10)).toBe(ARCTAN_X_MIN);
-
-    expect(matchPiFractionLabel(Math.PI / 6)).toBe('π/6');
-    expect(matchPiFractionLabel(-Math.PI / 4)).toBe('−π/4');
-    expect(matchPiFractionLabel(0.41)).toBeNull();
-
-    expect(buildAngleSectorPath(100, 100, 40, 0)).toBe('');
-    expect(buildAngleSectorPath(100, 100, 40, Math.PI / 6)).toContain('A 40 40');
-    expect(buildArcPath(100, 100, 40, -Math.PI / 4)).toContain('A 40 40');
-
-    expect(sampleArcsinCurve(60).every((p) => Number.isFinite(p.y))).toBe(true);
-    expect(sampleArctanCurve(-4, 4, 60).every((p) => Number.isFinite(p.y))).toBe(true);
+  test('the wall divides by the line of sight twice, and the circle divides its radius away', () => {
+    const [x, a] = [1.5, 2];
+    const sight = Math.hypot(a, x);
+    expect(carriedStep('wall', x, a, 0, 3).length).toBeCloseTo(a / sight, 10);
+    expect(carriedStep('wall', x, a, AT_RIM, 3).length).toBeCloseTo(a / sight / sight, 10);
+    expect(carriedStep('rim', x, a, 0, 3).length).toBeCloseTo(a / Math.sqrt(a * a - x * x), 10);
+    expect(carriedStep('rim', x, a, AT_RIM, 3).length).toBeCloseTo(barLength('rim', x, a), 10);
   });
 });

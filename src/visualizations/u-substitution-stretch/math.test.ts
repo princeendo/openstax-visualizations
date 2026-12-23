@@ -1,100 +1,73 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  USUB_PRESETS,
-  clampBoundsForPreset,
-  evaluateG,
-  evaluateGPrime,
-  evaluateUIntegrand,
-  evaluateUSub,
-  evaluateXIntegrand,
-  sampleUCurve,
-  sampleXCurve,
-  simpsonIntegrate,
-  type USubPresetId,
-} from './math';
+import { carry, EXAMPLES, front, hasPartner, rideFor, rideOf, strip, total } from './math';
 
-describe('u-substitution-stretch math', () => {
-  test('x-integral and transformed u-integral match identically across presets and bounds', () => {
-    const cases: Array<{ id: USubPresetId; a: number; b: number }> = [
-      { id: 'linear-sin', a: 0, b: Math.PI / 4 },
-      { id: 'linear-sin', a: -1.1, b: 0.7 },
-      { id: 'quad-gauss', a: -1.2, b: 0.6 },
-      { id: 'quad-gauss', a: -0.9, b: 0.9 },
-      { id: 'quad-gauss', a: 0.2, b: 1.5 },
-      { id: 'shift-sqrt', a: -1.9, b: 1.8 },
-      { id: 'shift-sqrt', a: -0.5, b: 2.2 },
-    ];
+const all = Object.values(EXAMPLES);
 
-    for (const c of cases) {
-      const res = evaluateUSub(c.id, c.a, c.b);
-      expect(res.difference).toBeLessThan(1e-12);
-      expect(res.xIntegral).toBeCloseTo(res.uIntegral, 10);
+describe('u-substitution strips', () => {
+  test('a strip keeps its area for the whole ride and stays between its threads', () => {
+    for (const ex of all) {
+      for (let k = ex.kMin; k < ex.kMax; k += 1) {
+        const s = strip(ex, k);
+        for (const t of [0, 0.3, 0.7, 1]) {
+          const parts = carry(ex, k, t);
+          expect(parts.reduce((sum, r) => sum + r.w * r.h, 0)).toBeCloseTo(Math.abs(s.area), 10);
+          if (s.u1 < s.u0) continue; // these threads cross
+          expect(parts[0].x).toBeCloseTo(s.x0 + (s.u0 - s.x0) * t, 10);
+          const last = parts[parts.length - 1];
+          const room = s.x1 + (s.u1 - s.x1) * t;
+          if (ex.id === 'single') expect(last.x + last.w).toBeLessThanOrEqual(room + 1e-9);
+          else expect(last.x + last.w).toBeCloseTo(room, 10);
+        }
+      }
     }
   });
 
-  test('analytical integrals agree with high-precision numerical Simpson integration', () => {
-    for (const preset of USUB_PRESETS) {
-      const res = evaluateUSub(preset.id, preset.defaultA, preset.defaultB);
-      const numX = simpsonIntegrate(
-        (x) => evaluateXIntegrand(preset.id, x) ?? 0,
-        preset.defaultA,
-        preset.defaultB,
-        300,
-      );
-      const numU = simpsonIntegrate(
-        (u) => evaluateUIntegrand(preset.id, u) ?? 0,
-        res.ua,
-        res.ub,
-        300,
-      );
-      expect(res.xIntegral).toBeCloseTo(numX, 6);
-      expect(res.uIntegral).toBeCloseTo(numU, 6);
+  test('in the fold the strips land one after another, and the path grows with them', () => {
+    const { fold, double } = EXAMPLES;
+    const [ka, kb] = [-8, 4];
+    for (let k = ka; k < kb; k += 1) {
+      expect(rideOf(fold, k, ka, kb, 0)).toBe(0);
+      expect(rideOf(fold, k, ka, kb, 1)).toBe(1);
+      expect(rideOf(fold, k, ka, kb, rideFor(fold, k, ka, kb, 0.4))).toBeCloseTo(0.4, 10);
+      const lands = rideFor(fold, k, ka, kb, 1);
+      expect(front(fold, ka, kb, lands)).toBeCloseTo(k + 1, 10);
+      if (k + 1 < kb) expect(rideOf(fold, k + 1, ka, kb, lands)).toBeLessThan(1);
+    }
+    expect(front(fold, ka, kb, 0)).toBe(ka);
+    expect(rideOf(double, 7, 0, 12, 0.3)).toBe(0.3);
+  });
+
+  test('strips add up to the integral of the drawn curve', () => {
+    for (const ex of all) {
+      const [ka, kb] = ex.id === 'fold' ? [-8, 4] : [0, 12];
+      let sum = 0;
+      let numeric = 0;
+      for (let k = ka; k < kb; k += 1) {
+        sum += strip(ex, k).area;
+        for (let i = 0; i < 100; i += 1) numeric += ex.y((k + (i + 0.5) / 100) * ex.dx) * (ex.dx / 100);
+      }
+      expect(sum).toBeCloseTo(total(ex, ka, kb), 10);
+      expect(numeric).toBeCloseTo(sum, 4);
     }
   });
 
-  test('u = 2x stretches domain width by 2x while scaling height by 1/2', () => {
-    const res = evaluateUSub('linear-sin', 0.1, 0.9);
-    expect(res.widthRatio).toBeCloseTo(2, 10);
-    const xVal = evaluateXIntegrand('linear-sin', 0.4)!;
-    const uVal = evaluateUIntegrand('linear-sin', evaluateG('linear-sin', 0.4))!;
-    expect(xVal / uVal).toBeCloseTo(evaluateGPrime('linear-sin', 0.4), 10);
+  test('the totals quoted in the text', () => {
+    const { double, single, fold } = EXAMPLES;
+    expect(total(double, 0, 12)).toBeCloseTo(2, 10);
+    expect(total(double, 0, 6)).toBeCloseTo(1, 10);
+    expect(total(single, 0, 12)).toBeCloseTo(1, 10);
+    expect(total(fold, -8, 0)).toBeCloseTo(-0.763, 3);
+    expect(total(fold, 0, 4)).toBeCloseTo(0.302, 3);
+    expect(total(fold, -8, 8)).toBeCloseTo(0, 12);
   });
 
-  test('u = x^2 detects bound reversal and symmetric odd cancellation', () => {
-    const reversed = evaluateUSub('quad-gauss', -1.2, 0.6);
-    expect(reversed.ua).toBeCloseTo(1.44, 10);
-    expect(reversed.ub).toBeCloseTo(0.36, 10);
-    expect(reversed.isReversed).toBe(true);
-    expect(reversed.uIntegral).toBeLessThan(0);
-
-    const symmetric = evaluateUSub('quad-gauss', -1.1, 1.1);
-    expect(symmetric.ua).toBeCloseTo(symmetric.ub, 10);
-    expect(symmetric.xIntegral).toBeCloseTo(0, 12);
-    expect(symmetric.uIntegral).toBeCloseTo(0, 12);
-  });
-
-  test('shift-sqrt respects domain boundary x >= -2 and u >= 0', () => {
-    expect(evaluateXIntegrand('shift-sqrt', -2.01)).toBeNull();
-    expect(evaluateXIntegrand('shift-sqrt', -2)).toBe(0);
-    expect(evaluateUIntegrand('shift-sqrt', -0.01)).toBeNull();
-    expect(evaluateUIntegrand('shift-sqrt', 0)).toBe(0);
-
-    const res = evaluateUSub('shift-sqrt', -1, 1.5);
-    expect(res.widthRatio).toBeCloseTo(1, 10);
-    expect(res.isReversed).toBe(false);
-  });
-
-  test('clamping and curve sampling produce valid finite ranges', () => {
-    const clamped = clampBoundsForPreset('shift-sqrt', -5, 10);
-    expect(clamped.a).toBe(-1.9);
-    expect(clamped.b).toBe(2.3);
-
-    const xPts = sampleXCurve('shift-sqrt', -2.3, 2.7, 50);
-    expect(xPts.length).toBe(51);
-    expect(Number.isNaN(xPts[0].y)).toBe(true);
-    expect(Number.isFinite(xPts[50].y)).toBe(true);
-
-    const uPts = sampleUCurve('linear-sin', -4, 4, 40);
-    expect(uPts.every((p) => Number.isFinite(p.y))).toBe(true);
+  test('strips at x and −x land on the same place with opposite signs', () => {
+    const { fold } = EXAMPLES;
+    const [left] = carry(fold, -4, 1);
+    const [right] = carry(fold, 3, 1);
+    for (const key of ['x', 'w', 'y', 'h'] as const) expect(left[key]).toBeCloseTo(right[key], 10);
+    expect(strip(fold, -4).area).toBeCloseTo(-strip(fold, 3).area, 12);
+    expect(hasPartner(fold, -4, -8, 4)).toBe(true);
+    expect(hasPartner(fold, -5, -8, 4)).toBe(false);
   });
 });

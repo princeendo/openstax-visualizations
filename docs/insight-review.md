@@ -167,3 +167,14 @@ Each chapter has its own color grammar and directions. Required changes per roun
 | `lhopitals-rule` | 3+1, 1+1, 0+1, 0+1, 0+0, 0+0 | complete |
 | `newtons-method` | 3+3, 0+3, 0+0, 1+0, 0+1, 0+0, 0+1, 0+1, 0+0, 0+0 | complete |
 | `antiderivatives-family` | 3+5, 0+2, 0+0, 0+0 | complete |
+
+### [Calculus Volume 1, Chapter 5: Integration](insight-review/v1-ch5.md)
+
+| Exhibit | Rounds | Result |
+| --- | --- | --- |
+| `definite-integral-signed` | 3+2, 0+0, 0+0 | complete |
+| `ftc-accumulation` | 4+1, 0+1, 0+0, 0+0 | complete |
+| `net-change-theorem` | 2+4, 1+1, 0+0, 0+0 | complete |
+| `u-substitution-stretch` | 3+2, 0+0, 0+0 | complete |
+| `exp-log-integrals` | 4+3, 1+1, 0+0, 0+0 | complete |
+| `inverse-trig-integrals` | 4+5, 0+0, 0+0 | complete |
