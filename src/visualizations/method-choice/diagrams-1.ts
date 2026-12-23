@@ -424,7 +424,7 @@ function newton(fresh: boolean): Draw {
     const f = (t: number) => t * t - 2;
     const tangent = (t: number) => f(x) + 2 * x * (t - x);
     return {
-      label: fresh ? 'At x = 0 the horizontal tangent never meets the x-axis.' : 'The next estimate is read where the tangent crosses the horizontal axis.',
+      label: selected === undefined ? 'The curve y = x² − 2 and its tangent at the current estimate.' : fresh ? 'At x = 0 the horizontal tangent never meets the x-axis.' : 'The next estimate is read where the tangent crosses the horizontal axis.',
       bounds: [-.75, 2.85, -6.9, 5.5], axes: xy,
       marks: [graph(f, -.7, 2.65), graph(tangent, -.6, 2.65, 'tangent'), dots([[x, f(x)]]),
         ...(selected === undefined ? [] : fresh && x === 0 ? [] : [dots(!fresh && selected === 1 ? [[0, -6]] : [[x - f(x) / (2 * x), 0]], 'tangent')])],

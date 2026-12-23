@@ -165,5 +165,5 @@ Each chapter has its own color grammar and directions. Required changes per roun
 | `limits-infinity-asymptotes` | 3+2, 1+0, 0+0, 0+0 | complete |
 | `applied-optimization` | 3+1, 0+0, 0+0 | complete |
 | `lhopitals-rule` | 3+1, 1+1, 0+1, 0+1, 0+0, 0+0 | complete |
-| `newtons-method` | 3+3, 0+3, 0+0, 1+0, 0+1, 0+0, 0+1, 0+1, 0+0 | not converged after 9 rounds |
+| `newtons-method` | 3+3, 0+3, 0+0, 1+0, 0+1, 0+0, 0+1, 0+1, 0+0, 0+0 | complete |
 | `antiderivatives-family` | 3+5, 0+2, 0+0, 0+0 | complete |
