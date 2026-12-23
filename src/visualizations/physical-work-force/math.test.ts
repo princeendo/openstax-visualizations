@@ -1,59 +1,54 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  TANK_HEIGHT,
-  TANK_TOP_RADIUS,
-  WATER_SPECIFIC_WEIGHT_KN,
-  computePumpSummary,
-  computeSpringSummary,
-  evaluatePumpWorkDensity,
-} from './math';
+import { REACH, WATER, amount, asOne, cut, halfWidth, rateAt, sizeAt, total, type Job } from './math';
+
+const sumOf = (job: Job, s: number, thickness: number, f: typeof total) =>
+  cut(s, thickness).reduce((sum, { from, to }) => sum + f(job, from, to), 0);
 
 describe('physical-work-force math', () => {
-  test('Hooke law work scales quadratically: doubling stretch quadruples work', () => {
-    const w2 = computeSpringSummary(6, 2.0);
-    const w4 = computeSpringSummary(6, 4.0);
-    expect(w2.force).toBe(12);
-    expect(w2.work).toBe(12);
-    expect(w4.force).toBe(24);
-    expect(w4.work).toBe(48);
-    expect(w4.work / w2.work).toBeCloseTo(4, 10);
-    expect(w4.halfStretchWork).toBeCloseTo(w2.work, 10);
+  test('equal steps of the spring cost 1, 3, 5 parts, and one box is twice the work', () => {
+    expect(cut(3, 1).map(({ from, to }) => total('spring', from, to))).toEqual([3, 9, 15]);
+    expect(total('spring', 1.5, 3)).toBeCloseTo(20.25, 10);
+    expect(asOne('spring', 0, 3)).toBe(54);
   });
 
-  test('full cylinder pumping work matches weight * centroid lift and bottom slices cost more', () => {
-    const cyl = computePumpSummary('cylinder', TANK_HEIGHT, 1.0);
-    const expectedVol = Math.PI * TANK_TOP_RADIUS * TANK_TOP_RADIUS * TANK_HEIGHT;
-    const expectedWork = WATER_SPECIFIC_WEIGHT_KN * expectedVol * (TANK_HEIGHT / 2);
-    expect(cyl.waterVolumeM3).toBeCloseTo(expectedVol, 8);
-    expect(cyl.totalWorkKj).toBeCloseTo(expectedWork, 8);
-
-    const lowSlice = evaluatePumpWorkDensity('cylinder', 0.5);
-    const highSlice = evaluatePumpWorkDensity('cylinder', 3.5);
-    expect(lowSlice).toBeGreaterThan(highSlice * 5);
-  });
-
-  test('full cone pumping work equals 1/6 of cylinder and matches numerical Riemann sum', () => {
-    const cyl = computePumpSummary('cylinder', TANK_HEIGHT, 2.0);
-    const cone = computePumpSummary('cone', TANK_HEIGHT, 2.0);
-    expect(cone.totalWorkKj).toBeCloseTo(cyl.totalWorkKj / 6, 8);
-
-    // Verify against midpoint Riemann sum over [0, 3.2]
-    const H = 3.2;
-    const conePartial = computePumpSummary('cone', H, 1.5);
-    const n = 500;
-    const dy = H / n;
-    let riemann = 0;
-    for (let i = 0; i < n; i += 1) {
-      const yMid = (i + 0.5) * dy;
-      riemann += evaluatePumpWorkDensity('cone', yMid) * dy;
+  test('sizes match the drawn shapes', () => {
+    for (const s of [0, 1, 2.5, 4]) {
+      for (const job of ['cylinder', 'coneDown', 'coneUp'] as const) expect(sizeAt(job, s)).toBeCloseTo(WATER * Math.PI * halfWidth(job, s) ** 2, 9);
+      for (const job of ['gateDown', 'gateUp'] as const) expect(sizeAt(job, s)).toBeCloseTo(WATER * 2 * halfWidth(job, s), 9);
     }
-    expect(conePartial.totalWorkKj).toBeCloseTo(riemann, 4);
   });
 
-  test('conical tank slice work density peaks at y = 2/3 * H_tank', () => {
-    const yPeak = (2 / 3) * TANK_HEIGHT;
-    const peakVal = evaluatePumpWorkDensity('cone', yPeak);
-    expect(peakVal).toBeGreaterThan(evaluatePumpWorkDensity('cone', yPeak - 0.3));
-    expect(peakVal).toBeGreaterThan(evaluatePumpWorkDensity('cone', yPeak + 0.3));
+  test('average lift is 2 m, 1 m and 3 m, and the cones cost 1/6 and 1/2 of the cylinder', () => {
+    const work = (job: Job) => total(job, 0, REACH);
+    expect(work('cylinder')).toBeCloseTo(554.18, 2);
+    expect(work('coneDown')).toBeCloseTo(work('cylinder') / 6, 9);
+    expect(work('coneUp')).toBeCloseTo(work('cylinder') / 2, 9);
+    expect((['cylinder', 'coneDown', 'coneUp'] as const).map((job) => Number((work(job) / amount(job, 0, REACH)).toFixed(9)))).toEqual([2, 1, 3]);
+  });
+
+  test('with the point down, the curves turn back at 4/3 m (cone) and 2 m (gate)', () => {
+    for (const [job, turn] of [['coneDown', REACH / 3], ['gateDown', REACH / 2]] as const) {
+      expect(rateAt(job, turn)).toBeGreaterThan(rateAt(job, turn - 0.05));
+      expect(rateAt(job, turn)).toBeGreaterThan(rateAt(job, turn + 0.05));
+    }
+  });
+
+  test('gate forces, and the usual mistake', () => {
+    expect(total('gateDown', 0, REACH)).toBeCloseTo(78.4, 9);
+    expect(total('gateUp', 0, REACH)).toBeCloseTo(156.8, 9);
+    expect(asOne('gateDown', 0, REACH)).toBeCloseTo(235.2, 9);
+  });
+
+  test('pieces cover the job once, and thin boxes close on the true total', () => {
+    expect(cut(0, 1)).toEqual([]);
+    expect(cut(4, 0.1)).toHaveLength(40);
+    expect(cut(2, 1.5)).toEqual([{ from: 0, to: 1.5 }, { from: 1.5, to: 2 }]);
+    for (const job of ['spring', 'cylinder', 'coneDown', 'coneUp', 'gateDown', 'gateUp'] as const) {
+      const exact = total(job, 0, 3.3);
+      expect(sumOf(job, 3.3, 0.5, total)).toBeCloseTo(exact, 9);
+      expect(cut(3.3, 0.001).reduce((sum, { from, to }) => sum + rateAt(job, (from + to) / 2) * (to - from), 0)).toBeCloseTo(exact, 3);
+      expect(sumOf(job, 3.3, 1, asOne)).toBeGreaterThan(sumOf(job, 3.3, 0.5, asOne));
+      expect(sumOf(job, 3.3, 0.5, asOne)).toBeGreaterThan(exact);
+    }
   });
 });

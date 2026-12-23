@@ -1,77 +1,53 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  computeMomentSummary,
-  evaluateMomentHeight,
-  getMomentPreset,
-} from './math';
+import { SHAPES, balancePoint, rateRange, sides } from './math';
+
+const { triangle, halfDisk, lobe } = SHAPES;
 
 describe('moments-center-of-mass math', () => {
-  test('right triangle centroid is at (4/3, 0.8) and balances with unequal left/right area', () => {
-    const tri = computeMomentSummary('right-triangle', 4 / 3);
-    expect(tri.xBar).toBeCloseTo(4 / 3, 8);
-    expect(tri.yBar).toBeCloseTo(0.8, 8);
-    expect(tri.isBalanced).toBe(true);
-    expect(tri.tiltDegrees).toBe(0);
-    // Left 1/3 of a right triangle holds 5/9 of its area, right 2/3 holds 4/9!
-    expect(tri.leftMass).toBeGreaterThan(tri.rightMass);
-    expect(tri.leftMass / tri.mass).toBeCloseTo(5 / 9, 4);
+  test('balance points match the exact centroids', () => {
+    expect(balancePoint(triangle, 'x')).toBeCloseTo(4 / 3, 5);
+    expect(balancePoint(triangle, 'y')).toBeCloseTo(0.8, 5);
+    expect(balancePoint(halfDisk, 'x')).toBeCloseTo(0, 5);
+    expect(balancePoint(halfDisk, 'y')).toBeCloseTo(8 / (3 * Math.PI), 4);
+    expect(balancePoint(lobe, 'x')).toBeCloseTo(1.5, 5);
+    expect(balancePoint(lobe, 'y')).toBeCloseTo(25 / 28, 5);
   });
 
-  test('semicircle centroid is at (0, 8/(3*pi))', () => {
-    const semi = computeMomentSummary('semicircle', 0);
-    expect(semi.mass).toBeCloseTo(2 * Math.PI, 8);
-    expect(semi.xBar).toBeCloseTo(0, 8);
-    expect(semi.yBar).toBeCloseTo(8 / (3 * Math.PI), 8);
-    expect(semi.isBalanced).toBe(true);
+  test('at the balance point the moments are equal and the weights are 5/9 and 4/9', () => {
+    const s = sides(triangle, 'x', 4 / 3);
+    expect(s.leftMoment).toBeCloseTo(s.rightMoment, 5);
+    expect(s.leftWeight).toBeCloseTo((4.8 * 5) / 9, 2);
+    expect(s.rightWeight).toBeCloseTo((4.8 * 4) / 9, 2);
   });
 
-  test('skewed lobe pulls xBar past geometric midpoint 1.25 to 1.50', () => {
-    const meta = getMomentPreset('skew-lobe');
-    const atMid = computeMomentSummary('skew-lobe', meta.geometricMidpoint);
-    expect(atMid.xBar).toBeCloseTo(1.5, 8);
-    expect(atMid.yBar).toBeCloseTo(25 / 28, 8);
-    expect(atMid.isBalanced).toBe(false);
-    expect(atMid.torque).toBeGreaterThan(0);
-    expect(atMid.tiltDegrees).toBeGreaterThan(0);
+  test('the usual guesses fall to opposite sides', () => {
+    const middle = sides(triangle, 'x', 2);
+    expect(middle.leftMoment).toBeCloseTo(4, 4);
+    expect(middle.rightMoment).toBeCloseTo(0.8, 4);
+    const half = sides(triangle, 'x', 4 - 2 * Math.SQRT2);
+    expect(half.leftWeight).toBeCloseTo(half.rightWeight, 2);
+    expect(half.rightMoment).toBeGreaterThan(half.leftMoment);
   });
 
-  test('closed-form moments match numerical Riemann slices across all presets', () => {
-    for (const id of [
-      'right-triangle',
-      'semicircle',
-      'asymmetric-arch',
-      'skew-lobe',
-    ] as const) {
-      const meta = getMomentPreset(id);
-      const summary = computeMomentSummary(id, meta.defaultFulcrum);
-      const n = 600;
-      const dx = (meta.b - meta.a) / n;
-      let numM = 0;
-      let numMy = 0;
-      let numMx = 0;
-      for (let i = 0; i < n; i += 1) {
-        const x = meta.a + (i + 0.5) * dx;
-        const y = evaluateMomentHeight(id, x);
-        numM += y * dx;
-        numMy += x * y * dx;
-        numMx += 0.5 * y * y * dx;
+  test('net moment is weight times the distance to the balance point, in both directions', () => {
+    for (const shape of [triangle, halfDisk, lobe]) {
+      for (const view of ['x', 'y'] as const) {
+        const s = sides(shape, view, 1);
+        const weight = s.leftWeight + s.rightWeight;
+        expect(s.rightMoment - s.leftMoment).toBeCloseTo(weight * (balancePoint(shape, view) - 1), 5);
       }
-      expect(summary.mass).toBeCloseTo(numM, 3);
-      expect(summary.momentY).toBeCloseTo(numMy, 3);
-      expect(summary.momentX).toBeCloseTo(numMx, 3);
     }
   });
 
-  test('torque reverses sign across xBar and snaps within tolerance', () => {
-    const leftOfCom = computeMomentSummary('asymmetric-arch', 0.2);
-    const rightOfCom = computeMomentSummary('asymmetric-arch', 1.3);
-    const snapped = computeMomentSummary('asymmetric-arch', 0.77);
+  test('from 0 nothing is on the left, and the right moment is the integral in the formula', () => {
+    expect(sides(triangle, 'x', 0).leftMoment).toBe(0);
+    expect(sides(triangle, 'x', 0).rightMoment).toBeCloseTo(6.4, 5);
+    expect(sides(triangle, 'y', 0).rightMoment).toBeCloseTo(3.84, 5);
+  });
 
-    expect(leftOfCom.torque).toBeGreaterThan(0);
-    expect(leftOfCom.tiltDegrees).toBeGreaterThan(0);
-    expect(rightOfCom.torque).toBeLessThan(0);
-    expect(rightOfCom.tiltDegrees).toBeLessThan(0);
-    expect(snapped.isBalanced).toBe(true);
-    expect(snapped.tiltDegrees).toBe(0);
+  test('the graph range covers both ends of the rail', () => {
+    const [low, high] = rateRange(triangle, 'x');
+    expect(low).toBeCloseTo(-6, 6);
+    expect(high).toBeCloseTo(2.4, 6);
   });
 });

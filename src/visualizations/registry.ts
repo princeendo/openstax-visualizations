@@ -254,72 +254,72 @@ export const VISUALIZATION_REGISTRY: Record<string, VisualizationMeta> = {
   },
   'areas-between-curves': {
     id: 'areas-between-curves',
-    title: 'Areas Between Intersecting Curves',
+    title: 'Let the Strips Fall',
     subtitle:
-      'Drag bounds a and b across crossing curves and slide a representative vertical slice (y_top − y_bot)·dx to see why crossings split the integral.',
+      'Cut the region between two curves into strips and let them fall to a level floor. They make one area under one graph.',
     component: lazy(() => import('./areas-between-curves')),
   },
   'volumes-slicing-disks': {
     id: 'volumes-slicing-disks',
-    title: 'Volumes by Slicing: Disks, Washers & Cross-Sections',
+    title: 'Volumes by Slicing: The Area Under a Graph of Areas',
     subtitle:
-      'Scrub the slice position x along a solid of revolution to pull out a single 2.5D disk, washer, or square cross-section.',
+      'Cut a solid into slabs. Under each slab stands a bar as high as the area of its face, so the area of the bars is the volume.',
     component: lazy(() => import('./volumes-slicing-disks')),
   },
   'cylindrical-shells': {
     id: 'cylindrical-shells',
-    title: 'Cylindrical Shells: Unroll a Shell!',
+    title: 'Cylindrical Shells: Each Strip Makes a Trip',
     subtitle:
-      'Slide radius x and peel open a cylindrical shell 0% → 100% into a flat rectangular slab of volume 2πx · f(x) · dx.',
+      'Turn an upright strip about the axis and unroll the wall it leaves. Find out how much each strip adds to the solid, and which one adds the most.',
     component: lazy(() => import('./cylindrical-shells')),
   },
   'arc-length-polygonal': {
     id: 'arc-length-polygonal',
-    title: 'Arc Length Polygonal Unbender',
+    title: 'Arc Length: Curve above Each Unit of Floor',
     subtitle:
-      'Increase segment count n from 2 to 40 to watch straight chords hug the curve—and unbend total length onto a straight comparison ruler.',
+      'Take one unit step along a curve and swing it upright. It becomes a height on a second graph, and the area there is the length of the curve.',
     component: lazy(() => import('./arc-length-polygonal')),
   },
   'surface-area-frustums': {
     id: 'surface-area-frustums',
-    title: 'Surface Area of Revolution: Frustum Bands',
+    title: 'Surface Area: Unroll the Bands',
     subtitle:
-      "Compare tapered conical frustums (slant factor √(1 + f'²)) against flat cylinder rings to see why slant width matters even as n → ∞.",
+      'Peel the painted bands off a cone and a ball, and lay them flat to see how wide each one really is.',
     component: lazy(() => import('./surface-area-frustums')),
   },
   'physical-work-force': {
     id: 'physical-work-force',
-    title: 'Work & Variable Force: Springs and Pumping',
+    title: 'Work and Force: Cut Until Nothing Changes',
     subtitle:
-      "Stretch a Hooke's Law spring or slice a water tank / hanging chain to feel why work is the integral of variable force or slice lift.",
+      'Stretch a spring, empty a tank and hold back water. Cut each job into thinner pieces, multiply once for each piece, and watch the sum close on the true total.',
     component: lazy(() => import('./physical-work-force')),
   },
   'moments-center-of-mass': {
     id: 'moments-center-of-mass',
-    title: 'Center of Mass & Balance Fulcrum',
+    title: 'Moments & the Balance Point',
     subtitle:
-      'Slide the triangular fulcrum beneath a 2D lamina until left and right torques cancel and the balance beam snaps level.',
+      'Balance a plate on a fulcrum. Each strip turns the plate by its weight times its arm. Find the point where the turning stops.',
     component: lazy(() => import('./moments-center-of-mass')),
   },
   'log-integral-definition': {
     id: 'log-integral-definition',
-    title: 'Area Proof of ln(ab) = ln a + ln b',
+    title: 'Pour Area Under 1/t to Find eᴬ',
     subtitle:
-      'Drag a and b on 1/t and watch the shaded region on [a, ab] stretch horizontally by a while squishing vertically by 1/a—preserving exact area ln b.',
+      'Choose an area under 1/t, starting at 1, and find where its right wall must stand. If you pour the same area again, how far does the wall move?',
     component: lazy(() => import('./log-integral-definition')),
   },
   'exponential-growth-decay': {
     id: 'exponential-growth-decay',
-    title: 'Exponential Growth, Half-Life & Newton Cooling',
+    title: 'Exponential Growth, Decay and Cooling',
     subtitle:
-      'Adjust rate k and ambient temperature Tₐ to see equal time steps multiply by equal factors—giving constant doubling time or half-life.',
+      'Measure the gap between a curve and its floor. Equal steps in time multiply the gap by equal factors, wherever you start.',
     component: lazy(() => import('./exponential-growth-decay')),
   },
   'hyperbolic-functions': {
     id: 'hyperbolic-functions',
-    title: 'Hyperbolic Functions & The Unit Hyperbola',
+    title: 'Halfway Between eᵗ and e⁻ᵗ',
     subtitle:
-      'Slide parameter t along x² − y² = 1 to sweep a hyperbolic sector of area t/2—and peel cosh(t) into its hanging catenary components.',
+      'Slide a rod between two exponential curves. Its middle draws cosh and half of its length draws sinh. Then find the same two lengths on a hyperbola, and test the shape of a hanging chain.',
     component: lazy(() => import('./hyperbolic-functions')),
   },
   'integration-by-parts': {

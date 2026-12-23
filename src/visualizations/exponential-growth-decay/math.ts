@@ -1,200 +1,44 @@
-import { clamp, type ViewportBounds } from '../shared/plot';
+import { clamp } from '../shared/plot';
 
-export type ExpGrowthMode = 'growth-decay' | 'cooling';
+/** The window: 50 minutes across, 0 to 100 up. */
+export const END = 50;
+export const TOP = 100;
+export const PERIOD: [number, number] = [4, 25];
 
-export interface Point2D {
-  x: number;
-  y: number;
-}
-
-export interface StepJump {
-  stepIndex: number;
-  tStart: number;
-  tEnd: number;
-  yStart: number;
-  yEnd: number;
-  factor: number;
-}
-
-export interface CoolingEval {
-  t: number;
-  temp: number;
-  ambient: number;
+/** A curve above (or below) a floor. The gap is multiplied by 2 or by 1/2 in every period. */
+export interface Model {
+  floor: number;
+  /** The gap at t = 0. It is negative when the curve starts below the floor. */
   gap: number;
-  rate: number;
-  timeConstant: number;
-  halfGapTime: number;
+  /** The doubling time or the half-life, in minutes. */
+  period: number;
+  growth: boolean;
 }
 
-export const K_MIN = -0.8;
-export const K_MAX = 0.8;
-export const K_MIN_ABS = 0.05;
-export const Y0_MIN = 0.5;
-export const Y0_MAX = 4.0;
+export const rate = (period: number) => Math.LN2 / period;
+export const gapAt = ({ gap, period, growth }: Model, t: number) => gap * 2 ** ((growth ? t : -t) / period);
+export const valueAt = (model: Model, t: number) => model.floor + gapAt(model, t);
+export const slopeAt = (model: Model, t: number) => (model.growth ? 1 : -1) * rate(model.period) * gapAt(model, t);
+/** Where the tangent at t meets the floor: 1/k later for decay, 1/k earlier for growth. */
+export const footAt = ({ period, growth }: Model, t: number) => t + (growth ? -1 : 1) / rate(period);
 
-export const T0_MIN = 0;
-export const T0_MAX = 100;
-export const TA_MIN = 5;
-export const TA_MAX = 85;
-export const COOLING_K_MIN = 0.08;
-export const COOLING_K_MAX = 0.8;
-export const PROBE_T_MIN = 0.4;
-export const PROBE_T_MAX = 9.0;
-
-export const GROWTH_VIEWPORT: ViewportBounds = {
-  xMin: -0.75,
-  xMax: 10.2,
-  yMin: -0.65,
-  yMax: 8.6,
-};
-
-export const COOLING_VIEWPORT: ViewportBounds = {
-  xMin: -0.75,
-  xMax: 10.2,
-  yMin: -6,
-  yMax: 106,
-};
-
-/**
- * Clamps k into [-0.8, 0.8] while excluding the dead zone (-0.05, 0.05).
- */
-export function sanitizeRateK(k: number, prevK?: number): number {
-  const clamped = clamp(k, K_MIN, K_MAX);
-  if (Math.abs(clamped) >= K_MIN_ABS) return clamped;
-  if (prevK !== undefined) {
-    if (prevK >= K_MIN_ABS && clamped < prevK) return -K_MIN_ABS;
-    if (prevK <= -K_MIN_ABS && clamped > prevK) return K_MIN_ABS;
-    return prevK < 0 ? -K_MIN_ABS : K_MIN_ABS;
-  }
-  return clamped < 0 ? -K_MIN_ABS : K_MIN_ABS;
+/** The times p, p + T, p + 2T, … that are inside the window. */
+export function stairTimes(model: Model, p: number): number[] {
+  const times: number[] = [];
+  for (let t = p; t <= END + 1e-9 && valueAt(model, t) <= TOP + 1e-9; t += model.period) times.push(t);
+  return times;
 }
 
-/**
- * Returns the constant doubling time (k > 0) or half-life (k < 0): ln(2) / |k|.
- */
-export function computePeriodT(k: number): number {
-  const safeK = sanitizeRateK(k);
-  return Math.LN2 / Math.abs(safeK);
+/** The latest start that leaves one whole step inside the window. */
+export function lastStart({ gap, period, growth }: Model): number {
+  const last = growth ? Math.min(END, period * Math.log2(TOP / gap)) : END;
+  return Math.max(0, Math.floor((last - period) * 2 + 1e-9) / 2);
 }
 
-/**
- * Evaluates y(t) = y0 * e^(kt) and its derivative dy/dt = k * y(t).
- */
-export function evaluateGrowthDecay(
-  y0: number,
-  k: number,
-  t: number,
-): { y: number; dyDt: number } {
-  const safeY0 = clamp(y0, Y0_MIN, Y0_MAX);
-  const safeK = sanitizeRateK(k);
-  const y = safeY0 * Math.exp(safeK * t);
-  return { y, dyDt: safeK * y };
-}
+/** The floor can move only as far as the whole curve stays inside the window. */
+export const floorRange = (gap: number): [number, number] => [Math.max(0, -gap), Math.min(TOP, TOP - gap)];
 
-/**
- * Computes evenly spaced doubling / half-life vertical markers and staircase jumps.
- */
-export function buildStepJumps(
-  y0: number,
-  k: number,
-  tMax: number,
-  yMax: number,
-): { period: number; markers: Array<{ t: number; y: number }>; jumps: StepJump[] } {
-  const safeY0 = clamp(y0, Y0_MIN, Y0_MAX);
-  const safeK = sanitizeRateK(k);
-  const period = computePeriodT(safeK);
-  const factor = safeK > 0 ? 2 : 0.5;
+export const settleStart = (model: Model, p: number) => clamp(Math.round(p * 2) / 2, 0, lastStart(model));
 
-  const markers: Array<{ t: number; y: number }> = [];
-  const jumps: StepJump[] = [];
-
-  for (let m = 0; m <= 18; m += 1) {
-    const t = m * period;
-    if (t > tMax + 1e-6) break;
-    const y = safeY0 * Math.exp(safeK * t);
-    if (y <= yMax * 1.15) {
-      markers.push({ t, y });
-    }
-    if (m > 0) {
-      const tPrev = (m - 1) * period;
-      const yPrev = safeY0 * Math.exp(safeK * tPrev);
-      if (yPrev <= yMax * 1.05 && y <= yMax * 1.15) {
-        jumps.push({
-          stepIndex: m - 1,
-          tStart: tPrev,
-          tEnd: t,
-          yStart: yPrev,
-          yEnd: y,
-          factor,
-        });
-      }
-    }
-  }
-
-  return { period, markers, jumps };
-}
-
-/**
- * Samples y(t) = y0 * e^(kt) across [tMin, tMax].
- */
-export function sampleGrowthDecayCurve(
-  y0: number,
-  k: number,
-  tMin = 0,
-  tMax = 10,
-  steps = 220,
-): Point2D[] {
-  const count = Math.max(2, steps);
-  const pts: Point2D[] = [];
-  for (let i = 0; i <= count; i += 1) {
-    const t = tMin + (i / count) * (tMax - tMin);
-    pts.push({ x: t, y: evaluateGrowthDecay(y0, k, t).y });
-  }
-  return pts;
-}
-
-/**
- * Evaluates Newton's Law of Cooling: T(t) = Ta + (T0 - Ta) * e^(-kt).
- */
-export function evaluateCooling(
-  T0: number,
-  Ta: number,
-  k: number,
-  t: number,
-): CoolingEval {
-  const safeT0 = clamp(T0, T0_MIN, T0_MAX);
-  const safeTa = clamp(Ta, TA_MIN, TA_MAX);
-  const safeK = clamp(k, COOLING_K_MIN, COOLING_K_MAX);
-  const temp = safeTa + (safeT0 - safeTa) * Math.exp(-safeK * t);
-  const gap = temp - safeTa;
-  const rate = -safeK * gap;
-  return {
-    t,
-    temp,
-    ambient: safeTa,
-    gap,
-    rate,
-    timeConstant: 1 / safeK,
-    halfGapTime: Math.LN2 / safeK,
-  };
-}
-
-/**
- * Samples T(t) = Ta + (T0 - Ta) * e^(-kt) across [tMin, tMax].
- */
-export function sampleCoolingCurve(
-  T0: number,
-  Ta: number,
-  k: number,
-  tMin = 0,
-  tMax = 10,
-  steps = 220,
-): Point2D[] {
-  const count = Math.max(2, steps);
-  const pts: Point2D[] = [];
-  for (let i = 0; i <= count; i += 1) {
-    const t = tMin + (i / count) * (tMax - tMin);
-    pts.push({ x: t, y: evaluateCooling(T0, Ta, k, t).temp });
-  }
-  return pts;
-}
+/** Move a label at y away from another one until they are `space` apart. */
+export const dodge = (y: number, other: number, space: number) => (Math.abs(y - other) >= space ? y : other + (y >= other ? space : -space));

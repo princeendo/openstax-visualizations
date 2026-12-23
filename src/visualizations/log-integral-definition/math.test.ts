@@ -1,68 +1,52 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  LOG_A_MAX,
-  LOG_A_MIN,
-  LOG_B_MAX,
-  LOG_B_MIN,
-  buildUnderCurvePolygon,
-  evaluateLogRegions,
-  integrateReciprocalMidpoint,
-  reciprocal,
-  sampleReciprocalCurve,
-} from './math';
+import { SCENES, STRIPS, levelOfWall, nextLevel, strips, wallPower } from './math';
 
-describe('log-integral-definition math', () => {
-  test('reciprocal evaluates 1/t for positive t and returns NaN for t <= 0', () => {
-    expect(reciprocal(1)).toBe(1);
-    expect(reciprocal(2.5)).toBeCloseTo(0.4, 8);
-    expect(Number.isNaN(reciprocal(0))).toBe(true);
-    expect(Number.isNaN(reciprocal(-1.5))).toBe(true);
+const areaOf = (list: ReturnType<typeof strips>) => list.reduce((sum, s) => sum + Math.log(s.to / s.from), 0);
+
+describe('pouring area under 1/t', () => {
+  test('the strips hold exactly the poured area, on both sides of 1', () => {
+    for (const [base, n] of [[Math.E, 2], [Math.E, 1.3], [Math.E, -2], [Math.E, -0.4], [2, 2.5]]) {
+      const list = strips(base, n);
+      expect(areaOf(list)).toBeCloseTo(Math.abs(n) * Math.log(base), 10);
+      expect(Math.min(...list.map((s) => s.from))).toBeCloseTo(Math.min(1, base ** n), 10);
+    }
+    expect(strips(2, 0)).toEqual([]);
   });
 
-  test('evaluateLogRegions satisfies ln(ab) = ln(a) + ln(b) and exact stretch/squish factors', () => {
-    const res = evaluateLogRegions(2.2, 1.7);
-    expect(res.ab).toBeCloseTo(3.74, 8);
-    expect(res.lnAB).toBeCloseTo(res.lnA + res.lnB, 10);
-    expect(res.widthAAB).toBeCloseTo(res.a * res.width1B, 10);
-    expect(res.heightAtA).toBeCloseTo(res.heightMultiplier * res.heightAt1, 10);
-    expect(res.heightAtAB).toBeCloseTo(res.heightMultiplier * res.heightAtB, 10);
-    expect(res.widthMultiplier * res.heightMultiplier).toBeCloseTo(1, 10);
+  test('a strip of the next tile is base times as wide and has the same area', () => {
+    const list = strips(Math.E, 2);
+    expect(list.length).toBe(2 * STRIPS);
+    const [first, second] = [list[1], list[1 + STRIPS]];
+    expect(second.to - second.from).toBeCloseTo(Math.E * (first.to - first.from), 10);
+    expect(Math.log(second.to / second.from)).toBeCloseTo(Math.log(first.to / first.from), 10);
   });
 
-  test('evaluateLogRegions clamps out-of-range inputs', () => {
-    const low = evaluateLogRegions(0.2, 0.4);
-    expect(low.a).toBe(LOG_A_MIN);
-    expect(low.b).toBe(LOG_B_MIN);
-
-    const high = evaluateLogRegions(9.0, 5.0);
-    expect(high.a).toBe(LOG_A_MAX);
-    expect(high.b).toBe(LOG_B_MAX);
+  test('the button stops on whole steps and does not leave the range', () => {
+    expect(nextLevel(SCENES.one, 0.4)).toBe(1);
+    expect(nextLevel(SCENES.one, 1)).toBe(2);
+    expect(nextLevel(SCENES.left, -1)).toBe(-2);
+    expect(nextLevel(SCENES.two, 2)).toBe(2.5);
+    expect(nextLevel(SCENES.little, Math.LN2)).toBeCloseTo(Math.LN2 + 0.1, 10);
+    expect(nextLevel(SCENES.little, 1.95)).toBe(1.95);
+    expect(nextLevel(SCENES.one, 2)).toBe(2);
   });
 
-  test('numerical area on [a, ab] equals numerical area on [1, b] and equals ln(b)', () => {
-    const a = 2.4;
-    const b = 1.85;
-    const area1B = integrateReciprocalMidpoint(1, b, 1000);
-    const areaAAB = integrateReciprocalMidpoint(a, a * b, 1000);
-    expect(area1B).toBeCloseTo(Math.log(b), 5);
-    expect(areaAAB).toBeCloseTo(Math.log(b), 5);
-    expect(areaAAB).toBeCloseTo(area1B, 5);
+  test('a dragged wall catches on tiles and never leaves the range', () => {
+    expect(levelOfWall(SCENES.one, 2.75, 0.1)).toBe(1);
+    expect(levelOfWall(SCENES.little, 4.01, 0)).toBeCloseTo(Math.log(4), 10);
+    expect(levelOfWall(SCENES.left, -3, 0.01)).toBe(-2.1);
+    expect(levelOfWall(SCENES.left, 2, 0.01)).toBe(0);
   });
 
-  test('buildUnderCurvePolygon closes cleanly at y = 0 endpoints', () => {
-    const poly = buildUnderCurvePolygon(1.5, 3.0, 20);
-    expect(poly.length).toBe(23);
-    expect(poly[0]).toEqual({ x: 1.5, y: 0 });
-    expect(poly[1]).toEqual({ x: 1.5, y: 1 / 1.5 });
-    expect(poly[poly.length - 1]).toEqual({ x: 3.0, y: 0 });
-  });
-
-  test('sampleReciprocalCurve stays strictly positive and decreasing', () => {
-    const pts = sampleReciprocalCurve(0.1, 6.0, 60);
-    expect(pts[0].x).toBeGreaterThanOrEqual(0.38);
-    for (let i = 1; i < pts.length; i += 1) {
-      expect(pts[i].y).toBeLessThan(pts[i - 1].y);
-      expect(pts[i].y).toBeGreaterThan(0);
+  test('the shown power gives the shown wall, wherever the wall is dragged', () => {
+    expect(wallPower(Math.E, Math.log(3))).toEqual({ power: '1.099', wall: '3.00' });
+    expect(wallPower(2, 2.5)).toEqual({ power: '2.5', wall: '5.657' });
+    expect(wallPower(Math.E, -Math.LN2)).toEqual({ power: '-0.693', wall: '0.500' });
+    for (const scene of Object.values(SCENES)) {
+      for (let t = 0.01; t < scene.x; t += 0.01) {
+        const { power, wall } = wallPower(scene.base, levelOfWall(scene, t, 0));
+        expect((scene.base ** Number(power)).toFixed(wall.split('.')[1].length)).toBe(wall);
+      }
     }
   });
 });

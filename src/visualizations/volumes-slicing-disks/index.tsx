@@ -1,968 +1,592 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { MathTex } from '../../components/MathTex';
-import { clamp, formatNum } from '../shared/plot';
+import { buildTicks, clamp, formatNum } from '../shared/plot';
 import {
-  SLICE_PRESETS,
-  buildCylinderRimPath,
-  buildProjectedAnnulusPath,
-  buildProjectedCirclePath,
-  computeCumulativeVolume,
-  computeExactVolume,
-  evaluateSlice,
-  getProjectionConfig,
-  getSlicePreset,
-  project3D,
-  type SlicePresetId,
+  DEPTH,
+  LENGTH,
+  SOLIDS,
+  faceArea,
+  faceLoops,
+  facesViewer,
+  slabIndex,
+  slabMiddle,
+  slabSum,
+  slabWidth,
+  smoothVolume,
+  type Point,
+  type SolidId,
 } from './math';
 
-const SVG_WIDTH = 800;
-const SVG_HEIGHT = 550;
-const LEFT_PANE_SPLIT_X = 516;
+const CURVE = 'var(--math-curve)';
+const AREA = 'var(--math-area)';
+const RATE = 'var(--math-tangent)';
+const DX = 'var(--math-secant)';
+const CUT = 'var(--math-parameter)';
+const AXIS = 'var(--math-axis)';
+const TEXT = { fontSize: 12, fontFamily: 'var(--font-mono)', fontWeight: 600 };
+const HALO = { paintOrder: 'stroke', stroke: 'var(--math-canvas-bg)', strokeWidth: 4 } as const;
 
-interface DiscoveryPrompt {
-  id: string;
-  title: string;
-  description: string;
-  preset: SlicePresetId;
-  xSlice: number;
-  dx: number;
+const TOP = 22;
+/** Between the solid and the graph. It holds the title of the graph. */
+const GAP = 30;
+/** How far the last slab is pushed up, and the first one down. */
+const PUSH = 0.6;
+
+interface View {
+  x: number;
+  n: number;
+  turn: number;
+  round: number;
+  push: number;
 }
 
-const DISCOVERY_PROMPTS: DiscoveryPrompt[] = [
+const START: View = { x: 1, n: 10, turn: 1, round: 0, push: 0 };
+/** Solid opens on the strips of a Riemann sum. */
+const FLAT: View = { ...START, turn: 0 };
+
+interface Prompt {
+  title: string;
+  description: string;
+  solid: SolidId;
+  view: View;
+  /** The control that Check moves, and where it stops. */
+  plays: 'x' | 'turn' | 'round' | 'push';
+  to: number;
+  /** Where the student marks a bar. */
+  at: number;
+  answer: number;
+  /** Usual wrong answers and what each one leaves out. */
+  misses: Array<[number, string]>;
+  lesson: string;
+}
+
+const PROMPTS: Prompt[] = [
   {
-    id: 'tapered-disk',
-    title: '1. Tapered disk paraboloid',
-    description:
-      'Rotate y = √(x + 0.2) around the x-axis. Squaring the radius cancels the root, so cross-sectional area A(x) = π(x + 0.2) grows linearly with x.',
-    preset: 'disk-paraboloid',
-    xSlice: 1.8,
-    dx: 0.2,
+    title: '1. How high is the bar at x = 3?',
+    description: 'At x = 1 the radius is 1 and the bar is 3.1 high. At x = 3 the radius is √3, about 1.7. Mark the height of that bar, then check.',
+    solid: 'root',
+    view: START,
+    plays: 'x',
+    to: 3,
+    at: 3,
+    answer: 3 * Math.PI,
+    misses: [
+      [Math.PI * Math.sqrt(3), 'You made the bar grow as much as the radius, 1.7 times. A face grows in two directions, so it grows 1.7 × 1.7 = 3 times.'],
+      [Math.PI, 'You kept the bar of x = 1.'],
+    ],
+    lesson: 'The radius is √x, so its square is x. The face is πx, and the tops of the bars lie on a straight line.',
   },
   {
-    id: 'washer-ring',
-    title: '2. Hollow washer as r(x) approaches R(x)',
-    description:
-      'Slide x toward 3 on the washer solid: inner radius r(x) = 0.4x + 0.3 expands toward R = 1.6, squeezing the solid wall R − r thin.',
-    preset: 'washer-lens',
-    xSlice: 2.6,
-    dx: 0.2,
+    title: '2. A ring at x = 1',
+    description: 'The strip runs from r = 0.5 to R = 1. Turn it about the axis and it makes a ring. How high is its bar? For comparison, a full disk with radius 1 is 3.1.',
+    solid: 'hollow',
+    view: FLAT,
+    plays: 'turn',
+    to: 1,
+    at: 1,
+    answer: 0.75 * Math.PI,
+    misses: [
+      [Math.PI / 4, 'You turned the gap into a disk of radius R − r = 0.5, the dashed one. But the gap travels around the axis, so the ring is narrow and long.'],
+      [Math.PI / 2, 'You took half of the disk, because the hole has half of its radius. The hole has only a quarter of its area.'],
+      [Math.PI, 'That is the full disk. The hatched part is the hole.'],
+    ],
+    lesson: 'Full disk minus hole is π·1² − π·0.5² = 2.4. Square each radius first, then subtract. Over the whole solid the dashed disks give only one fifth of the true volume.',
   },
   {
-    id: 'square-cross',
-    title: '3. Non-circular square cross-sections',
-    description:
-      'Even with a circular base x² + y² ≤ 4, perpendicular cuts are squares of side s = 2y = 2√(4 − x²), giving area A(x) = 4(4 − x²).',
-    preset: 'square-slices',
-    xSlice: 0.0,
-    dx: 0.22,
+    title: '3. Round the corners',
+    description: 'At x = 0.2 the square face is 15.8, and the circle that fits in it is 12.4. So 3.4 is cut off. At x = 1.4 the square is 8.2. How high is the bar of its circle?',
+    solid: 'ball',
+    view: { ...START, x: 1.4 },
+    plays: 'round',
+    to: 1,
+    at: 1.4,
+    answer: Math.PI * 2.04,
+    misses: [[4.8, 'You cut off 3.4 again. A smaller square has smaller corners.']],
+    lesson: 'Every circle keeps the same share of its square, π/4 or 79%. So the ball keeps 79% of the whole solid: 33.5 of 42.7. No formula for a ball was needed.',
+  },
+  {
+    title: '4. Push the stack over',
+    description: 'Push the slabs up like a stack of coins, so that the solid leans and its upper edge gets longer. Mark the bar at x = 3 after the push.',
+    solid: 'root',
+    view: { ...START, x: 3 },
+    plays: 'push',
+    to: 1,
+    at: 3,
+    answer: 3 * Math.PI,
+    misses: [],
+    lesson: 'Each slab only moved. It kept its face and its thickness, so no bar changed and the volume is the same.',
   },
 ];
 
+const STRAIGHT =
+  'The stepped slabs already add up to the exact volume, for any number of slabs, but only because this graph is straight. The red line cuts the top of each bar at its middle, so the corner above the line equals the gap below it. In Hollow the two sums differ, and more slabs bring them together.';
+
+const num = (value: number, digits = 2) => formatNum(value, digits).replace('-', '−');
+const tint = (percent: number) => `color-mix(in srgb, ${AREA} ${percent}%, var(--math-canvas-bg))`;
+
 export function VolumesSlicingDisksViz() {
-  const [preset, setPreset] = useState<SlicePresetId>('disk-paraboloid');
-  const [xSlice, setXSlice] = useState<number>(1.5);
-  const [dx, setDx] = useState<number>(0.2);
-  const [isPlaying, setIsPlaying] = useState<boolean>(false);
-  const [dragging, setDragging] = useState<boolean>(false);
-  const [activePromptId, setActivePromptId] = useState<string>('');
-
+  const hatch = `${useId().replace(/:/g, '')}-hatch`;
+  const [id, setId] = useState<SolidId>('root');
+  const [view, setView] = useState<View>(FLAT);
+  const [wrong, setWrong] = useState(false);
+  const [prompt, setPrompt] = useState<Prompt | null>(null);
+  const [mark, setMark] = useState<number | null>(null);
+  const [checked, setChecked] = useState(false);
+  const [playing, setPlaying] = useState<{ key: Prompt['plays']; to: number } | null>(null);
+  const [width, setWidth] = useState(690);
   const svgRef = useRef<SVGSVGElement | null>(null);
-  const sweepDirRef = useRef<1 | -1>(1);
-  const presetMeta = getSlicePreset(preset);
-  const projCfg = useMemo(() => getProjectionConfig(preset), [preset]);
+  const dragging = useRef(false);
 
-  const clampedX = clamp(xSlice, presetMeta.xMin, presetMeta.xMax);
-  const sliceEval = useMemo(() => evaluateSlice(preset, clampedX), [preset, clampedX]);
-  const exactVolume = useMemo(() => computeExactVolume(preset), [preset]);
-  const cumulativeVol = useMemo(
-    () => computeCumulativeVolume(preset, clampedX),
-    [preset, clampedX],
+  // Draw at the real size, so labels stay readable on a phone.
+  useLayoutEffect(() => {
+    const observer = new ResizeObserver(([entry]) => setWidth(Math.max(240, entry.contentRect.width)));
+    observer.observe(svgRef.current!);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (!playing) return;
+    const { key, to } = playing;
+    let value = view[key];
+    let before = performance.now();
+    let frame = requestAnimationFrame(function tick(now) {
+      value = Math.min(to, value + (key === 'x' ? 1 : 0.5) * clamp((now - before) / 1000, 0, 0.05));
+      before = now;
+      setView((current) => ({ ...current, [key]: value }));
+      if (value < to) frame = requestAnimationFrame(tick);
+      else setPlaying(null);
+    });
+    return () => cancelAnimationFrame(frame);
+    // The view is only the starting value.
+  }, [playing]);
+
+  const solid = SOLIDS[id];
+  const { a } = solid;
+  const { n, turn, round, push } = view;
+  const dx = slabWidth(n);
+  const chosen = slabIndex(id, n, view.x);
+  const x = slabMiddle(id, n, chosen);
+  const done = chosen === n - 1;
+  const waiting = prompt !== null && !checked;
+  /** The earlier bars would give the first answer away. */
+  const hidden = waiting && prompt.plays === 'x';
+  const unfinished = prompt !== null && checked && view[prompt.plays] < prompt.to;
+
+  const open = (next: SolidId, at: View, by: Prompt | null = null) => {
+    setPlaying(null);
+    setId(next);
+    setView(at);
+    setWrong(false);
+    setPrompt(by);
+    setMark(null);
+    setChecked(false);
+  };
+  /** Any free move ends the prompt, because its answer no longer describes the picture. */
+  const move = (change: Partial<View>) => {
+    if (waiting) return;
+    setPlaying(null);
+    setPrompt(null);
+    setMark(null);
+    setView({ ...view, ...change });
+  };
+  const placeMark = (value: number) => setMark(clamp(Math.round(value * 10) / 10, 0, Math.floor(solid.top)));
+  const check = () => {
+    if (!prompt) return;
+    setChecked(true);
+    setWrong(id === 'hollow');
+    setPlaying({ key: prompt.plays, to: prompt.to });
+  };
+  const play = () => {
+    if (playing) setPlaying(null);
+    else if (unfinished) setPlaying({ key: prompt.plays, to: prompt.to });
+    else if (turn < 1) {
+      move({});
+      setPlaying({ key: 'turn', to: 1 });
+    } else {
+      move(done ? { x: a } : {});
+      setPlaying({ key: 'x', to: a + LENGTH });
+    }
+  };
+
+  // One scale for the solid and its face. The graph has the same horizontal scale.
+  const phone = width < 480;
+  const left = 28;
+  const k = Math.min(68, (width - left - 6) / 8.7);
+  const middle = TOP + 2.62 * k;
+  const graphTop = middle + 2.48 * k + GAP;
+  const graphH = phone ? 160 : 186;
+  const base = graphTop + graphH;
+  const height = base + 32;
+  const faceX = width - 6 - 2 * k;
+  // On a phone the readout is as narrow as its text, to leave space for the number beside the last bar.
+  const rowsX = faceX - 2 * k + (phone ? 4 * k - 100 : 4);
+  const sx = (value: number) => left + (value - a) * k;
+  const ay = (area: number) => base - (area / solid.top) * graphH;
+  const lift = (value: number) => push * PUSH * ((value - a) / 2 - 1);
+  const sy = (value: number, y: number) => middle - (y + lift(value)) * k;
+
+  const shape = { turn, round };
+  const face = faceArea(id, x, shape);
+  const R = solid.outer(x);
+  const r = solid.inner(x);
+  const shade = (i: number) => 28 + (40 * i) / Math.max(1, n - 1);
+  const slabs = Array.from({ length: chosen + 1 }, (_, i) => i);
+
+  const at = (value: number, [y, z]: Point, shift: number) =>
+    `${(sx(value) + z * DEPTH.x * k).toFixed(1)} ${(middle - (y + z * DEPTH.y + shift) * k).toFixed(1)}`;
+  /** The walls that turn toward the viewer, then the face that covers them. */
+  const slabPaths = (i: number) => {
+    const m = slabMiddle(id, n, i);
+    const shift = lift(m);
+    const loops = faceLoops(id, m, shape);
+    const wall = loops.map((loop) =>
+      loop
+        .map((p, j) => [p, loop[(j + 1) % loop.length]])
+        .filter(([p, q]) => facesViewer(p, q))
+        .map(([p, q]) => `M${at(m - dx / 2, p, shift)}L${at(m + dx / 2, p, shift)}L${at(m + dx / 2, q, shift)}L${at(m - dx / 2, q, shift)}Z`)
+        .join(''),
+    ).join('');
+    return { wall, front: loops.map((loop) => `M${loop.map((p) => at(m + dx / 2, p, shift)).join('L')}Z`).join('') };
+  };
+  const profile = (radius: (value: number) => number, from = a, to = a + LENGTH) =>
+    // Even steps in the angle, so the steep ends stay smooth.
+    `M${Array.from({ length: 81 }, (_, i) => from + ((to - from) * (1 - Math.cos((i / 80) * Math.PI))) / 2)
+      .map((value) => `${sx(value).toFixed(1)} ${sy(value, radius(value)).toFixed(1)}`)
+      .join('L')}`;
+  const areaLine = (to: number) =>
+    `M${Array.from({ length: 81 }, (_, i) => a + ((to - a) * i) / 80)
+      .map((value) => `${sx(value).toFixed(1)} ${ay(faceArea(id, value, shape).net).toFixed(1)}`)
+      .join('L')}`;
+  const faceOutline = (sides: number) =>
+    faceLoops(id, x, { turn, round: sides })
+      .map((loop) => `M${loop.map(([y, z]) => `${(faceX + z * k).toFixed(1)} ${sy(x, y).toFixed(1)}`).join('L')}Z`)
+      .join('');
+  const wrongArea = (value: number) => Math.PI * (solid.outer(value) - solid.inner(value)) ** 2;
+
+  const handlePointer = (event: React.PointerEvent<SVGSVGElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const px = event.clientX - rect.left;
+    const py = event.clientY - rect.top;
+    if (event.type === 'pointerdown') {
+      dragging.current = px < sx(a + LENGTH) + 12 && (!waiting || py > graphTop - 12);
+      if (!dragging.current) return;
+      event.currentTarget.setPointerCapture(event.pointerId);
+    }
+    if (!dragging.current) return;
+    if (waiting) placeMark(((base - py) / graphH) * solid.top);
+    else move({ x: clamp(a + (px - left) / k, a, a + LENGTH) });
+  };
+  const endDrag = () => {
+    dragging.current = false;
+  };
+
+  // The mark and A(x) are both named beside the bar, at their own heights, and at least one line apart.
+  const markGap = mark === null ? 0 : ay(mark) - ay(face.net);
+  const markLabelY = ay(face.net) + (waiting || Math.abs(markGap) > 14 ? markGap : markGap > 0 ? 14 : -14);
+
+  const markX = prompt ? sx(prompt.at + dx / 2) + 9 : 0;
+  /** After the check the readout returns, and on a narrow screen only the number fits before it. */
+  const markWord = waiting || rowsX - markX > 75 ? 'mark ' : '';
+
+  const count = `${chosen + 1} ${chosen === 0 ? 'slab' : 'slabs'}`;
+  const sum = slabSum(id, n, chosen + 1, shape);
+  const smooth = smoothVolume(id, a + (chosen + 1) * dx, shape);
+  const near = prompt?.misses.find(([value]) => mark !== null && Math.abs(mark - value) < 0.35);
+
+  const freeMessage = () => {
+    if (id !== 'ball' && turn === 0) return `These are the strips of a Riemann sum${id === 'root' ? ' under y = √x' : ''}. A flat strip has no volume, so every bar below is still 0. Turn the region about the axis. What does each strip sweep out?`;
+    if (id !== 'ball' && turn < 1) return `After ${num(turn * 360, 0)}° each strip has swept ${num(turn * 100, 0)}% of its ${id === 'root' ? 'disk' : 'ring'}, so each bar has ${num(turn * 100, 0)}% of its height.`;
+    if (push > 0) return 'Each slab only moved. It kept its face and its thickness, so no bar changed. The leaning solid has the same volume.';
+    if (id === 'root')
+      return done
+        ? 'The bars fill a triangle, half of the dashed box. The box belongs to a cylinder of radius 2, which has the same face everywhere. So this solid is half of the cylinder: 8π of 16π.\n\n' + STRAIGHT
+        : `The face at x = ${num(x)} is π·${num(R)}² ≈ ${num(face.net)}, and that is the height of its bar. ${n === START.n ? 'The bar is as wide as the slab is thick, so the area of the bar is the volume of the slab. Cut further. What shape do the tops make?' : STRAIGHT}`;
+    if (id === 'hollow')
+      return wrong
+        ? `The dashed disk has radius R − r = ${num(R - r)}. Its area is ${num(wrongArea(x))}, but the ring has ${num(face.net)}. The mistake squares the gap. The ring is that gap times a long trip around the axis.`
+        : done
+          ? `The full disks have volume 8π = 25.1. The solid bars keep about a third of that. The hatched bars are the hole, the other two thirds. The ${n} slabs add up to ${num(sum)}, and the smooth solid is ${num(smooth)}. More slabs bring the two together.`
+          : `The full disk is ${num(face.gross)} and the hole is ${num(face.removed)}. The solid part of the bar is what is left, ${num(face.net)}. The hatched part is the hole. Where along x is the ring largest?`;
+    if (round === 0) return `At x = ${num(x)} the face is a square with side 2y = ${num(2 * R)}. The shadow of the solid on the floor is a round disk of radius 2. A ball of radius 2 has the same shadow. Round the corners and watch the bars.`;
+    if (round < 1) return 'The hatched corners go away. Every bar loses the same share of its height.';
+    return `Each circle keeps π/4 of its square, at every x. So the ball has π/4 of the volume: 33.5 of 42.7.`;
+  };
+  const message = waiting
+    ? mark === null
+      ? 'Drag on the lower graph to place your mark, or use the slider.'
+      : 'Move the mark until you are sure, then check it.'
+    : unfinished
+      ? playing ? 'Watch the bar at your mark.' : 'Paused before the end. Press Continue to finish.'
+      : prompt && mark !== null
+        ? `${Math.abs(mark - prompt.answer) < 0.36 ? 'Your mark fits.' : near ? near[1] : `You marked ${num(mark, 1)}, and the bar is ${num(prompt.answer, 1)} high.`} ${prompt.lesson}`
+        : freeMessage();
+
+  const slider = (label: string, shown: string, value: number, [min, max, step]: number[], change: (value: number) => void, disabled = waiting) => (
+    <label className="control-field">
+      <div className="control-label-row">
+        <span>{label}</span>
+        <span className="mono-val">{shown}</span>
+      </div>
+      <input
+        className="range-slider"
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        disabled={disabled}
+        aria-valuetext={shown}
+        onChange={(event) => change(Number(event.target.value))}
+      />
+    </label>
   );
 
-  // Animate slice sweep when playing
-  useEffect(() => {
-    if (!isPlaying) return;
-    let rafId = 0;
-    let prevTime = performance.now();
-
-    const step = (now: number) => {
-      const dt = Math.min(0.05, (now - prevTime) / 1000);
-      prevTime = now;
-      const span = presetMeta.xMax - presetMeta.xMin;
-      const speed = span * 0.36;
-
-      setXSlice((prev) => {
-        let next = prev + sweepDirRef.current * speed * dt;
-        if (next >= presetMeta.xMax) {
-          next = presetMeta.xMax;
-          sweepDirRef.current = -1;
-        } else if (next <= presetMeta.xMin) {
-          next = presetMeta.xMin;
-          sweepDirRef.current = 1;
-        }
-        return next;
-      });
-      rafId = requestAnimationFrame(step);
-    };
-
-    rafId = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(rafId);
-  }, [isPlaying, presetMeta.xMin, presetMeta.xMax]);
-
-  const toWorldXFromPointer = (clientX: number): number => {
-    const svg = svgRef.current;
-    if (!svg) return clampedX;
-    const rect = svg.getBoundingClientRect();
-    const sx = clamp(((clientX - rect.left) / rect.width) * SVG_WIDTH, 0, LEFT_PANE_SPLIT_X);
-    const wx = (sx - projCfg.originX) / projCfg.scale;
-    return clamp(wx, presetMeta.xMin, presetMeta.xMax);
-  };
-
-  const handlePointerDown = (event: React.PointerEvent<SVGElement>) => {
-    const svg = svgRef.current;
-    if (!svg) return;
-    const rect = svg.getBoundingClientRect();
-    const sx = ((event.clientX - rect.left) / rect.width) * SVG_WIDTH;
-    if (sx > LEFT_PANE_SPLIT_X) return;
-
-    event.currentTarget.setPointerCapture(event.pointerId);
-    setDragging(true);
-    setIsPlaying(false);
-    setActivePromptId('');
-    setXSlice(toWorldXFromPointer(event.clientX));
-  };
-
-  const handlePointerMove = (event: React.PointerEvent<SVGSVGElement>) => {
-    if (!dragging) return;
-    setXSlice(toWorldXFromPointer(event.clientX));
-  };
-
-  const handlePointerUp = () => {
-    setDragging(false);
-  };
-
-  const selectPreset = (nextId: SlicePresetId) => {
-    const nextMeta = getSlicePreset(nextId);
-    setPreset(nextId);
-    setXSlice(nextMeta.defaultSlice);
-    setIsPlaying(false);
-    setActivePromptId('');
-  };
-
-  const applyPrompt = (prompt: DiscoveryPrompt) => {
-    setPreset(prompt.preset);
-    setXSlice(prompt.xSlice);
-    setDx(prompt.dx);
-    setIsPlaying(false);
-    setActivePromptId(prompt.id);
-  };
-
-  // Precompute solid wireframe geometry
-  const wireframeData = useMemo(() => {
-    const ribCount = 11;
-    const ribs: Array<{
-      x: number;
-      outerPath: string;
-      innerPath: string;
-      squarePath: string;
-    }> = [];
-
-    for (let i = 0; i < ribCount; i += 1) {
-      const x = presetMeta.xMin + (i / (ribCount - 1)) * (presetMeta.xMax - presetMeta.xMin);
-      const ev = evaluateSlice(preset, x);
-      if (ev.shape === 'square') {
-        const hb = ev.outerRadius;
-        const s = ev.sideLength;
-        const p1 = project3D(x, 0, -hb, projCfg);
-        const p2 = project3D(x, s, -hb, projCfg);
-        const p3 = project3D(x, s, hb, projCfg);
-        const p4 = project3D(x, 0, hb, projCfg);
-        ribs.push({
-          x,
-          outerPath: '',
-          innerPath: '',
-          squarePath: `M ${p1.sx.toFixed(1)} ${p1.sy.toFixed(1)} L ${p2.sx.toFixed(1)} ${p2.sy.toFixed(1)} L ${p3.sx.toFixed(1)} ${p3.sy.toFixed(1)} L ${p4.sx.toFixed(1)} ${p4.sy.toFixed(1)} Z`,
-        });
-      } else {
-        ribs.push({
-          x,
-          outerPath: buildProjectedCirclePath(x, ev.outerRadius, projCfg, 40),
-          innerPath:
-            ev.innerRadius > 0
-              ? buildProjectedCirclePath(x, ev.innerRadius, projCfg, 36)
-              : '',
-          squarePath: '',
-        });
-      }
-    }
-
-    const silhouetteSteps = 72;
-    const upperPts: string[] = [];
-    const lowerPts: string[] = [];
-    const innerUpperPts: string[] = [];
-    const innerLowerPts: string[] = [];
-
-    for (let i = 0; i <= silhouetteSteps; i += 1) {
-      const x =
-        presetMeta.xMin + (i / silhouetteSteps) * (presetMeta.xMax - presetMeta.xMin);
-      const ev = evaluateSlice(preset, x);
-      if (ev.shape === 'square') {
-        const hb = ev.outerRadius;
-        const s = ev.sideLength;
-        const frontRidge = project3D(x, s, -hb, projCfg);
-        const backRidge = project3D(x, s, hb, projCfg);
-        const frontBase = project3D(x, 0, -hb, projCfg);
-        const backBase = project3D(x, 0, hb, projCfg);
-        upperPts.push(`${frontRidge.sx.toFixed(1)},${frontRidge.sy.toFixed(1)}`);
-        lowerPts.push(`${backRidge.sx.toFixed(1)},${backRidge.sy.toFixed(1)}`);
-        innerUpperPts.push(`${frontBase.sx.toFixed(1)},${frontBase.sy.toFixed(1)}`);
-        innerLowerPts.push(`${backBase.sx.toFixed(1)},${backBase.sy.toFixed(1)}`);
-      } else {
-        const pTop = project3D(x, ev.outerRadius, 0, projCfg);
-        const pBot = project3D(x, -ev.outerRadius, 0, projCfg);
-        upperPts.push(`${pTop.sx.toFixed(1)},${pTop.sy.toFixed(1)}`);
-        lowerPts.push(`${pBot.sx.toFixed(1)},${pBot.sy.toFixed(1)}`);
-        if (ev.innerRadius > 0) {
-          const iTop = project3D(x, ev.innerRadius, 0, projCfg);
-          const iBot = project3D(x, -ev.innerRadius, 0, projCfg);
-          innerUpperPts.push(`${iTop.sx.toFixed(1)},${iTop.sy.toFixed(1)}`);
-          innerLowerPts.push(`${iBot.sx.toFixed(1)},${iBot.sy.toFixed(1)}`);
-        }
-      }
-    }
-
-    return {
-      ribs,
-      upperPoly: upperPts.join(' '),
-      lowerPoly: lowerPts.join(' '),
-      innerUpperPoly: innerUpperPts.join(' '),
-      innerLowerPoly: innerLowerPts.join(' '),
-    };
-  }, [preset, presetMeta.xMin, presetMeta.xMax, projCfg]);
-
-  // Active 2.5D slice slab geometry
-  const x0 = clamp(clampedX - dx * 0.5, presetMeta.xMin, presetMeta.xMax - 0.02);
-  const x1 = clamp(clampedX + dx * 0.5, x0 + 0.02, presetMeta.xMax);
-
-  const axisStart = project3D(presetMeta.xMin - 0.35, 0, 0, projCfg);
-  const axisEnd = project3D(presetMeta.xMax + 0.45, 0, 0, projCfg);
-  const handlePt = project3D(clampedX, 0, 0, projCfg);
-
-  const xTicks = useMemo(() => {
-    const start = Math.ceil(presetMeta.xMin);
-    const end = Math.floor(presetMeta.xMax);
-    const list: number[] = [];
-    for (let t = start; t <= end; t += 1) list.push(t);
-    return list;
-  }, [presetMeta.xMin, presetMeta.xMax]);
-
-  // Inset card coordinates
-  const cardX = 528;
-  const cardY = 20;
-  const cardW = 256;
-  const cardH = 510;
-  const faceCx = cardX + cardW / 2;
-  const faceCy = 238;
-  const faceScale = preset === 'square-slices' ? 38 : 50;
-
-  const intuitionText = useMemo(() => {
-    if (preset === 'disk-paraboloid') {
-      return `At x = ${formatNum(clampedX, 2)}, the vertical height R(x) = ${formatNum(sliceEval.outerRadius, 2)} spins into a disk of area πR² = ${formatNum(sliceEval.area, 2)}. Thin slab volume ≈ ${formatNum(sliceEval.area * dx, 3)}.`;
-    }
-    if (preset === 'washer-lens') {
-      const gap = sliceEval.outerRadius - sliceEval.innerRadius;
-      return `Washer area subtracts the inner hole: π(${formatNum(sliceEval.outerRadius, 2)}² − ${formatNum(sliceEval.innerRadius, 2)}²) = ${formatNum(sliceEval.area, 2)}. Wall thickness R − r = ${formatNum(gap, 2)}.`;
-    }
-    return `Base half-width y = ${formatNum(sliceEval.outerRadius, 2)} sets the square side s = 2y = ${formatNum(sliceEval.sideLength, 2)}, giving cross-section area s² = ${formatNum(sliceEval.area, 2)}.`;
-  }, [preset, clampedX, sliceEval, dx]);
+  const rows: Array<[string, string, string]> = [
+    ['A(x)', num(face.net), RATE],
+    ['× dx', num(dx), DX],
+    ['this slab', num(face.net * dx), AREA],
+    [count, num(sum), AREA],
+    ['smooth', num(smooth), AREA],
+  ];
 
   return (
     <div className="viz-workspace">
       <div className="surface-card viz-stage-card">
         <div className="viz-toolbar">
-          <div className="preset-pills" role="group" aria-label="Choose solid preset">
-            {SLICE_PRESETS.map((item) => (
+          <div className="preset-pills" role="group" aria-label="Solid">
+            {(Object.keys(SOLIDS) as SolidId[]).map((key) => (
               <button
-                key={item.id}
+                key={key}
                 type="button"
-                className={`btn btn-sm ${preset === item.id ? 'is-selected' : ''}`}
-                onClick={() => selectPreset(item.id)}
+                className={`btn btn-sm ${id === key ? 'is-selected' : ''}`}
+                aria-pressed={id === key}
+                onClick={() => open(key, key === 'root' ? FLAT : START)}
               >
-                {item.label}
+                {SOLIDS[key].label}
               </button>
             ))}
           </div>
-
-          <button
-            type="button"
-            className={`btn btn-sm ${isPlaying ? 'is-selected' : ''}`}
-            onClick={() => setIsPlaying((p) => !p)}
-          >
-            {isPlaying ? 'Pause Sweep' : 'Play Sweep'}
-          </button>
+          <div className="preset-pills">
+            {id === 'hollow' && turn === 1 && !waiting && (
+              <button type="button" className={`btn btn-sm ${wrong ? 'is-selected' : ''}`} aria-pressed={wrong} onClick={() => setWrong(!wrong)}>
+                Try π(R − r)²
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              disabled={waiting && mark === null}
+              style={{ opacity: waiting && mark === null ? 0.5 : 1 }}
+              onClick={waiting ? check : play}
+            >
+              {waiting ? 'Check my mark' : playing ? 'Pause' : unfinished ? 'Continue' : turn < 1 ? 'Turn the region' : 'Cut along x'}
+            </button>
+          </div>
         </div>
 
         <div className="svg-stage-wrap">
           <svg
             ref={svgRef}
             className="viz-svg"
-            viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
-            onPointerDown={handlePointerDown}
-            onPointerMove={handlePointerMove}
-            onPointerUp={handlePointerUp}
-            onPointerCancel={handlePointerUp}
-            style={{ cursor: dragging ? 'grabbing' : 'ew-resize' }}
-            aria-label="Interactive 2.5D solid of revolution and cross-section slicer"
+            style={{ aspectRatio: 'auto', height, touchAction: waiting ? 'none' : 'pan-y', cursor: waiting ? 'ns-resize' : 'ew-resize' }}
+            role="img"
+            aria-label={`A solid cut into slabs, above a graph of face areas with one bar under each slab. ${count} cut. The face at x = ${num(x)} has area ${num(face.net)}. The slabs add up to ${num(sum)}.`}
+            onPointerDown={handlePointer}
+            onPointerMove={handlePointer}
+            onPointerUp={endDrag}
+            onPointerCancel={endDrag}
           >
-            {/* Left pane label */}
-            <rect
-              x={16}
-              y={16}
-              width={214}
-              height={28}
-              rx={7}
-              fill="var(--math-callout-bg)"
-              stroke="var(--math-callout-border)"
-              strokeWidth={1}
-            />
-            <text
-              x={28}
-              y={34}
-              fontSize="12"
-              fontWeight="700"
-              fill="var(--text-primary)"
-              fontFamily="var(--font-sans)"
-            >
-              2.5D Solid &amp; Active Slice
-            </text>
+            <defs>
+              <pattern id={hatch} width={6} height={6} patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                <rect width={1.8} height={6} fill={AREA} />
+              </pattern>
+            </defs>
+            <g pointerEvents="none" fill="none">
+              {/* One column holds the slab and its bar. */}
+              <rect x={sx(x - dx / 2)} width={dx * k} y={sy(x, 0)} height={base - sy(x, 0)} fill={CUT} fillOpacity={0.14} />
+              <path d={`M${left - 8} ${middle}H${sx(a + LENGTH) + 10}`} stroke={AXIS} strokeDasharray="6 4" />
 
-            {/* X-axis of revolution / base */}
-            <line
-              x1={axisStart.sx}
-              y1={axisStart.sy}
-              x2={axisEnd.sx}
-              y2={axisEnd.sy}
-              stroke="var(--math-axis)"
-              strokeWidth={1.6}
-              strokeDasharray="6 4"
-            />
-            <text
-              x={axisEnd.sx + 8}
-              y={axisEnd.sy + 4}
-              fontSize="12"
-              fontWeight="700"
-              fill="var(--math-axis-label)"
-              fontFamily="var(--font-mono)"
-            >
-              x
-            </text>
-
-            {xTicks.map((tx) => {
-              const pt = project3D(tx, 0, 0, projCfg);
-              return (
-                <g key={`xt-${tx}`}>
-                  <line
-                    x1={pt.sx}
-                    y1={pt.sy - 4}
-                    x2={pt.sx}
-                    y2={pt.sy + 4}
-                    stroke="var(--math-axis)"
-                    strokeWidth={1.4}
-                  />
-                  <rect
-                    x={pt.sx - 12}
-                    y={pt.sy + 8}
-                    width={24}
-                    height={16}
-                    rx={4}
-                    fill="var(--math-callout-bg)"
-                    fillOpacity={0.85}
-                  />
-                  <text
-                    x={pt.sx}
-                    y={pt.sy + 20}
-                    textAnchor="middle"
-                    fontSize="10.5"
-                    fill="var(--math-axis-label)"
-                    fontFamily="var(--font-mono)"
-                  >
-                    {tx}
-                  </text>
-                </g>
-              );
-            })}
-
-            {/* Wireframe ribs */}
-            {wireframeData.ribs.map((rib, idx) =>
-              preset === 'square-slices' ? (
-                <path
-                  key={`rib-${idx}`}
-                  d={rib.squarePath}
-                  fill="none"
-                  stroke="var(--math-grid-major)"
-                  strokeWidth={1.2}
-                />
-              ) : (
-                <g key={`rib-${idx}`}>
-                  <path
-                    d={rib.outerPath}
-                    fill="none"
-                    stroke="var(--math-grid-major)"
-                    strokeWidth={1.2}
-                  />
-                  {rib.innerPath && (
-                    <path
-                      d={rib.innerPath}
-                      fill="none"
-                      stroke="var(--math-secant)"
-                      strokeOpacity={0.45}
-                      strokeWidth={1.05}
-                      strokeDasharray="3 3"
-                    />
-                  )}
-                </g>
-              ),
-            )}
-
-            {/* Silhouette profiles */}
-            <polyline
-              points={wireframeData.upperPoly}
-              fill="none"
-              stroke="var(--math-curve)"
-              strokeWidth={2.2}
-              strokeOpacity={0.85}
-            />
-            <polyline
-              points={wireframeData.lowerPoly}
-              fill="none"
-              stroke="var(--math-curve)"
-              strokeWidth={1.8}
-              strokeOpacity={0.55}
-            />
-            {wireframeData.innerUpperPoly && (
-              <>
-                <polyline
-                  points={wireframeData.innerUpperPoly}
-                  fill="none"
-                  stroke={preset === 'square-slices' ? 'var(--math-curve)' : 'var(--math-secant)'}
-                  strokeWidth={1.8}
-                  strokeOpacity={0.75}
-                  strokeDasharray={preset === 'square-slices' ? undefined : '5 4'}
-                />
-                <polyline
-                  points={wireframeData.innerLowerPoly}
-                  fill="none"
-                  stroke={preset === 'square-slices' ? 'var(--math-curve)' : 'var(--math-secant)'}
-                  strokeWidth={1.6}
-                  strokeOpacity={0.55}
-                  strokeDasharray={preset === 'square-slices' ? undefined : '5 4'}
-                />
-              </>
-            )}
-
-            {/* Active 2.5D slice slab */}
-            {preset === 'square-slices' ? (
-              (() => {
-                const hb = sliceEval.outerRadius;
-                const s = sliceEval.sideLength;
-                const b1 = project3D(x0, 0, -hb, projCfg);
-                const b2 = project3D(x0, s, -hb, projCfg);
-                const b3 = project3D(x0, s, hb, projCfg);
-                const b4 = project3D(x0, 0, hb, projCfg);
-                const f1 = project3D(x1, 0, -hb, projCfg);
-                const f2 = project3D(x1, s, -hb, projCfg);
-                const f3 = project3D(x1, s, hb, projCfg);
-                const f4 = project3D(x1, 0, hb, projCfg);
+              {/* The whole solid as an outline. The slabs fill it from the left. */}
+              <path d={`${profile(solid.outer)}L${profile((v) => (turn < 1 ? solid.inner(v) : -solid.outer(v)), a + LENGTH, a).slice(1)}Z`} fill={CURVE} fillOpacity={0.09} />
+              {turn === 1 && <path d={profile((v) => -solid.outer(v))} stroke={CURVE} strokeOpacity={0.4} strokeWidth={1.4} />}
+              {slabs.map((i) => {
+                const { wall, front } = slabPaths(i);
                 return (
-                  <g>
-                    {/* Back square */}
-                    <polygon
-                      points={`${b1.sx},${b1.sy} ${b2.sx},${b2.sy} ${b3.sx},${b3.sy} ${b4.sx},${b4.sy}`}
-                      fill="var(--math-area)"
-                      fillOpacity={0.22}
-                      stroke="var(--math-area)"
-                      strokeWidth={1.4}
-                    />
-                    {/* Top face */}
-                    <polygon
-                      points={`${b2.sx},${b2.sy} ${b3.sx},${b3.sy} ${f3.sx},${f3.sy} ${f2.sx},${f2.sy}`}
-                      fill="var(--math-area)"
-                      fillOpacity={0.38}
-                      stroke="var(--math-area)"
-                      strokeWidth={1.6}
-                    />
-                    {/* Near z = -hb face */}
-                    <polygon
-                      points={`${b1.sx},${b1.sy} ${b2.sx},${b2.sy} ${f2.sx},${f2.sy} ${f1.sx},${f1.sy}`}
-                      fill="var(--math-delta-fill)"
-                      stroke="var(--math-secant)"
-                      strokeWidth={1.5}
-                    />
-                    {/* Front square */}
-                    <polygon
-                      points={`${f1.sx},${f1.sy} ${f2.sx},${f2.sy} ${f3.sx},${f3.sy} ${f4.sx},${f4.sy}`}
-                      fill="var(--math-area)"
-                      fillOpacity={0.44}
-                      stroke="var(--math-curve)"
-                      strokeWidth={2.2}
-                    />
+                  <g key={i} strokeLinejoin="round">
+                    <path d={wall} fill={tint(shade(i) + 18)} stroke={tint(shade(i) + 18)} strokeWidth={0.8} />
+                    <path d={front} fillRule="evenodd" fill={tint(shade(i))} stroke={i === chosen ? CUT : AREA} strokeWidth={i === chosen ? 2 : 0.8} />
                   </g>
                 );
-              })()
-            ) : (
-              <g>
-                {/* Back face */}
+              })}
+              <path d={profile(solid.outer)} stroke={CURVE} strokeWidth="var(--math-curve-width)" />
+              {id === 'hollow' && <path d={profile(solid.inner)} stroke={CURVE} strokeWidth={2} strokeDasharray={turn < 1 ? undefined : '5 4'} />}
+
+              {/* The chosen face, seen along the axis, on squares of area 1. */}
+              <path d={`M${sx(x)} ${sy(x, R)}H${faceX}`} stroke={AREA} strokeWidth={1.4} strokeDasharray="4 4" />
+              <path
+                d={[-2, -1, 0, 1, 2].map((u) => `M${faceX + u * k} ${middle - 2 * k}v${4 * k}M${faceX - 2 * k} ${middle + u * k}h${4 * k}`).join('')}
+                stroke="var(--math-grid-major)"
+              />
+              {id === 'ball' && round > 0 && <path d={faceOutline(0) + faceOutline(round)} fillRule="evenodd" fill={`url(#${hatch})`} stroke={AREA} strokeOpacity={0.5} />}
+              {r > 0 && turn === 1 && <circle cx={faceX} cy={sy(x, 0)} r={r * k} fill={`url(#${hatch})`} />}
+              <path d={faceOutline(round)} fillRule="evenodd" fill={tint(shade(chosen))} fillOpacity={0.85} stroke={CUT} strokeWidth={2} />
+              <path d={`M${faceX} ${sy(x, 0)}V${sy(x, R)}`} stroke={AREA} strokeWidth={3} />
+              {/* Before the full turn, r stands beside R, because the space below is still empty. */}
+              {r > 0 && <path d={turn < 1 ? `M${faceX - 8} ${sy(x, 0)}V${sy(x, r)}` : `M${faceX} ${sy(x, 0)}V${sy(x, -r)}`} stroke={AREA} strokeWidth={3} strokeDasharray="4 2" />}
+              <circle cx={faceX} cy={sy(x, 0)} r={2.5} fill="var(--text-primary)" />
+              {wrong && turn === 1 && (
+                <circle
+                  cx={faceX + 1.45 * k}
+                  cy={middle + 1.45 * k}
+                  r={(R - r) * k}
+                  fill="var(--math-canvas-bg)"
+                  stroke={AXIS}
+                  strokeWidth={2}
+                  strokeDasharray="4 3"
+                />
+              )}
+
+              {/* The graph of face areas. */}
+              <path d={buildTicks(4, solid.top, 4).map((v) => `M${left} ${ay(v)}H${sx(a + LENGTH)}`).join('')} stroke="var(--math-grid-major)" />
+              {(hidden ? [chosen] : slabs).map((i) => {
+                const m = slabMiddle(id, n, i);
+                const { net, gross } = faceArea(id, m, shape);
+                const box = { x: sx(m - dx / 2), width: dx * k, stroke: AREA, strokeWidth: n > 20 ? 0.5 : 1 };
+                return (
+                  <g key={i}>
+                    {gross > net && <rect {...box} y={ay(gross)} height={ay(net) - ay(gross)} fill={`url(#${hatch})`} strokeOpacity={0.5} />}
+                    <rect {...box} y={ay(net)} height={base - ay(net)} fill={tint(shade(i))} />
+                  </g>
+                );
+              })}
+              {!hidden && <path d={areaLine(a + (chosen + 1) * dx)} stroke={RATE} strokeWidth={2.4} />}
+              <rect x={sx(x - dx / 2)} width={dx * k} y={ay(face.net)} height={base - ay(face.net)} stroke={CUT} strokeWidth={2} />
+              {id === 'root' && done && turn === 1 && (
+                <rect x={left} width={LENGTH * k} y={ay(4 * Math.PI)} height={base - ay(4 * Math.PI)} stroke={CURVE} strokeWidth={1.6} strokeDasharray="5 4" />
+              )}
+              {wrong && turn === 1 && (
                 <path
-                  d={buildProjectedAnnulusPath(
-                    x0,
-                    sliceEval.outerRadius,
-                    sliceEval.innerRadius,
-                    projCfg,
-                    48,
-                  )}
-                  fill="var(--math-area)"
-                  fillOpacity={0.22}
-                  fillRule="evenodd"
-                  stroke="var(--math-area)"
+                  d={slabs.map((i) => {
+                    const m = slabMiddle(id, n, i);
+                    return `M${sx(m - dx / 2)} ${base}V${ay(wrongArea(m))}h${dx * k}V${base}`;
+                  }).join('')}
+                  stroke="var(--text-primary)"
                   strokeWidth={1.3}
+                  strokeDasharray="3 2"
                 />
-                {/* Inner bore mantle for washer */}
-                {sliceEval.innerRadius > 1e-4 && (
-                  <path
-                    d={buildCylinderRimPath(x0, x1, sliceEval.innerRadius, projCfg, 20)}
-                    fill="var(--math-secant)"
-                    fillOpacity={0.24}
-                    stroke="var(--math-secant)"
-                    strokeWidth={1.2}
-                  />
+              )}
+              <path d={`M${left} ${graphTop - 4}V${base}H${sx(a + LENGTH) + 4}`} stroke={AXIS} strokeWidth={1.5} />
+              <path d={`M${sx(x - dx / 2)} ${base}h${dx * k}`} stroke={DX} strokeWidth={5} />
+              <circle cx={sx(x)} cy={base + 10} r={6} fill={CUT} stroke="var(--math-handle-ring)" strokeWidth={2} />
+
+              {!waiting && face.net > 0 && <path d={`M${sx(x + dx / 2)} ${ay(face.net)}h7`} stroke={RATE} strokeWidth={2} />}
+              {prompt && (
+                <g stroke={AXIS} strokeWidth={2.2} strokeDasharray="6 4">
+                  {mark === null
+                    ? <path d={`M${sx(prompt.at)} ${base}V${graphTop}`} />
+                    : <rect x={sx(prompt.at - dx / 2)} width={dx * k} y={ay(mark)} height={base - ay(mark)} />}
+                </g>
+              )}
+
+              <g style={{ ...TEXT, ...HALO }} fill="var(--math-axis-label)">
+                <text x={4} y={14}>the solid</text>
+                <text x={faceX} y={14} textAnchor="middle">face at x = {num(x)}</text>
+                <text x={faceX} y={Math.max(30, sy(x, R) - 7)} textAnchor="middle" fill={AREA}>{id === 'ball' ? 'y' : 'R'} = {num(R)}</text>
+                {r > 0 && (
+                  <text x={faceX - (turn < 1 ? 14 : phone ? 8 : 0)} y={turn < 1 ? sy(x, r / 2) + 4 : sy(x, -R) + 15} textAnchor={turn < 1 ? 'end' : 'middle'} fill={AREA}>
+                    r = {num(r)}
+                  </text>
                 )}
-                {/* Outer mantle */}
-                <path
-                  d={buildCylinderRimPath(x0, x1, sliceEval.outerRadius, projCfg, 24)}
-                  fill="var(--math-area)"
-                  fillOpacity={0.34}
-                  stroke="var(--math-curve)"
-                  strokeWidth={1.4}
-                />
-                {/* Front face */}
-                <path
-                  d={buildProjectedAnnulusPath(
-                    x1,
-                    sliceEval.outerRadius,
-                    sliceEval.innerRadius,
-                    projCfg,
-                    48,
-                  )}
-                  fill="var(--math-area)"
-                  fillOpacity={0.44}
-                  fillRule="evenodd"
-                  stroke="var(--math-curve)"
-                  strokeWidth={2.2}
-                />
+                <text x={left + 6} y={graphTop - 11} fill={RATE}>{phone ? 'A(x)' : 'A(x), area of the face'}</text>
+                <g textAnchor="end" dominantBaseline="central">
+                  {buildTicks(4, solid.top, 4).map((v) => <text key={v} x={left - 6} y={ay(v)}>{v}</text>)}
+                </g>
+                <g textAnchor="middle">
+                  {buildTicks(a, a + LENGTH, 1).map((v) => <text key={v} x={sx(v)} y={base + 28}>{num(v, 0)}</text>)}
+                  {prompt && mark === null && <text x={sx(prompt.at)} y={graphTop + 20}>?</text>}
+                </g>
+                {prompt && mark !== null && (
+                  <text x={markX} y={markLabelY} dominantBaseline="central">{markWord}{num(mark, 1)}</text>
+                )}
+                {!waiting && face.net > 0 && (
+                  <text x={sx(x + dx / 2) + 9} y={ay(face.net)} dominantBaseline="central" fill={RATE}>{num(face.net)}</text>
+                )}
+                {!waiting && rows.map(([name, value, color], i) => {
+                  const y = graphTop + 22 + i * 25 + (i > 1 ? 8 : 0) + (i > 2 ? 8 : 0);
+                  return (
+                    <g key={name} fill={color}>
+                      <text x={rowsX} y={y}>{name}</text>
+                      <text x={faceX + (phone ? 2 * k : k)} y={y} textAnchor="end">{value}</text>
+                    </g>
+                  );
+                })}
               </g>
-            )}
-
-            {/* Draggable slice handle on x-axis */}
-            <g role="slider" aria-label="Slice position x" aria-valuenow={Number(clampedX.toFixed(2))}>
-              <circle cx={handlePt.sx} cy={handlePt.sy} r={20} fill="transparent" />
-              <circle
-                cx={handlePt.sx}
-                cy={handlePt.sy}
-                r={8}
-                fill="var(--math-handle-p)"
-                stroke="var(--math-handle-ring)"
-                strokeWidth={2.4}
-              />
-              <rect
-                x={handlePt.sx - 40}
-                y={handlePt.sy + 28}
-                width={80}
-                height={22}
-                rx={5}
-                fill="var(--math-callout-bg)"
-                stroke="var(--math-callout-border)"
-                strokeWidth={1.1}
-              />
-              <text
-                x={handlePt.sx}
-                y={handlePt.sy + 43}
-                textAnchor="middle"
-                fontSize="11"
-                fontWeight="700"
-                fill="var(--math-curve)"
-                fontFamily="var(--font-mono)"
-              >
-                x={formatNum(clampedX, 2)}
-              </text>
+              {!waiting && <path d={`M${rowsX} ${graphTop + 57}H${faceX + (phone ? 2 : 1) * k}`} stroke={AXIS} />}
             </g>
-
-            {/* Right Inset Card: True Face-On Cross-Section */}
-            <rect
-              x={cardX}
-              y={cardY}
-              width={cardW}
-              height={cardH}
-              rx={12}
-              fill="var(--math-callout-bg)"
-              stroke="var(--math-callout-border)"
-              strokeWidth={1.4}
-            />
-            <text
-              x={faceCx}
-              y={cardY + 28}
-              textAnchor="middle"
-              fontSize="13.5"
-              fontWeight="700"
-              fill="var(--text-primary)"
-              fontFamily="var(--font-sans)"
-            >
-              Face-On Cross-Section
-            </text>
-            <text
-              x={faceCx}
-              y={cardY + 48}
-              textAnchor="middle"
-              fontSize="11.5"
-              fontWeight="600"
-              fill="var(--text-muted)"
-              fontFamily="var(--font-mono)"
-            >
-              at x = {formatNum(clampedX, 2)}
-            </text>
-
-            {/* Subtle crosshairs inside cross-section card */}
-            <line
-              x1={cardX + 22}
-              y1={faceCy}
-              x2={cardX + cardW - 22}
-              y2={faceCy}
-              stroke="var(--math-grid-major)"
-              strokeWidth={1}
-            />
-            <line
-              x1={faceCx}
-              y1={faceCy - 108}
-              x2={faceCx}
-              y2={faceCy + 108}
-              stroke="var(--math-grid-major)"
-              strokeWidth={1}
-            />
-
-            {preset === 'square-slices' ? (
-              (() => {
-                const sidePx = Math.max(2, sliceEval.sideLength * faceScale);
-                const left = faceCx - sidePx / 2;
-                const top = faceCy - sidePx / 2;
-                return (
-                  <g>
-                    <rect
-                      x={left}
-                      y={top}
-                      width={sidePx}
-                      height={sidePx}
-                      fill="var(--math-area)"
-                      fillOpacity={0.32}
-                      stroke="var(--math-curve)"
-                      strokeWidth={2.4}
-                    />
-                    <rect
-                      x={faceCx - 56}
-                      y={top + sidePx + 10}
-                      width={112}
-                      height={22}
-                      rx={5}
-                      fill="var(--bg-surface)"
-                      stroke="var(--math-callout-border)"
-                      strokeWidth={1}
-                    />
-                    <text
-                      x={faceCx}
-                      y={top + sidePx + 25}
-                      textAnchor="middle"
-                      fontSize="11"
-                      fontWeight="700"
-                      fill="var(--math-curve)"
-                      fontFamily="var(--font-mono)"
-                    >
-                      s = {formatNum(sliceEval.sideLength, 2)}
-                    </text>
-                  </g>
-                );
-              })()
-            ) : (
-              (() => {
-                const rOuterPx = Math.max(2, sliceEval.outerRadius * faceScale);
-                const rInnerPx = Math.max(0, sliceEval.innerRadius * faceScale);
-                const outerPath = `M ${faceCx + rOuterPx} ${faceCy} A ${rOuterPx} ${rOuterPx} 0 1 0 ${faceCx - rOuterPx} ${faceCy} A ${rOuterPx} ${rOuterPx} 0 1 0 ${faceCx + rOuterPx} ${faceCy} Z`;
-                const innerPath =
-                  rInnerPx > 0.5
-                    ? `M ${faceCx + rInnerPx} ${faceCy} A ${rInnerPx} ${rInnerPx} 0 1 1 ${faceCx - rInnerPx} ${faceCy} A ${rInnerPx} ${rInnerPx} 0 1 1 ${faceCx + rInnerPx} ${faceCy} Z`
-                    : '';
-
-                // R radius points at -35 deg, r points at 145 deg so badges never collide
-                const rOuterEndX = faceCx + rOuterPx * Math.cos(-0.6);
-                const rOuterEndY = faceCy + rOuterPx * Math.sin(-0.6);
-                const rInnerEndX = faceCx + rInnerPx * Math.cos(2.5);
-                const rInnerEndY = faceCy + rInnerPx * Math.sin(2.5);
-
-                return (
-                  <g>
-                    <path
-                      d={`${outerPath} ${innerPath}`}
-                      fill="var(--math-area)"
-                      fillOpacity={0.32}
-                      fillRule="evenodd"
-                      stroke="var(--math-curve)"
-                      strokeWidth={2.4}
-                    />
-                    {rInnerPx > 0.5 && (
-                      <circle
-                        cx={faceCx}
-                        cy={faceCy}
-                        r={rInnerPx}
-                        fill="none"
-                        stroke="var(--math-secant)"
-                        strokeWidth={2}
-                        strokeDasharray="4 3"
-                      />
-                    )}
-
-                    {/* Outer R vector */}
-                    <line
-                      x1={faceCx}
-                      y1={faceCy}
-                      x2={rOuterEndX}
-                      y2={rOuterEndY}
-                      stroke="var(--math-curve)"
-                      strokeWidth={2.2}
-                    />
-                    <rect
-                      x={faceCx + 10}
-                      y={faceCy - rOuterPx - 26}
-                      width={84}
-                      height={22}
-                      rx={5}
-                      fill="var(--bg-surface)"
-                      stroke="var(--math-callout-border)"
-                      strokeWidth={1}
-                    />
-                    <text
-                      x={faceCx + 52}
-                      y={faceCy - rOuterPx - 11}
-                      textAnchor="middle"
-                      fontSize="11"
-                      fontWeight="700"
-                      fill="var(--math-curve)"
-                      fontFamily="var(--font-mono)"
-                    >
-                      R={formatNum(sliceEval.outerRadius, 2)}
-                    </text>
-
-                    {/* Inner r vector for washer */}
-                    {rInnerPx > 0.5 && (
-                      <>
-                        <line
-                          x1={faceCx}
-                          y1={faceCy}
-                          x2={rInnerEndX}
-                          y2={rInnerEndY}
-                          stroke="var(--math-secant)"
-                          strokeWidth={2.2}
-                        />
-                        <rect
-                          x={faceCx - 98}
-                          y={faceCy + rOuterPx + 8}
-                          width={84}
-                          height={22}
-                          rx={5}
-                          fill="var(--bg-surface)"
-                          stroke="var(--math-callout-border)"
-                          strokeWidth={1}
-                        />
-                        <text
-                          x={faceCx - 56}
-                          y={faceCy + rOuterPx + 23}
-                          textAnchor="middle"
-                          fontSize="11"
-                          fontWeight="700"
-                          fill="var(--math-secant)"
-                          fontFamily="var(--font-mono)"
-                        >
-                          r={formatNum(sliceEval.innerRadius, 2)}
-                        </text>
-                      </>
-                    )}
-                    <circle cx={faceCx} cy={faceCy} r={3.5} fill="var(--text-primary)" />
-                  </g>
-                );
-              })()
-            )}
-
-            {/* Area & slab volume summary box inside card */}
-            <rect
-              x={cardX + 18}
-              y={cardY + cardH - 118}
-              width={cardW - 36}
-              height={98}
-              rx={8}
-              fill="var(--bg-subtle)"
-              stroke="var(--math-callout-border)"
-              strokeWidth={1}
-            />
-            <text
-              x={faceCx}
-              y={cardY + cardH - 93}
-              textAnchor="middle"
-              fontSize="11.5"
-              fontWeight="700"
-              fill="var(--text-secondary)"
-              fontFamily="var(--font-sans)"
-            >
-              Slice Area &amp; Slab Volume
-            </text>
-            <text
-              x={faceCx}
-              y={cardY + cardH - 68}
-              textAnchor="middle"
-              fontSize="12.5"
-              fontWeight="700"
-              fill="var(--math-area)"
-              fontFamily="var(--font-mono)"
-            >
-              A(x) = {formatNum(sliceEval.area, 3)}
-            </text>
-            <text
-              x={faceCx}
-              y={cardY + cardH - 44}
-              textAnchor="middle"
-              fontSize="11.5"
-              fontWeight="600"
-              fill="var(--text-primary)"
-              fontFamily="var(--font-mono)"
-            >
-              dV = A·dx = {formatNum(sliceEval.area * dx, 3)}
-            </text>
           </svg>
         </div>
 
         <div className="viz-legend">
           <span className="legend-item">
-            <span className="legend-swatch" style={{ background: 'var(--math-curve)' }} />
-            Outer profile
+            <span className="legend-swatch" style={{ background: CURVE }} />
+            <MathTex tex={solid.outlineTex} />
           </span>
-          {preset === 'washer-lens' && (
-            <span className="legend-item">
-              <span
-                className="legend-swatch"
-                style={{
-                  background: 'transparent',
-                  borderTop: '2.5px dashed var(--math-secant)',
-                }}
-              />
-              Inner hole r(x)
-            </span>
-          )}
           <span className="legend-item">
-            <span
-              className="legend-swatch"
-              style={{ height: 10, background: 'var(--math-area)', opacity: 0.45 }}
-            />
-            Active slice
+            <span className="legend-swatch" style={{ background: RATE }} />
+            {/* A formula would answer the question, and it holds only after the full turn. */}
+            {waiting || turn < 1 ? 'A(x), area of the face' : <MathTex tex={solid.areaTex + (id === 'root' && done ? String.raw`=\pi x` : '')} />}
           </span>
-          <span className="legend-item" style={{ marginLeft: 'auto', opacity: 0.88 }}>
-            <MathTex tex={presetMeta.formulaTex} />
-          </span>
+          <span>A slab and its bar have the same shade. Each square behind the face has area 1.{id !== 'root' && ' Stripes are removed.'}</span>
         </div>
 
         <div className="viz-controls-row">
-          <label className="control-field">
-            <div className="control-label-row">
-              <span>Slice position x</span>
-              <span className="mono-val">x = {formatNum(clampedX, 2)}</span>
-            </div>
-            <input
-              className="range-slider"
-              type="range"
-              min={presetMeta.xMin}
-              max={presetMeta.xMax}
-              step={0.02}
-              value={clampedX}
-              onChange={(e) => {
-                setXSlice(Number(e.target.value));
-                setIsPlaying(false);
-                setActivePromptId('');
-              }}
-            />
-          </label>
-
-          <label className="control-field">
-            <div className="control-label-row">
-              <span>Slice thickness dx</span>
-              <span className="mono-val">dx = {formatNum(dx, 2)}</span>
-            </div>
-            <input
-              className="range-slider"
-              type="range"
-              min={0.06}
-              max={0.4}
-              step={0.02}
-              value={dx}
-              onChange={(e) => {
-                setDx(Number(e.target.value));
-                setActivePromptId('');
-              }}
-            />
-          </label>
+          {waiting
+            ? slider('Your mark', mark === null ? 'not placed' : num(mark, 1), mark ?? 7, [0, Math.floor(solid.top), 0.1], placeMark, false)
+            : slider('Cut at x', num(x), chosen, [0, n - 1, 1], (i) => move({ x: slabMiddle(id, n, i) }))}
+          {id === 'ball'
+            ? slider('Round the corners', `${num(round * 100, 0)}%`, round, [0, 1, 0.05], (value) => move({ round: value }))
+            : slider('Turn the region', `${num(turn * 360, 0)}°`, turn, [0, 1, 1 / 24], (value) => move({ turn: value }))}
+          {slider('Push the slabs', `${num(push * 100, 0)}%`, push, [0, 1, 0.05], (value) => move({ push: value }))}
+          {/* Steps of 4 keep a slab centered at x = 1. */}
+          {slider('Number of slabs', `${n}`, n, [6, 38, 4], (value) => move({ n: value, x }))}
         </div>
       </div>
 
       <aside className="surface-card viz-guide-panel">
         <div>
           <span className="eyebrow">Explore → Notice → Connect</span>
-          <h2 className="panel-heading">Volumes by Slicing</h2>
+          <h2 className="panel-heading">A Volume Is the Area Under a Graph of Areas</h2>
         </div>
 
         <div className="math-readout-box">
           <div className="readout-row">
-            <span>Cross-section</span>
-            <MathTex tex={presetMeta.areaTex} />
+            <span>One slab, one bar</span>
+            <MathTex tex={String.raw`A(x)\,dx`} />
           </div>
           <div className="readout-row">
-            <span>Area at x</span>
-            <MathTex
-              tex={String.raw`A(${formatNum(clampedX, 2)}) = ${formatNum(sliceEval.area, 3)}`}
-            />
-          </div>
-          <div className="readout-row">
-            <span>Accumulated V</span>
-            <MathTex
-              tex={String.raw`\int_{${presetMeta.xMin}}^{${formatNum(clampedX, 2)}} A(t)\,dt = ${formatNum(cumulativeVol, 3)}`}
-            />
-          </div>
-          <div className="readout-row">
-            <span>Total solid V</span>
-            <MathTex
-              tex={String.raw`\int_{${presetMeta.xMin}}^{${presetMeta.xMax}} A(x)\,dx = ${formatNum(exactVolume, 3)}`}
-            />
+            <span>All of them</span>
+            <MathTex tex={id === 'ball' ? String.raw`V=\int_{-2}^{2} A(x)\,dx` : String.raw`V=\int_0^4 A(x)\,dx`} />
           </div>
         </div>
 
-        <div className="insight-callout">{intuitionText}</div>
+        <div className="insight-callout" style={{ whiteSpace: 'pre-line' }} aria-live={playing ? 'off' : 'polite'}>
+          {message}
+        </div>
 
         <div>
           <h3 className="panel-heading" style={{ fontSize: '1rem', marginBottom: '0.55rem' }}>
-            Try These Discoveries
+            Predict, then check
           </h3>
           <div className="prompt-list">
-            {DISCOVERY_PROMPTS.map((prompt) => (
+            {PROMPTS.map((item) => (
               <button
-                key={prompt.id}
+                key={item.title}
                 type="button"
-                className={`prompt-card ${activePromptId === prompt.id ? 'is-active' : ''}`}
-                onClick={() => applyPrompt(prompt)}
+                className={`prompt-card ${prompt === item ? 'is-active' : ''}`}
+                onClick={() => open(item.solid, item.view, item)}
               >
-                <span className="prompt-title">{prompt.title}</span>
-                <span className="prompt-desc">{prompt.description}</span>
+                <span className="prompt-title">{item.title}</span>
+                <span className="prompt-desc">{item.description}</span>
               </button>
             ))}
           </div>

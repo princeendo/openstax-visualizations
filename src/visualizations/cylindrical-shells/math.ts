@@ -1,173 +1,105 @@
-export type ShellPresetId = 'bump' | 'sine-mound' | 'cone-frustum';
+export type ExampleId = 'dome' | 'arch' | 'moved';
 
-export interface ShellPresetMeta {
-  id: ShellPresetId;
+export interface Example {
+  id: ExampleId;
   label: string;
-  xMin: number;
+  f: (x: number) => number;
+  /** Where the level line at height y enters and leaves the region. */
+  edges: (y: number) => [number, number];
   xMax: number;
-  defaultRadius: number;
-  formulaTex: string;
+  yMax: number;
+  strips: number;
+  slabs: number;
+  /** The widest solid reaches from center - reach to center + reach. */
+  center: number;
+  reach: number;
+  /** Heights of the two area graphs, with a little room. */
+  sheetMax: number;
+  slabMax: number;
 }
 
-export const SHELL_PRESETS: ShellPresetMeta[] = [
-  {
-    id: 'bump',
-    label: 'Arch Bump',
-    xMin: 0.2,
-    xMax: 2.8,
-    defaultRadius: 1.5,
-    formulaTex: String.raw`f(x) = x(3 - x),\; x \in [0.2, 2.8]`,
-  },
-  {
-    id: 'sine-mound',
-    label: 'Sine Mound',
-    xMin: 0.2,
-    xMax: 2.8,
-    defaultRadius: 1.6,
-    formulaTex: String.raw`f(x) = 1.8\sin(\pi x / 3),\; x \in [0.2, 2.8]`,
-  },
-  {
-    id: 'cone-frustum',
-    label: 'Sloped Cone',
-    xMin: 0.2,
-    xMax: 2.8,
-    defaultRadius: 1.2,
-    formulaTex: String.raw`f(x) = 2.6 - 0.8x,\; x \in [0.2, 2.8]`,
-  },
-];
+const dome: Example = {
+  id: 'dome',
+  label: 'y = 4 − x²',
+  f: (x) => 4 - x * x,
+  edges: (y) => [0, Math.sqrt(4 - y)],
+  xMax: 2,
+  yMax: 4,
+  strips: 10,
+  slabs: 10,
+  center: 0,
+  reach: 2,
+  sheetMax: 21,
+  slabMax: 4 * Math.PI,
+};
 
-export function getShellPreset(id: ShellPresetId): ShellPresetMeta {
-  return SHELL_PRESETS.find((p) => p.id === id) ?? SHELL_PRESETS[0];
+export const EXAMPLES: Record<ExampleId, Example> = {
+  dome,
+  arch: {
+    id: 'arch',
+    label: 'y = x(3 − x)',
+    f: (x) => x * (3 - x),
+    edges: (y) => [(3 - Math.sqrt(9 - 4 * y)) / 2, (3 + Math.sqrt(9 - 4 * y)) / 2],
+    xMax: 3,
+    yMax: 2.25,
+    strips: 10,
+    slabs: 9,
+    center: 0,
+    reach: 3,
+    sheetMax: 27,
+    slabMax: 9 * Math.PI,
+  },
+  moved: { ...dome, id: 'moved', label: 'Move the axis', center: -1, reach: 3, sheetMax: 41, slabMax: 8 * Math.PI },
+};
+
+/** The middle of strip k. */
+export const stripX = (ex: Example, k: number) => ((k + 0.5) * ex.xMax) / ex.strips;
+export const slabY = (ex: Example, j: number) => ((j + 0.5) * ex.yMax) / ex.slabs;
+
+/** Area of the unrolled wall at x, when the region turns about the line x = axis. */
+export const sheetArea = (ex: Example, x: number, axis: number) => 2 * Math.PI * (x - axis) * ex.f(x);
+
+/** Area of the level cut at height y: a disk, or a ring with a hole. */
+export function slabArea(ex: Example, y: number, axis: number): number {
+  const [inner, outer] = ex.edges(y);
+  return Math.PI * ((outer - axis) ** 2 - (inner - axis) ** 2);
 }
 
-export interface ShellEvaluation {
+/** Exact volume divided by π. */
+export const volumeOverPi = (ex: Example, axis: number) => (ex.id === 'arch' ? 13.5 : 8 - (32 / 3) * axis);
+
+export interface WallPoint {
   x: number;
-  height: number;
-  circumference: number;
-  shellArea: number;
-}
-
-export function evaluateShellHeight(preset: ShellPresetId, x: number): number {
-  switch (preset) {
-    case 'bump':
-      return Math.max(0, x * (3 - x));
-    case 'sine-mound':
-      return Math.max(0, 1.8 * Math.sin((Math.PI * x) / 3));
-    case 'cone-frustum':
-      return Math.max(0, 2.6 - 0.8 * x);
-  }
-}
-
-export function evaluateShell(preset: ShellPresetId, x: number): ShellEvaluation {
-  const height = evaluateShellHeight(preset, x);
-  const circumference = 2 * Math.PI * x;
-  const shellArea = circumference * height;
-  return {
-    x,
-    height,
-    circumference,
-    shellArea,
-  };
-}
-
-export function computeExactShellVolume(preset: ShellPresetId): number {
-  const meta = getShellPreset(preset);
-  if (preset === 'bump') {
-    // \int_{0.2}^{2.8} 2\pi x^2(3-x) dx = 2\pi [x^3 - x^4/4]_{0.2}^{2.8}
-    const anti = (x: number) => x * x * x - 0.25 * x * x * x * x;
-    return 2 * Math.PI * (anti(meta.xMax) - anti(meta.xMin));
-  }
-
-  // High-accuracy composite Simpson integration on [0.2, 2.8]
-  const n = 160;
-  const h = (meta.xMax - meta.xMin) / n;
-  let sum =
-    evaluateShell(preset, meta.xMin).shellArea + evaluateShell(preset, meta.xMax).shellArea;
-  for (let i = 1; i < n; i += 1) {
-    const x = meta.xMin + i * h;
-    sum += (i % 2 === 0 ? 2 : 4) * evaluateShell(preset, x).shellArea;
-  }
-  return (h / 3) * sum;
-}
-
-export interface UnrollSample {
-  t: number;
-  xOuter: number;
-  zOuter: number;
-  xInner: number;
-  zInner: number;
+  z: number;
+  /** Unit vector across the wall. */
+  nx: number;
+  nz: number;
 }
 
 /**
- * Generates horizontal cross-section points for an unrolling cylindrical shell of
- * radius `radius`, thickness `dx`, and unroll fraction `unroll` in [0, 1].
- * At unroll = 0, the points trace a closed cylinder centered at (0, 0) splitting at the front seam.
- * At unroll = 1, the points flatten into a straight rectangular slab of width 2*pi*radius.
+ * The wall seen from above, as `segments + 1` points along the trip of the strip.
+ * open = 0: a circle that starts and ends at the strip, at (radius, 0). open = 1: a straight sheet from left to right.
+ * The length is 2π·radius for every value of open.
  */
-export function sampleUnrollingProfile(
-  radius: number,
-  dx: number,
-  unroll: number,
-  segments = 44,
-): UnrollSample[] {
-  const u = Math.min(1, Math.max(0, unroll));
-  const arcLen = 2 * Math.PI * radius;
-  const phi = 2 * Math.PI * (1 - u);
-  const halfThick = Math.min(dx * 0.5, radius * 0.45);
-
-  const rawPoints: Array<{
-    t: number;
-    x: number;
-    z: number;
-    nx: number;
-    nz: number;
-  }> = [];
-
-  for (let i = 0; i <= segments; i += 1) {
-    const t = -0.5 + i / segments;
-    const s = t * arcLen;
-
-    if (phi < 1e-4) {
-      rawPoints.push({
-        t,
-        x: s,
-        z: 0,
-        nx: 0,
-        nz: -1,
-      });
-    } else {
-      const curvRadius = arcLen / phi;
-      const theta = t * phi;
-      const sinT = Math.sin(theta);
-      const cosT = Math.cos(theta);
-      rawPoints.push({
-        t,
-        x: curvRadius * sinT,
-        z: curvRadius * (1 - cosT),
-        // Outward normal away from curvature center (which is at z = curvRadius)
-        nx: sinT,
-        nz: -cosT,
-      });
-    }
-  }
-
-  // Center z bounds around 0 so the unrolling shell stays visually centered
-  let zMin = Infinity;
-  let zMax = -Infinity;
-  for (const pt of rawPoints) {
-    if (pt.z < zMin) zMin = pt.z;
-    if (pt.z > zMax) zMax = pt.z;
-  }
-  const zOffset = 0.5 * (zMin + zMax);
-
-  return rawPoints.map((pt) => {
-    const zCentered = pt.z - zOffset;
+export function wall(radius: number, open: number, segments = 72): WallPoint[] {
+  const length = 2 * Math.PI * radius;
+  const bend = 2 * Math.PI * (1 - open);
+  const turn = ((1 - open) * Math.PI) / 2;
+  const points = Array.from({ length: segments + 1 }, (_, i) => {
+    const s = i / segments - 0.5;
+    const angle = s * bend;
+    const bent = bend > 1e-4;
+    const x = bent ? (length / bend) * Math.sin(angle) : s * length;
+    const z = bent ? (length / bend) * (1 - Math.cos(angle)) : 0;
     return {
-      t: pt.t,
-      xOuter: pt.x + pt.nx * halfThick,
-      zOuter: zCentered + pt.nz * halfThick,
-      xInner: pt.x - pt.nx * halfThick,
-      zInner: zCentered - pt.nz * halfThick,
+      x: x * Math.cos(turn) + z * Math.sin(turn),
+      z: z * Math.cos(turn) - x * Math.sin(turn),
+      nx: Math.sin(angle - turn),
+      nz: -Math.cos(angle - turn),
     };
   });
+  const middle = (values: number[]) => (Math.min(...values) + Math.max(...values)) / 2;
+  const mx = middle(points.map((p) => p.x));
+  const mz = middle(points.map((p) => p.z));
+  return points.map((p) => ({ ...p, x: p.x - mx, z: p.z - mz }));
 }

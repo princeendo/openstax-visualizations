@@ -1,224 +1,90 @@
-import { clamp, type ViewportBounds } from '../shared/plot';
+export type Solid = 'cone' | 'ball';
 
-export type FrustumPresetId = 'cone' | 'sphere' | 'parabola';
+/** Both solids are turned about the x-axis. The cone is y = ¾x, so its slant triangle is 3, 4, 5. The ball has radius 2. */
+export const SOLIDS = {
+  cone: { from: 0, to: 4, radius: 3 },
+  ball: { from: -2, to: 2, radius: 2 },
+};
 
-export interface FrustumPresetMeta {
-  id: FrustumPresetId;
-  label: string;
-  formulaTex: string;
-  domainMin: number;
-  domainMax: number;
-  defaultA: number;
-  defaultB: number;
-  viewport: ViewportBounds;
-}
-
-export interface Point2D {
-  x: number;
-  y: number;
-}
-
-export interface FrustumBand {
-  index: number; // 1-based
+export interface Band {
   x0: number;
   x1: number;
   r0: number;
   r1: number;
-  rAvg: number;
-  dx: number;
-  dr: number;
+  /** The true width of the band, measured along the surface. */
   ds: number;
-  frustumArea: number;
-  cylinderArea: number;
+  /** The painted surface of the band. */
+  area: number;
+  /** The unrolled band is a sheet `length` by `ds`. This is 2π times the mean radius along the slant. */
+  length: number;
+  /** How fast the radius grows along the slant, dr/ds. The flat strip of a cone band bends through 2π times this. */
+  lean: number;
+  volume: number;
+  /** The volume of a flat slab with the radius at the middle of the slice. */
+  slab: number;
 }
 
-export interface SurfaceAreaSummary {
-  bands: FrustumBand[];
-  frustumTotal: number;
-  cylinderTotal: number;
-  exactArea: number;
-  frustumError: number;
-  cylinderError: number;
-}
+export const radiusAt = (solid: Solid, x: number) => (solid === 'cone' ? 0.75 * x : Math.sqrt(Math.max(0, 4 - x * x)));
 
-export const FRUSTUM_PRESETS: FrustumPresetMeta[] = [
-  {
-    id: 'cone',
-    label: 'Cone Frustum',
-    formulaTex: String.raw`f(x) = 0.6x + 0.5`,
-    domainMin: 0,
-    domainMax: 3.2,
-    defaultA: 0,
-    defaultB: 3.0,
-    viewport: { xMin: -0.45, xMax: 3.65, yMin: -2.9, yMax: 2.9 },
-  },
-  {
-    id: 'sphere',
-    label: 'Spherical Zone',
-    formulaTex: String.raw`f(x) = \sqrt{4 - x^2}`,
-    domainMin: -2.0,
-    domainMax: 2.0,
-    defaultA: -1.8,
-    defaultB: 1.8,
-    viewport: { xMin: -2.5, xMax: 2.5, yMin: -2.6, yMax: 2.6 },
-  },
-  {
-    id: 'parabola',
-    label: 'Paraboloid',
-    formulaTex: String.raw`f(x) = 0.35x^2 + 0.4`,
-    domainMin: 0,
-    domainMax: 2.5,
-    defaultA: 0,
-    defaultB: 2.4,
-    viewport: { xMin: -0.4, xMax: 2.9, yMin: -2.95, yMax: 2.95 },
-  },
-];
+/** Paint for each unit of x: 2πr·ds/dx. On the ball ds/dx = 2/r, so r cancels. */
+export const paintRate = (solid: Solid, x: number) => (solid === 'cone' ? 2 * Math.PI * radiusAt('cone', x) * 1.25 : 4 * Math.PI);
 
-export function getFrustumPreset(id: FrustumPresetId): FrustumPresetMeta {
-  return FRUSTUM_PRESETS.find((p) => p.id === id) ?? FRUSTUM_PRESETS[0];
-}
+/** Angle of a point of the ball, measured from the top. */
+const ballAngle = (x: number) => Math.asin(Math.min(1, Math.max(-1, x / 2)));
 
-/**
- * Evaluates radius f(x) >= 0 for the surface of revolution about the x-axis.
- */
-export function evaluateFrustumRadius(preset: FrustumPresetId, x: number): number {
-  switch (preset) {
-    case 'cone':
-      return Math.max(0, 0.6 * x + 0.5);
-    case 'sphere':
-      return Math.sqrt(Math.max(0, 4 - x * x));
-    case 'parabola':
-      return 0.35 * x * x + 0.4;
-  }
-}
-
-/**
- * Evaluates f'(x) for the profile curve.
- */
-export function evaluateFrustumDerivative(preset: FrustumPresetId, x: number): number {
-  switch (preset) {
-    case 'cone':
-      return 0.6;
-    case 'sphere': {
-      const under = 4 - x * x;
-      if (under <= 1e-12) return x >= 0 ? -Infinity : Infinity;
-      return -x / Math.sqrt(under);
-    }
-    case 'parabola':
-      return 0.7 * x;
-  }
-}
-
-function simpsonSurfaceArea(preset: FrustumPresetId, a: number, b: number, steps = 400): number {
-  const n = steps % 2 === 0 ? steps : steps + 1;
-  const h = (b - a) / n;
-  let sum = 0;
-  for (let i = 0; i <= n; i += 1) {
-    const x = a + i * h;
-    const r = evaluateFrustumRadius(preset, x);
-    const rp = evaluateFrustumDerivative(preset, x);
-    const integrand = 2 * Math.PI * r * Math.hypot(1, rp);
-    const weight = i === 0 || i === n ? 1 : i % 2 === 1 ? 4 : 2;
-    sum += weight * integrand;
-  }
-  return (h / 3) * sum;
-}
-
-/**
- * Computes exact surface area S = \int_a^b 2\pi f(x)\sqrt{1 + (f'(x))^2}\,dx.
- */
-export function computeExactSurfaceArea(preset: FrustumPresetId, a: number, b: number): number {
-  if (b <= a) return 0;
-  switch (preset) {
-    case 'cone': {
-      const slantFactor = Math.hypot(1, 0.6);
-      const avgRadius = 0.5 * (evaluateFrustumRadius('cone', a) + evaluateFrustumRadius('cone', b));
-      return 2 * Math.PI * avgRadius * (b - a) * slantFactor;
-    }
-    case 'sphere':
-      // Archimedes' hat-box theorem: 2*pi*R*h with R = 2, h = b - a
-      return 4 * Math.PI * (b - a);
-    case 'parabola':
-      return simpsonSurfaceArea(preset, a, b, 400);
-  }
-}
-
-/**
- * Samples the top profile curve across [xMin, xMax].
- */
-export function sampleFrustumProfile(
-  preset: FrustumPresetId,
-  xMin: number,
-  xMax: number,
-  samples = 220,
-): Point2D[] {
-  const meta = getFrustumPreset(preset);
-  const lo = Math.max(xMin, meta.domainMin);
-  const hi = Math.min(xMax, meta.domainMax);
-  if (hi <= lo) return [];
-  const pts: Point2D[] = [];
-  for (let i = 0; i <= samples; i += 1) {
-    const x = lo + (i / samples) * (hi - lo);
-    pts.push({ x, y: evaluateFrustumRadius(preset, x) });
-  }
-  return pts;
-}
-
-/**
- * Computes tapered frustum band areas vs flat cylinder ring areas.
- */
-export function computeSurfaceAreaSummary(
-  preset: FrustumPresetId,
-  aInput: number,
-  bInput: number,
-  nInput: number,
-): SurfaceAreaSummary {
-  const meta = getFrustumPreset(preset);
-  const n = Math.max(1, Math.round(nInput));
-  const a = clamp(Math.min(aInput, bInput), meta.domainMin, meta.domainMax);
-  const b = clamp(Math.max(aInput, bInput), meta.domainMin, meta.domainMax);
-  const dx = (b - a) / n;
-
-  const bands: FrustumBand[] = [];
-  let frustumTotal = 0;
-  let cylinderTotal = 0;
-
-  for (let i = 0; i < n; i += 1) {
-    const x0 = a + i * dx;
-    const x1 = a + (i + 1) * dx;
-    const r0 = evaluateFrustumRadius(preset, x0);
-    const r1 = evaluateFrustumRadius(preset, x1);
-    const rAvg = 0.5 * (r0 + r1);
-    const dr = r1 - r0;
-    const ds = Math.hypot(dx, dr);
-    const frustumArea = 2 * Math.PI * rAvg * ds;
-    const cylinderArea = 2 * Math.PI * rAvg * dx;
-
-    bands.push({
-      index: i + 1,
-      x0,
-      x1,
-      r0,
-      r1,
-      rAvg,
-      dx,
-      dr,
-      ds,
-      frustumArea,
-      cylinderArea,
-    });
-    frustumTotal += frustumArea;
-    cylinderTotal += cylinderArea;
-  }
-
-  const exactArea = computeExactSurfaceArea(preset, a, b);
-
+export function makeBand(solid: Solid, x0: number, x1: number): Band {
+  const dx = x1 - x0;
+  const r0 = radiusAt(solid, x0);
+  const r1 = radiusAt(solid, x1);
+  const cubes = (x1 ** 3 - x0 ** 3) / 3;
+  const ds = solid === 'cone' ? 1.25 * dx : 2 * (ballAngle(x1) - ballAngle(x0));
+  const area = solid === 'cone' ? Math.PI * (r0 + r1) * ds : 4 * Math.PI * dx;
   return {
-    bands,
-    frustumTotal,
-    cylinderTotal,
-    exactArea,
-    frustumError: Math.abs(exactArea - frustumTotal),
-    cylinderError: Math.abs(exactArea - cylinderTotal),
+    x0, x1, r0, r1, ds, area,
+    length: area / ds,
+    lean: solid === 'cone' ? 0.6 : -Math.sin((ballAngle(x0) + ballAngle(x1)) / 2),
+    volume: Math.PI * (solid === 'cone' ? 0.5625 * cubes : 4 * dx - cubes),
+    slab: Math.PI * radiusAt(solid, (x0 + x1) / 2) ** 2 * dx,
   };
 }
+
+export function cut(solid: Solid, n: number): Band[] {
+  const { from, to } = SOLIDS[solid];
+  const at = (i: number) => from + ((to - from) * i) / n;
+  return Array.from({ length: n }, (_, i) => makeBand(solid, at(i), at(i + 1)));
+}
+
+/** The end of the spoke at the middle of a ball band's arc. The slope there is −x/r, so ds/dx = 2/r. */
+export const spokeEnd = (band: Band) => ({ x: -2 * band.lean, r: 2 * Math.sqrt(1 - band.lean ** 2) });
+
+/**
+ * A point of a band that is cut along its slant and unrolled. `s` runs along the middle circle from the
+ * cut (−length/2) to the cut, and `w` runs across the band. The result is measured from the middle of the
+ * strip: right, up, and toward the viewer.
+ * t = 0: a closed band around a level axis. t = ½: flat on the page with its true bend. t = 1: straight.
+ * Only the two curvatures change, so the strip never stretches.
+ */
+export function unrollPoint({ length, lean }: Band, s: number, w: number, t: number): [number, number, number] {
+  const roll = 1 - Math.min(1, 2 * t);
+  const bend = Math.min(1, 2 - 2 * t);
+  const inPage = (bend * lean * 2 * Math.PI) / length;
+  const outOfPage = (roll * Math.sqrt(1 - lean ** 2) * 2 * Math.PI) / length;
+  const k = Math.max(1e-6, Math.hypot(inPage, outOfPage));
+  const [sin, cos] = [inPage / k, outOfPage / k];
+  const back = 1 - Math.cos(k * s);
+  // The point in the frame of the strip's middle: across it, along it, and out of its painted side.
+  const across = w * (1 - sin * sin * back) - (sin * back) / k;
+  const along = (1 / k + w * sin) * Math.sin(k * s);
+  const out = -cos * back * (1 / k + w * sin);
+  // Turn that frame from the bottom of the solid until the painted side faces the viewer.
+  const tilt = -Math.asin(lean) * roll;
+  const turn = (roll * Math.PI) / 2;
+  const down = along * Math.cos(turn) + out * Math.sin(turn);
+  return [
+    across * Math.cos(tilt) + down * Math.sin(tilt),
+    across * Math.sin(tilt) - down * Math.cos(tilt),
+    out * Math.cos(turn) - along * Math.sin(turn),
+  ];
+}
+
+export const sum = (bands: Band[], of: (band: Band) => number) => bands.reduce((total, band) => total + of(band), 0);
