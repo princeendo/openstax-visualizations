@@ -1,169 +1,142 @@
 import { clamp } from '../shared/plot';
 
-export type PolarArcPresetId = 'spiral' | 'cardioid' | 'circle-offcenter';
+export type PolarArcPresetId = 'circle' | 'circle-rim' | 'cardioid' | 'spiral';
 
-export interface PolarArcPresetMeta {
+export interface PolarArcPreset {
   id: PolarArcPresetId;
   label: string;
   formulaTex: string;
+  r: (theta: number) => number;
+  dr: (theta: number) => number;
   thetaMin: number;
   thetaMax: number;
   defaultTheta: number;
-  maxRadius: number;
-  centerWorldX: number;
-  centerWorldY: number;
+  /** Middle of the curve in the plane. */
+  center: { x: number; y: number };
+  /** Largest sideways extent of the magnified step. */
+  stepReach: number;
+  /** Shown once the whole curve has been traced. */
+  finding: string;
 }
 
-export interface LocalPolarTriangle {
-  theta1: number;
-  theta2: number;
-  dTheta: number;
-  r1: number;
-  r2: number;
-  dr: number;
-  angularLeg: number;
-  dsApprox: number;
-  chordLength: number;
-  p1: { x: number; y: number };
-  q: { x: number; y: number };
-  p2: { x: number; y: number };
+export interface Point {
+  x: number;
+  y: number;
 }
 
-export const POLAR_ARC_PRESETS: PolarArcPresetMeta[] = [
+export const POLAR_ARC_PRESETS: PolarArcPreset[] = [
   {
-    id: 'spiral',
-    label: 'Spiral',
-    formulaTex: String.raw`r(\theta) = 0.35\theta + 0.5`,
+    id: 'circle',
+    label: 'Circle, pole at center',
+    formulaTex: String.raw`r = 1.3`,
+    r: () => 1.3,
+    dr: () => 0,
     thetaMin: 0,
-    thetaMax: 3 * Math.PI,
-    defaultTheta: 4.2,
-    maxRadius: 3.9,
-    centerWorldX: 0,
-    centerWorldY: 0,
+    thetaMax: 2 * Math.PI,
+    defaultTheta: 1,
+    center: { x: 0, y: 0 },
+    stepReach: 1.4,
+    finding:
+      'Width 2π times height 1.3 is the circumference, 2πr. No step had a radial leg, so r dθ missed nothing.',
+  },
+  {
+    id: 'circle-rim',
+    label: 'Circle, pole on rim',
+    formulaTex: String.raw`r = 2.6\cos\theta`,
+    r: (t) => 2.6 * Math.cos(t),
+    dr: (t) => -2.6 * Math.sin(t),
+    thetaMin: -Math.PI / 2,
+    thetaMax: Math.PI / 2,
+    defaultTheta: -Math.PI / 2,
+    center: { x: 1.3, y: 0 },
+    stepReach: 2.65,
+    finding:
+      'The top edge is flat at 2.6: twice the height of the centered circle over half the angle, so the same length, 8.17. r dθ alone finds only 5.20.',
   },
   {
     id: 'cardioid',
     label: 'Cardioid',
-    formulaTex: String.raw`r(\theta) = 1.3(1 + \cos\theta)`,
+    formulaTex: String.raw`r = 1.3(1 + \cos\theta)`,
+    r: (t) => 1.3 * (1 + Math.cos(t)),
+    dr: (t) => -1.3 * Math.sin(t),
     thetaMin: 0,
     thetaMax: 2 * Math.PI,
-    defaultTheta: 1.05,
-    maxRadius: 2.8,
-    centerWorldX: 0.55,
-    centerWorldY: 0,
+    defaultTheta: 1.5,
+    center: { x: 1.13, y: 0 },
+    stepReach: 1.4,
+    finding:
+      'r dθ alone finds 8.17 of the 10.40. It misses most near 2π/3 and 4π/3, on the way into and out of the pole.',
   },
   {
-    id: 'circle-offcenter',
-    label: 'Off-Center Circle',
-    formulaTex: String.raw`r(\theta) = 2.6\cos\theta`,
-    thetaMin: -Math.PI / 2,
-    thetaMax: Math.PI / 2,
-    defaultTheta: 0.45,
-    maxRadius: 2.8,
-    centerWorldX: 1.25,
-    centerWorldY: 0,
+    id: 'spiral',
+    label: 'Spiral',
+    formulaTex: String.raw`r = 0.5 + 0.35\,\theta`,
+    r: (t) => 0.5 + 0.35 * t,
+    dr: () => 0.35,
+    thetaMin: 0,
+    thetaMax: 2 * Math.PI,
+    defaultTheta: 2.4,
+    center: { x: 0.55, y: -0.58 },
+    stepReach: 1.4,
+    finding:
+      'dr/dθ stays at 0.35 while r grows. The missed band is widest near the pole and thins out as the spiral opens.',
   },
 ];
 
-export function getPolarArcPreset(id: PolarArcPresetId): PolarArcPresetMeta {
+export function getPolarArcPreset(id: PolarArcPresetId): PolarArcPreset {
   return POLAR_ARC_PRESETS.find((item) => item.id === id) ?? POLAR_ARC_PRESETS[0];
 }
 
-export function evaluatePolarArcR(id: PolarArcPresetId, theta: number): number {
-  switch (id) {
-    case 'spiral':
-      return 0.35 * theta + 0.5;
-    case 'cardioid':
-      return 1.3 * (1 + Math.cos(theta));
-    case 'circle-offcenter':
-      return 2.6 * Math.cos(theta);
-  }
+export function polarPoint(r: number, theta: number): Point {
+  return { x: r * Math.cos(theta), y: r * Math.sin(theta) };
 }
 
-export function evaluatePolarArcDr(id: PolarArcPresetId, theta: number): number {
-  switch (id) {
-    case 'spiral':
-      return 0.35;
-    case 'cardioid':
-      return -1.3 * Math.sin(theta);
-    case 'circle-offcenter':
-      return -2.6 * Math.sin(theta);
-  }
+export function sampleRange<T>(a: number, b: number, steps: number, f: (t: number) => T): T[] {
+  return Array.from({ length: steps + 1 }, (_, i) => f(a + ((b - a) * i) / steps));
 }
 
-export function samplePolarArcCurve(
-  id: PolarArcPresetId,
-  thetaStart: number,
-  thetaEnd: number,
-  steps = 360,
-): Array<{ theta: number; r: number; x: number; y: number }> {
-  const safeSteps = Math.max(8, Math.round(steps));
-  const pts: Array<{ theta: number; r: number; x: number; y: number }> = [];
-  for (let i = 0; i <= safeSteps; i++) {
-    const t = thetaStart + ((thetaEnd - thetaStart) * i) / safeSteps;
-    const r = evaluatePolarArcR(id, t);
-    pts.push({ theta: t, r, x: r * Math.cos(t), y: r * Math.sin(t) });
-  }
-  return pts;
+/** Curve length per radian, which is the arc length integrand. */
+export function lengthRate(preset: PolarArcPreset, theta: number): number {
+  return Math.hypot(preset.r(theta), preset.dr(theta));
 }
 
-export function computeLocalPolarTriangle(
-  id: PolarArcPresetId,
-  theta: number,
-  dTheta: number,
-): LocalPolarTriangle {
-  const theta1 = theta;
-  const theta2 = theta + dTheta;
-  const r1 = evaluatePolarArcR(id, theta1);
-  const r2 = evaluatePolarArcR(id, theta2);
-  const dr = r2 - r1;
-  const angularLeg = Math.abs(r1) * dTheta;
-  const dsApprox = Math.hypot(angularLeg, dr);
-
-  const p1 = { x: r1 * Math.cos(theta1), y: r1 * Math.sin(theta1) };
-  const q = { x: r1 * Math.cos(theta2), y: r1 * Math.sin(theta2) };
-  const p2 = { x: r2 * Math.cos(theta2), y: r2 * Math.sin(theta2) };
-  const chordLength = Math.hypot(p2.x - p1.x, p2.y - p1.y);
-
+/**
+ * The step from theta to theta + dTheta, enlarged by 1/dTheta and turned so that
+ * x points away from the pole and y points along increasing theta.
+ * At this size the circular leg is exactly r long and `height` is chord / dTheta.
+ */
+export function magnifiedStep(preset: PolarArcPreset, theta: number, dTheta: number) {
+  const r1 = preset.r(theta);
+  const place = (r: number, turn: number): Point => {
+    const p = polarPoint(r, turn);
+    return { x: (p.x - r1) / dTheta, y: p.y / dTheta };
+  };
+  const p2 = place(preset.r(theta + dTheta), dTheta);
   return {
-    theta1,
-    theta2,
-    dTheta,
-    r1,
-    r2,
-    dr,
-    angularLeg,
-    dsApprox,
-    chordLength,
-    p1,
-    q,
+    arc: sampleRange(0, dTheta, 24, (s) => place(r1, s)),
+    curve: sampleRange(0, dTheta, 24, (s) => place(preset.r(theta + s), s)),
+    q: place(r1, dTheta),
     p2,
+    height: Math.hypot(p2.x, p2.y),
   };
 }
 
 /**
- * Integrates sqrt(r^2 + (dr/dtheta)^2) from a to b using composite Simpson's rule.
+ * The drawn legs per radian (r dθ is the circular arc, dr the actual change in r)
+ * and their shares of the hypotenuse, whose squares add to 1.
  */
-export function integratePolarArcLength(
-  id: PolarArcPresetId,
-  a: number,
-  b: number,
-  subdivisions = 400,
-): number {
-  if (b <= a) return 0;
-  const n = Math.max(4, subdivisions + (subdivisions % 2));
+export function stepShares(preset: PolarArcPreset, theta: number, dTheta: number) {
+  const r = preset.r(theta);
+  const dr = Math.abs(preset.r(theta + dTheta) - r) / dTheta;
+  const size = Math.hypot(r, dr);
+  return { size, around: r / size, away: dr / size };
+}
+
+/** Composite Simpson's rule. */
+export function integrate(f: (t: number) => number, a: number, b: number, n = 400): number {
   const h = (b - a) / n;
-  let sum = 0;
-
-  for (let i = 0; i <= n; i++) {
-    const t = a + i * h;
-    const r = evaluatePolarArcR(id, t);
-    const dr = evaluatePolarArcDr(id, t);
-    const speed = Math.hypot(r, dr);
-    const coeff = i === 0 || i === n ? 1 : i % 2 === 1 ? 4 : 2;
-    sum += coeff * speed;
-  }
-
+  let sum = f(a) + f(b);
+  for (let i = 1; i < n; i++) sum += (i % 2 === 1 ? 4 : 2) * f(a + i * h);
   return (sum * h) / 3;
 }
 

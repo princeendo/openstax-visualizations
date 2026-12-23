@@ -1,87 +1,99 @@
 import { describe, expect, test } from 'bun:test';
 import {
-  evaluatePolarR,
-  getPolarPreset,
-  polarToCartesian,
-  samplePolarCurve,
-  splitPolarBySign,
-  unwrapThetaNear,
+  bendPoint,
+  dragTheta,
+  formatPi,
+  otherNames,
+  POLAR_PRESETS,
+  pressTheta,
+  splitBySign,
+  type PolarPresetId,
 } from './math';
 
+const preset = (id: PolarPresetId) => POLAR_PRESETS.find((p) => p.id === id)!;
+const UNIT = 0.9;
+
 describe('polar-coordinates math', () => {
-  test('rose-3 finishes all 3 petals by pi and retraces on [pi, 2pi]', () => {
-    const r0 = evaluatePolarR('rose-3', 0);
-    const rPi = evaluatePolarR('rose-3', Math.PI);
-    const p0 = polarToCartesian(r0, 0);
-    const pPi = polarToCartesian(rPi, Math.PI);
-
-    // At theta = 0, r = +2.4 -> (2.4, 0)
-    expect(p0.x).toBeCloseTo(2.4, 8);
-    expect(p0.y).toBeCloseTo(0, 8);
-
-    // At theta = pi, r = -2.4 -> (-2.4)*(-1) = +2.4 -> same tip (2.4, 0)!
-    expect(rPi).toBeCloseTo(-2.4, 8);
-    expect(pPi.x).toBeCloseTo(2.4, 8);
-    expect(pPi.y).toBeCloseTo(0, 6);
-
-    // Points at theta + pi match points at theta because cos(3(t+pi)) = -cos(3t)
-    for (const theta of [0.2, 0.75, 1.3, 2.1]) {
-      const a = polarToCartesian(evaluatePolarR('rose-3', theta), theta);
-      const b = polarToCartesian(
-        evaluatePolarR('rose-3', theta + Math.PI),
-        theta + Math.PI,
-      );
-      expect(a.x).toBeCloseTo(b.x, 8);
-      expect(a.y).toBeCloseTo(b.y, 8);
+  test('bending starts at the graph, ends at the polar point and keeps every bar length', () => {
+    for (const [theta, r] of [[0.7, 2], [Math.PI, -1], [5, 1.3]]) {
+      const flat = bendPoint(theta, r, 0, UNIT);
+      expect(flat.x).toBeCloseTo(r, 9);
+      expect(flat.y).toBeCloseTo(UNIT * theta, 9);
+      const polar = bendPoint(theta, r, 1, UNIT);
+      expect(polar.x).toBeCloseTo(r * Math.cos(theta), 9);
+      expect(polar.y).toBeCloseTo(r * Math.sin(theta), 9);
+      const almostFlat = bendPoint(theta, r, 1e-5, UNIT);
+      expect(almostFlat.x).toBeCloseTo(flat.x, 3);
+      expect(almostFlat.y).toBeCloseTo(flat.y, 3);
+      for (const s of [0.2, 0.5, 0.9]) {
+        const base = bendPoint(theta, 0, s, UNIT);
+        const tip = bendPoint(theta, r, s, UNIT);
+        expect(Math.hypot(tip.x - base.x, tip.y - base.y)).toBeCloseTo(Math.abs(r), 9);
+      }
     }
   });
 
-  test('limacon has negative r strictly on (2pi/3, 4pi/3) producing inner loop on +x side', () => {
-    expect(evaluatePolarR('limacon', (2 * Math.PI) / 3)).toBeCloseTo(0, 8);
-    expect(evaluatePolarR('limacon', (4 * Math.PI) / 3)).toBeCloseTo(0, 8);
-    expect(evaluatePolarR('limacon', Math.PI)).toBeCloseTo(-1, 8);
-
-    // Reflected across origin: r = -1 at theta = pi lands at (+1, 0)
-    const innerTip = polarToCartesian(evaluatePolarR('limacon', Math.PI), Math.PI);
-    expect(innerTip.x).toBeCloseTo(1, 8);
-    expect(innerTip.y).toBeCloseTo(0, 8);
-
-    const segs = splitPolarBySign('limacon', 0, 2 * Math.PI, 360);
-    const negSegs = segs.filter((s) => s.sign === 'neg');
-    expect(negSegs.length).toBe(1);
-    expect(negSegs[0].points[0].theta).toBeCloseTo((2 * Math.PI) / 3, 2);
-    expect(negSegs[0].points[negSegs[0].points.length - 1].theta).toBeCloseTo(
-      (4 * Math.PI) / 3,
-      2,
-    );
-  });
-
-  test('cardioid touches pole at pi and stays non-negative everywhere', () => {
-    const samples = samplePolarCurve('cardioid', 0, 2 * Math.PI, 200);
-    for (const pt of samples) {
-      expect(pt.r).toBeGreaterThanOrEqual(-1e-12);
+  test('small drags follow the pointer from either end, at every bend', () => {
+    for (const p of POLAR_PRESETS) {
+      for (const s of [0, 0.2, 0.6, 1]) {
+        for (const direction of [1, -1]) {
+          const start = direction === 1 ? 0 : p.thetaMax;
+          let theta = start;
+          for (let i = 1; i <= 60; i++) {
+            const target = start + direction * 0.1 * i;
+            // A pointer on the bar's line, whatever the sign or size of r there.
+            theta = dragTheta(bendPoint(target, 1, s, UNIT), s, UNIT, theta);
+            expect(theta).toBeCloseTo(target, 6);
+          }
+        }
+      }
     }
-    expect(evaluatePolarR('cardioid', Math.PI)).toBeCloseTo(0, 8);
-    expect(evaluatePolarR('cardioid', 0)).toBeCloseTo(2.8, 8);
+    // Past the end the angle keeps counting, so the drag does not jump to the opposite ray.
+    expect(dragTheta({ x: -1, y: -0.1 }, 1, UNIT, -2.9)).toBeLessThan(-3);
   });
 
-  test('spiral runs over [0, 4pi] with linear radial growth', () => {
-    const meta = getPolarPreset('spiral');
-    expect(meta.thetaMax).toBeCloseTo(4 * Math.PI, 8);
-    expect(evaluatePolarR('spiral', 0)).toBeCloseTo(0, 8);
-    expect(evaluatePolarR('spiral', 4 * Math.PI)).toBeCloseTo(Math.PI, 8);
+  test('a press finds the bar under the pointer and keeps the current theta on a tie', () => {
+    const press = (id: PolarPresetId, theta: number, current: number, s = 1) =>
+      pressTheta(bendPoint(theta, preset(id).r(theta), s, UNIT), preset(id), s, UNIT, current);
+    for (const p of POLAR_PRESETS) {
+      for (const s of [0, 0.2, 0.6, 1]) expect(press(p.id, 1.9, 1.7, s)).toBeCloseTo(1.9, 6);
+    }
+    // The inner loop is the negative bar, not the outer curve's ray.
+    expect(press('limacon', 3, 0)).toBeCloseTo(3, 6);
+    for (const end of [0, 2 * Math.PI]) {
+      expect(press('limacon', end, end)).toBeCloseTo(end, 6);
+      expect(pressTheta({ x: 2.98, y: -0.04 }, preset('limacon'), 1, UNIT, end)).toBeCloseTo(end, 1);
+    }
   });
 
-  test('unwrapThetaNear supports multi-turn dragging without jumping', () => {
-    // Near 2.5*pi (raw angle 0.5*pi), dragging slightly past 2.5*pi stays on turn 2
-    const next = unwrapThetaNear(0.55 * Math.PI, 2.5 * Math.PI, 0, 4 * Math.PI);
-    expect(next).toBeCloseTo(2.55 * Math.PI, 8);
+  test('cos 3θ names each point twice; sin 2θ and the spiral do not', () => {
+    expect(otherNames(preset('rose-3'), 0.4)).toEqual([0.4 + Math.PI]);
+    expect(otherNames(preset('rose-3'), 0.4 + Math.PI)[0]).toBeCloseTo(0.4, 9);
+    expect(otherNames(preset('rose-4'), 0.4)).toEqual([]);
+    expect(otherNames(preset('spiral'), 0.4)).toEqual([]);
+  });
 
-    // Clamps cleanly at bounds
-    expect(unwrapThetaNear(-0.2, 0.05, 0, 2 * Math.PI)).toBe(0);
-    expect(unwrapThetaNear(0.2, 3.95 * Math.PI, 0, 4 * Math.PI)).toBeCloseTo(
-      4 * Math.PI,
-      8,
-    );
+  test('at the pole, every other zero of r is the same point', () => {
+    const others = (id: PolarPresetId, theta: number) => otherNames(preset(id), theta).map(formatPi);
+    expect(others('rose-3', Math.PI / 6)).toEqual(['π/2', '5π/6', '7π/6', '3π/2', '11π/6']);
+    expect(others('rose-4', 0)).toEqual(['π/2', 'π', '3π/2', '2π']);
+    expect(others('limacon', (2 * Math.PI) / 3)).toEqual(['4π/3']);
+    expect(others('limacon', (4 * Math.PI) / 3)).toEqual(['2π/3']);
+    expect(others('cardioid', Math.PI)).toEqual([]);
+    expect(others('spiral', 0)).toEqual([]);
+  });
+
+  test('the limaçon has one negative run, between 2π/3 and 4π/3', () => {
+    const negative = splitBySign(preset('limacon'), 2 * Math.PI).filter((run) => run.negative);
+    expect(negative.length).toBe(1);
+    expect(negative[0].points[0].theta).toBeCloseTo((2 * Math.PI) / 3, 2);
+    expect(negative[0].points.at(-1)!.theta).toBeCloseTo((4 * Math.PI) / 3, 2);
+    expect(splitBySign(preset('cardioid'), 2 * Math.PI).some((run) => run.negative)).toBe(false);
+  });
+
+  test('formatPi reduces fractions', () => {
+    expect([0, 1 / 24, 2 / 3, 1, 1.5, 4].map((m) => formatPi(m * Math.PI))).toEqual([
+      '0', 'π/24', '2π/3', 'π', '3π/2', '4π',
+    ]);
   });
 });

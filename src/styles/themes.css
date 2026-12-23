@@ -58,6 +58,7 @@
   --math-delta-stroke: rgba(180, 83, 9, 0.55);
   --math-handle-p: #1d4ed8;
   --math-handle-q: #d97706;
+  --math-parameter: #9230ac;
   --math-handle-ring: #fffdf8;
   --math-handle-label: #ffffff;
   --math-callout-bg: rgba(255, 253, 248, 0.94);
@@ -120,6 +121,7 @@
   --math-delta-stroke: rgba(251, 191, 36, 0.68);
   --math-handle-p: #38bdf8;
   --math-handle-q: #fbbf24;
+  --math-parameter: #c084fc;
   --math-handle-ring: #0b101b;
   --math-handle-label: #07111e;
   --math-callout-bg: rgba(17, 24, 39, 0.92);

@@ -1,182 +1,182 @@
-import { clamp, type ViewportBounds } from '../shared/plot';
+import { clamp } from '../shared/plot';
 
-export type ParametricPresetId = 'lissajous' | 'cycloid' | 'loop-cubic' | 'ellipse';
-export type LissajousRatioId = '2:3' | '3:4' | '1:2';
+export type CurveId = 'circle' | 'pace' | 'waves' | 'wheel' | 'graph' | 'loop';
 
-export interface ParametricCurveParams {
-  ratio: LissajousRatioId;
-  delta: number;
+export interface Point {
+  x: number;
+  y: number;
 }
 
-export interface ParametricPresetMeta {
-  id: ParametricPresetId;
-  label: string;
-  formulaTex: string;
+/** The adjustable pair x = cos t, y = sin(speed * t + shift). */
+export interface Waves {
+  speed: number;
+  shift: number;
+}
+
+export interface Curve {
+  xTex: string;
+  yTex: string;
   tMin: number;
   tMax: number;
-  defaultT: number;
-  viewport: ViewportBounds;
+  /** Time between the marks on the curve. */
+  step: number;
+  /** Spacing of the labelled times: whole numbers or multiples of pi. */
+  tTick: number;
+  tick: number;
+  /** The plane is a square of this half-width around the center, so both axes share one scale. */
+  center: Point;
+  half: number;
+  /** Exact times when the curve passes through a point it also visits at another time. */
+  crossings: number[];
+  at: (t: number) => Point;
 }
 
-export const MAIN_PLOT_WIDTH = 800;
-export const MAIN_PLOT_HEIGHT = 338;
-const ASPECT_RATIO = MAIN_PLOT_WIDTH / MAIN_PLOT_HEIGHT; // ~2.36686
+export const CURVE_LABELS: Record<CurveId, string> = {
+  circle: 'Unit circle',
+  pace: 'Speeding up',
+  waves: 'Two waves',
+  wheel: 'Rolling wheel',
+  graph: 'y = f(x)',
+  loop: 'Loop',
+};
 
-function balancedViewport(yMin: number, yMax: number, xCenter = 0): ViewportBounds {
-  const ySpan = yMax - yMin;
-  const xHalf = (ySpan * ASPECT_RATIO) / 2;
-  return {
-    xMin: xCenter - xHalf,
-    xMax: xCenter + xHalf,
-    yMin,
-    yMax,
-  };
+const { PI, cos, sin } = Math;
+
+const TURN = {
+  tMin: 0,
+  tMax: 2 * PI,
+  step: PI / 12,
+  tTick: PI,
+  tick: 1,
+  center: { x: 0, y: 0 },
+  half: 1.35,
+  crossings: [],
+};
+
+const LOOP_CROSSING_T = Math.sqrt(2.2);
+const CUBIC = {
+  yTex: 't^3 - 2.2t',
+  tMin: -1.8,
+  tMax: 1.8,
+  step: 0.2,
+  tTick: 1,
+  tick: 1,
+  center: { x: 0, y: 0 },
+  half: 2.4,
+};
+
+/** sin(speed * t + shift), with the shift as a fraction of pi in 24ths. */
+export function wavesTex({ speed, shift }: Waves): string {
+  const angle = speed === 1 ? 't' : `${speed}t`;
+  const n = Math.round((shift / PI) * 24);
+  if (n === 0) return String.raw`\sin ${angle}`;
+  const factor = [24, 12, 8, 6, 4, 3, 2, 1].find((d) => n % d === 0) ?? 1;
+  const top = `${n === factor ? '' : n / factor}\\pi`;
+  const tex = String.raw`\sin\left(${angle} + ${factor === 24 ? top : String.raw`\tfrac{${top}}{${24 / factor}}`}\right)`;
+  return speed === 1 && n === 12 ? String.raw`${tex} = \cos t` : tex;
 }
 
-export const PARAMETRIC_PRESETS: ParametricPresetMeta[] = [
-  {
-    id: 'lissajous',
-    label: 'Lissajous',
-    formulaTex: String.raw`x = 2.4\sin(at+\delta),\; y = 2\sin(bt)`,
-    tMin: 0,
-    tMax: 2 * Math.PI,
-    defaultT: 1.4 * Math.PI,
-    viewport: balancedViewport(-2.5, 2.5, 0),
-  },
-  {
-    id: 'cycloid',
-    label: 'Cycloid',
-    formulaTex: String.raw`x = t - \sin t,\; y = 1 - \cos t`,
-    tMin: 0,
-    tMax: 4 * Math.PI,
-    defaultT: 2 * Math.PI,
-    viewport: balancedViewport(-1.5, 4.5, 2 * Math.PI),
-  },
-  {
-    id: 'loop-cubic',
-    label: 'Cubic Loop',
-    formulaTex: String.raw`x = t^2 - 1.8,\; y = t^3 - 2.2t`,
-    tMin: -1.9,
-    tMax: 1.9,
-    defaultT: Math.sqrt(2.2),
-    viewport: balancedViewport(-3.0, 3.0, 0),
-  },
-  {
-    id: 'ellipse',
-    label: 'Ellipse',
-    formulaTex: String.raw`x = 2.8\cos t,\; y = 1.8\sin t`,
-    tMin: 0,
-    tMax: 2 * Math.PI,
-    defaultT: Math.PI / 3,
-    viewport: balancedViewport(-2.4, 2.4, 0),
-  },
-];
-
-export function getParametricPreset(id: ParametricPresetId): ParametricPresetMeta {
-  return PARAMETRIC_PRESETS.find((p) => p.id === id) ?? PARAMETRIC_PRESETS[0];
-}
-
-export function parseLissajousRatio(ratio: LissajousRatioId): { a: number; b: number } {
-  if (ratio === '3:4') return { a: 3, b: 4 };
-  if (ratio === '1:2') return { a: 1, b: 2 };
-  return { a: 2, b: 3 };
-}
-
-export function evaluateParametricPoint(
-  preset: ParametricPresetId,
-  t: number,
-  params: ParametricCurveParams,
-): { x: number; y: number } {
-  if (preset === 'lissajous') {
-    const { a, b } = parseLissajousRatio(params.ratio);
-    return {
-      x: 2.4 * Math.sin(a * t + params.delta),
-      y: 2.0 * Math.sin(b * t),
-    };
+export function getCurve(id: CurveId, { speed, shift }: Waves): Curve {
+  switch (id) {
+    case 'circle':
+      return { ...TURN, xTex: String.raw`\cos t`, yTex: String.raw`\sin t`, at: (t) => ({ x: cos(t), y: sin(t) }) };
+    case 'pace':
+      return {
+        ...TURN,
+        xTex: String.raw`\cos\frac{t^2}{2\pi}`,
+        yTex: String.raw`\sin\frac{t^2}{2\pi}`,
+        at: (t) => ({ x: cos((t * t) / (2 * PI)), y: sin((t * t) / (2 * PI)) }),
+      };
+    case 'waves':
+      return {
+        ...TURN,
+        xTex: String.raw`\cos t`,
+        yTex: wavesTex({ speed, shift }),
+        // x repeats at 2 pi - t. When cos(shift) = 0 the whole curve retraces itself, so no crossing stands out.
+        crossings:
+          Math.abs(cos(shift)) < 1e-9
+            ? []
+            : Array.from({ length: 2 * speed - 1 }, (_, i) => ((i + 1) * PI) / speed).filter((_, i) => i + 1 !== speed),
+        at: (t) => ({ x: cos(t), y: sin(speed * t + shift) }),
+      };
+    case 'wheel':
+      return {
+        xTex: String.raw`t - \sin t`,
+        yTex: String.raw`1 - \cos t`,
+        tMin: 0,
+        tMax: 3 * PI,
+        step: PI / 8,
+        tTick: PI,
+        tick: 2,
+        center: { x: 1.5 * PI, y: 1 },
+        half: 5.9,
+        crossings: [],
+        at: (t) => ({ x: t - sin(t), y: 1 - cos(t) }),
+      };
+    case 'graph':
+      return { ...CUBIC, xTex: 't', crossings: [], at: (t) => ({ x: t, y: t ** 3 - 2.2 * t }) };
+    case 'loop':
+      return {
+        ...CUBIC,
+        xTex: 't^2 - 1.8',
+        crossings: [-LOOP_CROSSING_T, LOOP_CROSSING_T],
+        at: (t) => ({ x: t * t - 1.8, y: t ** 3 - 2.2 * t }),
+      };
   }
-  if (preset === 'cycloid') {
-    return {
-      x: t - Math.sin(t),
-      y: 1 - Math.cos(t),
-    };
-  }
-  if (preset === 'loop-cubic') {
-    return {
-      x: t * t - 1.8,
-      y: t * t * t - 2.2 * t,
-    };
-  }
-  return {
-    x: 2.8 * Math.cos(t),
-    y: 1.8 * Math.sin(t),
-  };
 }
 
-export function sampleParametricTrajectory(
-  preset: ParametricPresetId,
-  tStart: number,
-  tEnd: number,
-  params: ParametricCurveParams,
-  samples = 280,
-): Array<{ t: number; x: number; y: number }> {
-  const pts: Array<{ t: number; x: number; y: number }> = [];
-  if (tEnd <= tStart) {
-    const pt = evaluateParametricPoint(preset, tStart, params);
-    return [{ t: tStart, x: pt.x, y: pt.y }];
-  }
-  for (let i = 0; i <= samples; i++) {
-    const t = tStart + ((tEnd - tStart) * i) / samples;
-    const pt = evaluateParametricPoint(preset, t, params);
-    pts.push({ t, x: pt.x, y: pt.y });
-  }
-  return pts;
+/** Moves t onto a crossing when it is within reach, a fraction of the whole time span. */
+export function snapToCrossing(curve: Curve, t: number, reach: number): number {
+  return curve.crossings.find((c) => Math.abs(c - t) <= reach * (curve.tMax - curve.tMin)) ?? t;
 }
 
-/**
- * Finds the parameter t nearest to pointer (wx, wy), gently favoring continuity near currentT
- * when two branches cross (such as the cubic loop or Lissajous figure).
- */
-export function findNearestParametricT(
-  preset: ParametricPresetId,
-  wx: number,
-  wy: number,
-  currentT: number,
-  params: ParametricCurveParams,
-): number {
-  const meta = getParametricPreset(preset);
-  const tSpan = meta.tMax - meta.tMin;
-  const samples = 360;
-  let bestT = clamp(currentT, meta.tMin, meta.tMax);
+export function sampleCurve(curve: Curve, count = 360, tEnd = curve.tMax): Array<Point & { t: number }> {
+  return Array.from({ length: count + 1 }, (_, i) => {
+    const t = curve.tMin + ((tEnd - curve.tMin) * i) / count;
+    return { t, ...curve.at(t) };
+  });
+}
+
+/** The time whose point is nearest to (x, y), favoring times near currentT where branches meet. */
+export function findNearestT(curve: Curve, { x, y }: Point, currentT: number): number {
+  let bestT = currentT;
   let bestScore = Infinity;
-
-  for (let i = 0; i <= samples; i++) {
-    const t = meta.tMin + (tSpan * i) / samples;
-    const pt = evaluateParametricPoint(preset, t, params);
-    const distSq = (pt.x - wx) * (pt.x - wx) + (pt.y - wy) * (pt.y - wy);
-    const dtNorm = Math.abs(t - currentT) / tSpan;
-    const score = distSq + 0.08 * dtNorm * dtNorm;
+  for (const p of sampleCurve(curve)) {
+    const jump = (p.t - currentT) / (curve.tMax - curve.tMin);
+    const score = ((p.x - x) ** 2 + (p.y - y) ** 2) / curve.half ** 2 + 0.01 * jump * jump;
     if (score < bestScore) {
       bestScore = score;
-      bestT = t;
+      bestT = p.t;
     }
   }
   return bestT;
 }
 
-export function getTimeStripViewport(
-  preset: ParametricPresetId,
-  params: ParametricCurveParams,
-): ViewportBounds {
-  const meta = getParametricPreset(preset);
-  if (preset === 'cycloid') {
-    return { xMin: meta.tMin, xMax: meta.tMax, yMin: -0.6, yMax: 13.5 };
-  }
-  if (preset === 'loop-cubic') {
-    return { xMin: meta.tMin, xMax: meta.tMax, yMin: -3.2, yMax: 3.2 };
-  }
-  void params;
-  return { xMin: meta.tMin, xMax: meta.tMax, yMin: -3.2, yMax: 3.2 };
-}
+/**
+ * Other times, strictly between the endpoints, when the curve comes back to its point at time t.
+ * Lingering near the point (a cusp, a turnaround) is not a return: the curve must leave first.
+ */
+export function findOtherVisits(curve: Curve, t: number): number[] {
+  const here = curve.at(t);
+  const distance = (s: number) => Math.hypot(curve.at(s).x - here.x, curve.at(s).y - here.y);
+  const tolerance = curve.half * 0.002;
+  const away = curve.half * 0.09;
+  const samples = sampleCurve(curve).map((p) => ({ t: p.t, d: distance(p.t) }));
+  const visits: number[] = [];
 
-export const CUBIC_LOOP_CROSSING_X = 0.4;
-export const CUBIC_LOOP_CROSSING_T = Math.sqrt(2.2);
+  for (let i = 1; i < samples.length - 1; i++) {
+    if (samples[i].d > samples[i - 1].d || samples[i].d >= samples[i + 1].d) continue;
+    let lo = samples[i - 1].t;
+    let hi = samples[i + 1].t;
+    for (let k = 0; k < 30; k++) {
+      const third = (hi - lo) / 3;
+      if (distance(lo + third) < distance(hi - third)) hi -= third;
+      else lo += third;
+    }
+    const s = (lo + hi) / 2;
+    if (distance(s) > tolerance) continue;
+    const between = samples.filter((p) => (p.t - t) * (p.t - s) < 0);
+    if (between.some((p) => p.d > away)) visits.push(clamp(s, curve.tMin, curve.tMax));
+  }
+  return visits;
+}

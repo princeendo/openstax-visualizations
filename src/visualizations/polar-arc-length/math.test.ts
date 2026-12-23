@@ -1,49 +1,57 @@
 import { describe, expect, test } from 'bun:test';
 import {
-  computeLocalPolarTriangle,
-  evaluatePolarArcDr,
   getPolarArcPreset,
-  integratePolarArcLength,
+  integrate,
+  lengthRate,
+  magnifiedStep,
+  POLAR_ARC_PRESETS,
+  stepShares,
+  type PolarArcPresetId,
 } from './math';
 
+const fullLength = (id: PolarArcPresetId) => {
+  const p = getPolarArcPreset(id);
+  return integrate((t) => lengthRate(p, t), p.thetaMin, p.thetaMax);
+};
+
 describe('polar-arc-length math', () => {
-  test('off-center circle 2.6 cos(theta) has exact circumference 2.6 * pi', () => {
-    const meta = getPolarArcPreset('circle-offcenter');
-    const total = integratePolarArcLength(
-      'circle-offcenter',
-      meta.thetaMin,
-      meta.thetaMax,
-    );
-    expect(total).toBeCloseTo(2.6 * Math.PI, 6);
-
-    // At theta = 0, dr/dtheta = 0 so local wedge is almost purely angular r * dTheta
-    const atZero = computeLocalPolarTriangle('circle-offcenter', 0, 0.05);
-    expect(evaluatePolarArcDr('circle-offcenter', 0)).toBeCloseTo(0, 8);
-    expect(Math.abs(atZero.dr)).toBeLessThan(0.005);
-    expect(atZero.dsApprox).toBeCloseTo(atZero.angularLeg, 4);
+  test('the same circle has the same length from either pole', () => {
+    expect(fullLength('circle')).toBeCloseTo(2.6 * Math.PI, 8);
+    expect(fullLength('circle-rim')).toBeCloseTo(2.6 * Math.PI, 8);
+    const rim = getPolarArcPreset('circle-rim');
+    expect(integrate(rim.r, rim.thetaMin, rim.thetaMax)).toBeCloseTo(5.2, 8);
   });
 
-  test('cardioid 1.3(1 + cos theta) has exact perimeter 8 * 1.3 = 10.4', () => {
-    const meta = getPolarArcPreset('cardioid');
-    const total = integratePolarArcLength('cardioid', meta.thetaMin, meta.thetaMax, 600);
-    expect(total).toBeCloseTo(10.4, 4);
-
-    // Pinch at theta = pi: r = 0 and r' = 0
-    const pinch = computeLocalPolarTriangle('cardioid', Math.PI, 0.1);
-    expect(pinch.r1).toBeCloseTo(0, 8);
-    expect(pinch.angularLeg).toBeCloseTo(0, 8);
+  test('cardioid length is 10.4 and r dθ alone finds 2.6π', () => {
+    const p = getPolarArcPreset('cardioid');
+    expect(fullLength('cardioid')).toBeCloseTo(10.4, 4);
+    expect(integrate(p.r, p.thetaMin, p.thetaMax)).toBeCloseTo(2.6 * Math.PI, 8);
   });
 
-  test('orthogonal legs r*dTheta and dr satisfy Pythagorean hypotenuse dsApprox', () => {
-    const tri = computeLocalPolarTriangle('spiral', 3.0, 0.2);
-    expect(tri.dsApprox).toBeCloseTo(Math.hypot(tri.angularLeg, tri.dr), 10);
-    // Relative gap between chord length ||P2 - P1|| and dsApprox shrinks as dTheta -> 0
-    const medTri = computeLocalPolarTriangle('spiral', 3.0, 0.1);
-    const smallTri = computeLocalPolarTriangle('spiral', 3.0, 0.005);
-    const medRelErr = Math.abs(medTri.chordLength - medTri.dsApprox) / medTri.dsApprox;
-    const smallRelErr =
-      Math.abs(smallTri.chordLength - smallTri.dsApprox) / smallTri.dsApprox;
-    expect(smallRelErr).toBeLessThan(medRelErr);
-    expect(smallRelErr).toBeLessThan(0.001);
+  test('magnified step tends to a right triangle with legs r and dr/dθ', () => {
+    for (const p of POLAR_ARC_PRESETS) {
+      const step = magnifiedStep(p, 0.7, 1e-5);
+      expect(step.q.x).toBeCloseTo(0, 3);
+      expect(step.q.y).toBeCloseTo(p.r(0.7), 3);
+      expect(step.p2.x).toBeCloseTo(p.dr(0.7), 3);
+      expect(step.height).toBeCloseTo(lengthRate(p, 0.7), 3);
+    }
+  });
+
+  test('shares describe the drawn step, not the rate at its start', () => {
+    const rim = getPolarArcPreset('circle-rim');
+    const fromTop = stepShares(rim, 0, 0.5);
+    expect(fromTop.around).toBeCloseTo(0.971, 3);
+    expect(fromTop.away).toBeCloseTo(0.238, 3);
+    expect(stepShares(rim, -0.25, 0.5).away).toBeCloseTo(0, 10);
+    expect(stepShares(rim, -Math.PI / 2, 0.3).around).toBeCloseTo(0, 10);
+    // A wide step across the cardioid's cusp starts and ends at the same small r.
+    expect(stepShares(getPolarArcPreset('cardioid'), Math.PI - 0.25, 0.5).size).toBeLessThan(0.05);
+  });
+
+  test('magnified height times dθ is the real chord', () => {
+    // A chord of a circle of radius 1.3 seen from the rim subtends 2 dθ at the center.
+    const step = magnifiedStep(getPolarArcPreset('circle-rim'), 0.4, 0.3);
+    expect(step.height * 0.3).toBeCloseTo(2.6 * Math.sin(0.3), 10);
   });
 });

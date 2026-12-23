@@ -1,0 +1,115 @@
+# Insight review
+
+The question for every exhibit: does using it change what a student understands, or does it only display information? Volume 2 Chapter 7 is the pilot. The maintainer reviews it before the standard is applied to other chapters.
+
+## Process
+
+- The unit of review is an exhibit. An exhibit shared between volumes is reviewed once, for every section that uses it.
+- Two reviewers look at the running page each round, with fresh eyes and the history of earlier findings. A builder makes the requested changes between rounds.
+- An exhibit is finished after at least three rounds, when both reviewers ask for no changes in two successive rounds.
+- Reviewers separate **required changes** from optional notes. Only required changes block. A required change names what a student would misunderstand, miss or be unable to do.
+
+**Insight reviewer:** questions 1–4. **Craft reviewer:** questions 5–8.
+
+## Standard
+
+1. **Aha.** Name the one idea in a sentence. The student should find it by moving something, before reading the explanation. Numbers confirm it.
+2. **Cause is visible.** When one representation generates another, they share an axis, a length or a moving part, so the eye can follow it from one to the other. Two graphs that merely update together do not count. Where it makes sense, both can be dragged.
+3. **Prior knowledge.** The picture contains something the student already knows (unit circle, slope triangle, Riemann rectangles, Pythagoras) and the new idea visibly grows from it. A sentence mentioning the old idea is not enough.
+4. **Prediction and contrast.** At least one prompt asks for a prediction the exhibit can prove wrong. Presets differ because each teaches something different, including the usual mistake.
+5. **Color and shading carry meaning.** One color is one quantity in every view, and shading encodes a quantity, sign or order. Meaning never depends on hue alone. Use the theme tokens and check both themes.
+6. **True mathematics.** Text, labels and picture agree in every reachable state, including endpoints and degenerate cases. Equal scales wherever shape, angle or length matters.
+7. **Usable.** Works with mouse, touch and keyboard, with named controls. At 390 px wide there is no horizontal scroll and essential plot text is at least 9 CSS px. Labels do not hide the thing being studied.
+8. **Restraint.** Every element serves the idea. Remove readouts that repeat the picture. More panels is not more insight.
+
+## Chapter color grammar (V2 Ch. 7 / V3 Ch. 1)
+
+| Quantity | Token |
+| --- | --- |
+| The curve | `--math-curve` |
+| Horizontal: x, dx | `--math-secant` |
+| Vertical: y, dy | `--math-area` |
+| Radial: r-direction, dr | `--math-secant` |
+| Angular: r dθ | `--math-area` |
+| Tangent, ds; negative r | `--math-tangent` |
+| The current parameter (t or θ) | `--math-parameter` |
+
+An accumulated quantity uses a translucent fill of its own color in every view where it appears.
+
+## Pilot directions
+
+These are starting points. Reviewers may argue for something better.
+
+### §7.1 `parametric-curves`: two graphs, one moving point
+
+Before: x(t) and y(t) are both drawn as heights in a strip below the curve, so nothing visually carries x(t) to the point's horizontal position. The plane has unequal scales.
+
+- Put y(t) to the right of the plane on the same vertical axis. Put x(t) below it on the same horizontal axis, with time running down. A level beam and a plumb beam join each graph to the moving point.
+- Open on the unit circle, x = cos t and y = sin t, so the student sees the Volume 1 unroller from a new side. The other presets show what changes when the two graphs change.
+- Work both ways: drag the point and the graphs respond; drag time on either graph and the point responds.
+- Mark equal time steps on the curve. Bunched marks mean slow, which sets up §7.2.
+- At a self-crossing, light both times on both graphs.
+- Offer a prediction: show only the two graphs, then reveal the curve they make.
+
+### §7.2 `parametric-calculus`: rates become slope, length and area
+
+Before: only tangents are covered. The section also teaches arc length and area.
+
+- Slope: the velocity's horizontal and vertical legs form the slope triangle, so dy/dx is their ratio. Signs of the two rates explain direction. The two tangents at the crossing stay visible.
+- Length: beside the curve, plot speed against t. The area under it is the distance travelled; the same shading marks the travelled arc. This is Volume 1's distance-from-velocity idea.
+- Area: on one cycloid arch, sweep strips y dx and compare with the rolling wheel's disc. The arch holds exactly three.
+
+### §7.3 `polar-coordinates`: bend the graph around the pole
+
+Before: the two views are linked by a shared cursor, but the transformation between them is left to the imagination.
+
+- Let the student bend the r(θ) graph into the polar curve with one continuous control: the θ-axis closes to the pole, vertical lines become rays, horizontal lines become circles, and each vertical bar becomes a spoke of the same length.
+- Carry sign through the bend: bars below the axis become spokes pointing backward. Keep the forward ray and the reflected point visible together.
+- Let one point show several polar names.
+- Wrap the landmark buttons and stack the views on a phone.
+
+### §7.4 `polar-area-wedges`: wedges are Riemann rectangles in disguise
+
+Before: midpoint wedges on a full cardioid are exact for n ≥ 3, so the gap reads 0.0000 and refinement shows nothing.
+
+- Bracket the area with inner and outer wedges (smallest and largest radius on each slice). The band between them shrinks as n grows.
+- Beside the curve, plot ½r² against θ. Each wedge matches a rectangle of the same area and shade, joining this to Volume 1 Riemann sums.
+- Make the ½ visible: a thin wedge is nearly a triangle with base r Δθ and height r.
+- On the rose, shade a second traversal differently and tally swept area separately from covered area.
+
+### §7.4 `polar-arc-length`: Pythagoras on a polar grid
+
+Before: the step triangle is good, but the panel beside it is mostly numbers, and the "circle, dr = 0" prompt uses a circle whose r changes.
+
+- Add a centered circle, where dr really is zero. Keep the off-center circle as the contrast.
+- Replace the numeric panel with √(r² + r′²) against θ, whose area is the length. Draw r alone beneath it. The shaded gap is the length lost by using only r dθ, the usual mistake.
+- Let the student shrink dθ and watch the curved triangle become straight.
+
+### §7.5 `conic-sections`: cut the cone
+
+Before: no cone appears.
+
+- Tilt a plane through a cone beside the flat curve. One control changes both. The cut and the curve share color, and the moving point appears on both. The tilt for each e comes from e = cos β / cos α, with α and β the angles that the cone's side and the plane make with the axis.
+- The parabola happens when the plane is parallel to the cone's side; past that, the plane meets the other half.
+- Keep focus and directrix. Show PF and e·PD as bars that stay equal while P moves.
+- As e approaches 0, replace the departing directrix with an off-screen arrow and its distance.
+- Optional: a sphere resting on the plane inside the cone touches it exactly at the focus.
+
+## Review log
+
+Required changes per round are shown as insight + craft.
+
+| Exhibit | Main review | After the parameter color was added |
+| --- | --- | --- |
+| `parametric-curves` | 4+2, 0+1, 0+0, 0+0 | craft 0, 0 |
+| `parametric-calculus` | 2+5, 0+2, then 0+1 for seven rounds | 1+1, 0+0, 0+0 |
+| `polar-coordinates` | 5+3, 0+0, 0+1, 0+0, 0+0 | craft 0, 0 |
+| `polar-area-wedges` | 4+2, 0+1, 0+0, 0+0 | not changed |
+| `polar-arc-length` | 3+4, 0+2, 0+0, 0+0 | craft 0, 0 |
+| `conic-sections` | 2+2, 1+0, 0+0, 0+0 | craft 0, 0 |
+
+The last craft change on `parametric-calculus` was a theme color that builders were not allowed to edit. In later chapters, a finding a builder cannot fix goes to the coordinator at once.
+
+Touch was tested by emulation only, not on a real phone.
+
+`--math-parameter` is used only by this chapter's exhibits. Other exhibits still use `--math-handle-q`, which matches `--math-secant` in the dark theme; check this as each chapter is reviewed.

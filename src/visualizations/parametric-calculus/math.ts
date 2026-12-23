@@ -1,202 +1,196 @@
-import { clamp, type ViewportBounds } from '../shared/plot';
+import { clamp, formatNum } from '../shared/plot';
 
-export type ParamCalcPresetId = 'loop' | 'astroid' | 'cycloid';
-export type CriticalFeatureKind = 'horizontal' | 'vertical' | 'cusp';
+export type CurveId = 'loop' | 'astroid' | 'cycloid';
 
-export interface CriticalFeature {
-  t: number;
-  x: number;
-  y: number;
-  kind: CriticalFeatureKind;
-  label: string;
-}
-
-export interface ParamCalcPresetMeta {
-  id: ParamCalcPresetId;
+export interface CurveMeta {
+  id: CurveId;
   label: string;
   formulaTex: string;
-  derivTex: string;
   tMin: number;
   tMax: number;
   defaultT: number;
-  vectorScale: number;
-  viewport: ViewportBounds;
+  tTicks: Array<{ t: number; label: string }>;
+  /** Times where each rate's label sits clear of the other rate. */
+  labelT: { dx: number; dy: number };
+  /** World-space width and height the plane must show, and its center. */
+  frame: { width: number; height: number; cx: number; cy: number };
 }
 
-export const PARAM_CALC_PRESETS: ParamCalcPresetMeta[] = [
+const PI = Math.PI;
+const PI_TICKS = [
+  { t: 0, label: '0' },
+  { t: PI / 2, label: 'π/2' },
+  { t: PI, label: 'π' },
+  { t: (3 * PI) / 2, label: '3π/2' },
+  { t: 2 * PI, label: '2π' },
+];
+
+export const CURVES: CurveMeta[] = [
   {
     id: 'loop',
-    label: 'Cubic Loop',
-    formulaTex: String.raw`x = t^2 - 2,\; y = t^3 - 3t`,
-    derivTex: String.raw`\frac{dx}{dt} = 2t,\; \frac{dy}{dt} = 3t^2 - 3`,
-    tMin: -2.05,
-    tMax: 2.05,
-    defaultT: 1.35,
-    vectorScale: 0.28,
-    viewport: { xMin: -4.0, xMax: 4.0, yMin: -2.75, yMax: 2.75 },
+    label: 'Loop',
+    formulaTex: String.raw`x = t^2 - 2,\; y = \tfrac12(t^3 - 3t)`,
+    tMin: -2,
+    tMax: 2,
+    defaultT: 1.5,
+    tTicks: [-2, -1, 0, 1, 2].map((t) => ({ t, label: String(t).replace('-', '−') })),
+    labelT: { dx: -1.5, dy: -1.7 },
+    frame: { width: 6, height: 3.6, cx: 0.7, cy: 0 },
   },
   {
     id: 'astroid',
     label: 'Astroid',
-    formulaTex: String.raw`x = 2.6\cos^3 t,\; y = 2.6\sin^3 t`,
-    derivTex: String.raw`\frac{dx}{dt} = -7.8\cos^2 t\sin t,\; \frac{dy}{dt} = 7.8\sin^2 t\cos t`,
+    formulaTex: String.raw`x = 2\cos^3 t,\; y = 2\sin^3 t`,
     tMin: 0,
-    tMax: 2 * Math.PI,
-    defaultT: 0.65,
-    vectorScale: 0.32,
-    viewport: { xMin: -4.4, xMax: 4.4, yMin: -3.025, yMax: 3.025 },
+    tMax: 2 * PI,
+    defaultT: PI / 5,
+    tTicks: PI_TICKS,
+    labelT: { dx: 3.76, dy: 0.95 },
+    frame: { width: 6.4, height: 4.7, cx: 0, cy: 0 },
   },
   {
     id: 'cycloid',
     label: 'Cycloid',
-    formulaTex: String.raw`x = 0.8(t-\sin t)-2.2,\; y = 0.8(1-\cos t)-0.5`,
-    derivTex: String.raw`\frac{dx}{dt} = 0.8(1 - \cos t),\; \frac{dy}{dt} = 0.8\sin t`,
+    formulaTex: String.raw`x = t - \sin t,\; y = 1 - \cos t`,
     tMin: 0,
-    tMax: 2.4 * Math.PI,
-    defaultT: 2.1,
-    vectorScale: 0.9,
-    viewport: { xMin: -3.4, xMax: 4.6, yMin: -2.2, yMax: 3.3 },
+    tMax: 2 * PI,
+    defaultT: (2 * PI) / 3,
+    tTicks: PI_TICKS,
+    labelT: { dx: 1.2 * PI, dy: (3 * PI) / 2 },
+    frame: { width: 8.6, height: 4.8, cx: PI, cy: 1 },
   },
 ];
 
-export function getParamCalcPreset(id: ParamCalcPresetId): ParamCalcPresetMeta {
-  return PARAM_CALC_PRESETS.find((p) => p.id === id) ?? PARAM_CALC_PRESETS[0];
+export function getCurve(id: CurveId): CurveMeta {
+  return CURVES.find((c) => c.id === id) ?? CURVES[0];
 }
 
-export type TangentState = 'horizontal' | 'vertical' | 'cusp' | 'oblique';
+/** Both visits of the loop to (1, 0) are at t = ±LOOP_CROSSING_T. */
+export const LOOP_CROSSING_T = Math.sqrt(3);
 
-export interface ParamCalcEvaluation {
-  preset: ParamCalcPresetId;
+/** Slider, drag and landmarks share this grid, so every landmark can be reached exactly. */
+export const T_STEPS = 240;
+/** Equal time slices, used to match bands on the curve with columns under the graph. */
+const SLICES = 16;
+
+export interface CurvePoint {
   t: number;
   x: number;
   y: number;
   dx: number;
   dy: number;
   speed: number;
-  slope: number | null;
-  tangentState: TangentState;
+  /** y · dx/dt, the rate at which signed area is swept. */
+  areaRate: number;
 }
 
-export function evaluateParamCalc(
-  preset: ParamCalcPresetId,
-  rawT: number,
-): ParamCalcEvaluation {
-  const meta = getParamCalcPreset(preset);
-  const t = clamp(rawT, meta.tMin, meta.tMax);
-
-  let x = 0;
-  let y = 0;
-  let dx = 0;
-  let dy = 0;
-
-  if (preset === 'loop') {
-    x = t * t - 2;
-    y = t * t * t - 3 * t;
-    dx = 2 * t;
-    dy = 3 * t * t - 3;
-  } else if (preset === 'astroid') {
-    const c = Math.cos(t);
-    const s = Math.sin(t);
-    x = 2.6 * c * c * c;
-    y = 2.6 * s * s * s;
-    dx = -7.8 * c * c * s;
-    dy = 7.8 * s * s * c;
-  } else {
-    const s = Math.sin(t);
-    const c = Math.cos(t);
-    x = 0.8 * (t - s) - 2.2;
-    y = 0.8 * (1 - c) - 0.5;
-    dx = 0.8 * (1 - c);
-    dy = 0.8 * s;
-  }
-
-  const speed = Math.hypot(dx, dy);
-  const eps = 0.04;
-  let tangentState: TangentState = 'oblique';
-  let slope: number | null = null;
-
-  if (speed < eps) {
-    tangentState = 'cusp';
-  } else if (Math.abs(dx) < eps) {
-    tangentState = 'vertical';
-  } else if (Math.abs(dy) < eps) {
-    tangentState = 'horizontal';
-    slope = 0;
-  } else {
-    slope = dy / dx;
-  }
-
-  return { preset, t, x, y, dx, dy, speed, slope, tangentState };
+export function evaluate(id: CurveId, rawT: number): CurvePoint {
+  const { tMin, tMax } = getCurve(id);
+  const t = clamp(rawT, tMin, tMax);
+  const c = Math.cos(t);
+  const s = Math.sin(t);
+  const [x, y, dx, dy] =
+    id === 'loop'
+      ? [t * t - 2, (t * t * t - 3 * t) / 2, 2 * t, (3 * t * t - 3) / 2]
+      : id === 'astroid'
+        ? [2 * c ** 3, 2 * s ** 3, -6 * c * c * s, 6 * s * s * c]
+        : [t - s, 1 - c, 1 - c, s];
+  return { t, x, y, dx, dy, speed: Math.hypot(dx, dy), areaRate: y * dx };
 }
 
-export function getCriticalFeatures(preset: ParamCalcPresetId): CriticalFeature[] {
-  const evalFeature = (t: number, kind: CriticalFeatureKind, label: string): CriticalFeature => {
-    const ev = evaluateParamCalc(preset, t);
-    return { t, x: ev.x, y: ev.y, kind, label };
-  };
+export type TangentState = 'horizontal' | 'vertical' | 'stopped' | 'oblique';
 
-  if (preset === 'loop') {
-    return [
-      evalFeature(-1, 'horizontal', 'H (t=-1)'),
-      evalFeature(1, 'horizontal', 'H (t=1)'),
-      evalFeature(0, 'vertical', 'V (t=0)'),
-    ];
-  }
-
-  if (preset === 'astroid') {
-    return [
-      evalFeature(0, 'cusp', 'Cusp'),
-      evalFeature(Math.PI / 2, 'cusp', 'Cusp'),
-      evalFeature(Math.PI, 'cusp', 'Cusp'),
-      evalFeature((3 * Math.PI) / 2, 'cusp', 'Cusp'),
-    ];
-  }
-
-  return [
-    evalFeature(0, 'cusp', 'Cusp (t=0)'),
-    evalFeature(Math.PI, 'horizontal', 'H (t=pi)'),
-    evalFeature(2 * Math.PI, 'cusp', 'Cusp (t=2pi)'),
-  ];
+export function tangentState({ dx, dy }: CurvePoint): TangentState {
+  const noX = Math.abs(dx) < 1e-6;
+  const noY = Math.abs(dy) < 1e-6;
+  return noX && noY ? 'stopped' : noX ? 'vertical' : noY ? 'horizontal' : 'oblique';
 }
 
-export function sampleParamCalcCurve(
-  preset: ParamCalcPresetId,
-  samples = 300,
-): Array<{ t: number; x: number; y: number }> {
-  const meta = getParamCalcPreset(preset);
-  const pts: Array<{ t: number; x: number; y: number }> = [];
-  for (let i = 0; i <= samples; i++) {
-    const t = meta.tMin + ((meta.tMax - meta.tMin) * i) / samples;
-    const ev = evaluateParamCalc(preset, t);
-    pts.push({ t, x: ev.x, y: ev.y });
-  }
-  return pts;
+/** Unit tangent. Where the point stops, use the limiting direction from just inside the interval. */
+export function tangentDirection(id: CurveId, p: CurvePoint): { x: number; y: number } {
+  if (p.speed > 1e-6) return { x: p.dx / p.speed, y: p.dy / p.speed };
+  const { tMax } = getCurve(id);
+  const near = evaluate(id, p.t < tMax ? p.t + 1e-4 : p.t - 1e-4);
+  return { x: Math.round(near.dx / near.speed), y: Math.round(near.dy / near.speed) };
 }
 
-export function findNearestParamCalcT(
-  preset: ParamCalcPresetId,
-  wx: number,
-  wy: number,
-  currentT: number,
-): number {
-  const meta = getParamCalcPreset(preset);
-  const tSpan = meta.tMax - meta.tMin;
-  const samples = 360;
-  let bestT = clamp(currentT, meta.tMin, meta.tMax);
-  let bestScore = Infinity;
-
-  for (let i = 0; i <= samples; i++) {
-    const t = meta.tMin + (tSpan * i) / samples;
-    const ev = evaluateParamCalc(preset, t);
-    const distSq = (ev.x - wx) * (ev.x - wx) + (ev.y - wy) * (ev.y - wy);
-    const dtNorm = Math.abs(t - currentT) / tSpan;
-    const score = distSq + 0.09 * dtNorm * dtNorm;
-    if (score < bestScore) {
-      bestScore = score;
-      bestT = t;
-    }
-  }
-  return bestT;
+export function landmarks(id: CurveId): CurvePoint[] {
+  const ts =
+    id === 'loop' ? [-1, 0, 1] : id === 'astroid' ? PI_TICKS.map((k) => k.t) : [0, PI, 2 * PI];
+  return ts.map((t) => evaluate(id, t));
 }
 
-export const LOOP_CROSSING_T = Math.sqrt(3);
+/** Three significant digits below 1, so only a true zero prints as 0.00. */
+export function formatRate(value: number): string {
+  const size = Number(Math.abs(value).toPrecision(3));
+  const digits = size < 1e-6 || size >= 1 ? 2 : 2 - Math.floor(Math.log10(size));
+  return formatNum(value, digits).replace('-', '−');
+}
+
+export function sampleCurve(id: CurveId, from: number, to: number, n = 320): CurvePoint[] {
+  return Array.from({ length: n + 1 }, (_, i) => evaluate(id, from + ((to - from) * i) / n));
+}
+
+/** Distance or signed area gathered from tMin to t (Simpson's rule). */
+export function accumulate(id: CurveId, rate: 'speed' | 'areaRate', t: number): number {
+  const { tMin } = getCurve(id);
+  const n = 480;
+  const sum = sampleCurve(id, tMin, t, n).reduce(
+    (acc, p, i) => acc + p[rate] * (i === 0 || i === n ? 1 : i % 2 ? 4 : 2),
+    0,
+  );
+  return (sum * (t - tMin)) / (3 * n);
+}
+
+/** The dt after t: one full slice, or whatever is left of the interval. */
+export function timeStep(id: CurveId, t: number): number {
+  const { tMin, tMax } = getCurve(id);
+  return Math.min((tMax - tMin) / SLICES, tMax - t);
+}
+
+export interface TimeSlice {
+  from: number;
+  to: number;
+  /** Position in the equal-time sequence; alternates the shade. */
+  index: number;
+  negative: boolean;
+}
+
+/** Equal time slices up to t, cut again wherever y · dx/dt changes sign on the loop. */
+export function timeSlices(id: CurveId, t: number): TimeSlice[] {
+  const { tMin, tMax } = getCurve(id);
+  const dt = (tMax - tMin) / SLICES;
+  const cuts = Array.from({ length: SLICES + 1 }, (_, i) => tMin + i * dt);
+  if (id === 'loop') cuts.push(-LOOP_CROSSING_T, LOOP_CROSSING_T);
+  const edges = [...cuts.filter((c) => c < t - 1e-9).sort((a, b) => a - b), t];
+  return edges.slice(1).map((to, i) => {
+    const mid = (edges[i] + to) / 2;
+    return {
+      from: edges[i],
+      to,
+      index: Math.floor((mid - tMin) / dt),
+      negative: evaluate(id, mid).areaRate < 0,
+    };
+  });
+}
+
+export function snapT(id: CurveId, t: number): number {
+  const { tMin, tMax } = getCurve(id);
+  const step = (tMax - tMin) / T_STEPS;
+  return clamp(tMin + Math.round((t - tMin) / step) * step, tMin, tMax);
+}
+
+/**
+ * Nearest grid time to a dragged point; the small time penalty keeps the drag on its own branch.
+ * Near a stopping point that penalty would outweigh the tiny distances, so land on it within `snap` world units.
+ */
+export function nearestT(id: CurveId, x: number, y: number, currentT: number, snap: number): number {
+  const [stop] = landmarks(id)
+    .filter((l) => tangentState(l) === 'stopped' && Math.hypot(l.x - x, l.y - y) < snap)
+    .sort((a, b) => Math.abs(a.t - currentT) - Math.abs(b.t - currentT));
+  if (stop) return stop.t;
+  const { tMin, tMax } = getCurve(id);
+  const score = (p: CurvePoint) =>
+    (p.x - x) ** 2 + (p.y - y) ** 2 + 0.3 * ((p.t - currentT) / (tMax - tMin)) ** 2;
+  return sampleCurve(id, tMin, tMax, T_STEPS).reduce((best, p) => (score(p) < score(best) ? p : best)).t;
+}

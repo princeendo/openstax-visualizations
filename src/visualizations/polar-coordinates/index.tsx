@@ -1,924 +1,570 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { MathTex } from '../../components/MathTex';
-import { clamp, createPlotTransform, formatNum } from '../shared/plot';
+import { clamp, formatNum } from '../shared/plot';
 import {
-  evaluatePolarR,
-  getPolarPreset,
+  bendPoint,
+  dragTheta,
+  formatPi,
+  otherNames,
   POLAR_PRESETS,
-  polarToCartesian,
-  samplePolarCurve,
-  splitPolarBySign,
-  unwrapThetaNear,
-  type PolarPoint,
-  type PolarPresetId,
+  pressTheta,
+  splitBySign,
+  type Point,
+  type PolarPreset,
+  type SignedRun,
 } from './math';
 
-const SVG_WIDTH = 800;
-const SVG_HEIGHT = 520;
+const HEIGHT = 370;
+const FLAT_WIDTH = 290;
+const BENT_WIDTH = 440;
+// Both views use the same scale, so a bar and its spoke have the same length on screen.
+const PX_PER_R = 46;
+const AXIS_LENGTH = 5.7;
+const STEP = Math.PI / 24;
+const START_BEND = 0.2;
 
-// Left Cartesian pane box (leaves margin for y-ticks on left and theta-ticks below)
-const LEFT_BOX = { x: 42, y: 46, w: 342, h: 404 };
-// Right Polar pane box
-const RIGHT_BOX = { x: 416, y: 46, w: 368, h: 404 };
-const POLAR_CX = RIGHT_BOX.x + RIGHT_BOX.w / 2;
-const POLAR_CY = RIGHT_BOX.y + RIGHT_BOX.h / 2;
-const POLAR_RADIUS_PX = 166;
+const isNegative = (r: number) => r < -1e-9;
+const signColor = (negative: boolean) => (negative ? 'var(--math-tangent)' : 'var(--math-curve)');
 
-interface DiscoveryPrompt {
-  id: string;
-  title: string;
-  description: string;
-  preset: PolarPresetId;
+interface ViewProps {
+  preset: PolarPreset;
   theta: number;
+  bend: number;
+  width: number;
+  label: string;
+  /** Other bars on this graph that end at the same polar point. */
+  sameBars: number[];
+  /** Half-turns added to the ray while the point stays put; whole numbers are new names. */
+  turn?: number;
+  onTheta: (theta: number) => void;
 }
 
-const DISCOVERY_PROMPTS: DiscoveryPrompt[] = [
-  {
-    id: 'limacon-loop',
-    title: '1. Inner loop of 1 + 2 cos θ comes from r < 0',
-    description:
-      'At θ = π, r(π) = −1. Because r is negative, the polar spoke reflects backward across the origin along θ + π = 0 to carve the inner loop.',
-    preset: 'limacon',
-    theta: Math.PI,
-  },
-  {
-    id: 'rose3-pi',
-    title: '2. Why cos(3θ) finishes 3 petals in π radians',
-    description:
-      'Set θ = π on 2.4 cos(3θ): all 3 petals are already painted! From π to 2π, negative and positive lobes exactly retrace the first half.',
-    preset: 'rose-3',
-    theta: Math.PI,
-  },
-  {
-    id: 'cardioid-pinch',
-    title: '3. Cardioid pinch at the origin',
-    description:
-      'At θ = π on 1.4(1 + cos θ), r dips smoothly down to 0 without crossing negative—creating a cusp pinch instead of an inner loop.',
-    preset: 'cardioid',
-    theta: Math.PI,
-  },
-];
+/** The r(θ) graph, its bars and its grid, all drawn through one bend. */
+function BentGraph({ preset, theta, bend, width, label, sameBars, turn = 0, onTheta }: ViewProps) {
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  // The drag's own angle, which may run past the ends of the graph.
+  const dragging = useRef<number | null>(null);
+  // From the finger to the dot, so a touch slightly off the dot does not move it.
+  const grip = useRef<Point>({ x: 0, y: 0 });
+  // A touch on the dot drags it; a touch anywhere else scrolls the page.
+  useEffect(() => {
+    const svg = svgRef.current!;
+    const hold = (event: TouchEvent) => {
+      if ((event.target as Element).closest('[data-drag]')) event.preventDefault();
+    };
+    svg.addEventListener('touchstart', hold, { passive: false });
+    return () => svg.removeEventListener('touchstart', hold);
+  }, []);
+  const { thetaMax, rLow, rHigh } = preset;
+  const axisUnit = AXIS_LENGTH / thetaMax;
+  const isPolar = bend === 1;
 
-function formatPiFraction(theta: number): string {
-  const ratio = theta / Math.PI;
-  if (Math.abs(ratio) < 0.01) return '0';
-  if (Math.abs(ratio - 1) < 0.015) return 'π';
-  if (Math.abs(ratio - 2) < 0.015) return '2π';
-  if (Math.abs(ratio - 3) < 0.015) return '3π';
-  if (Math.abs(ratio - 4) < 0.015) return '4π';
-  if (Math.abs(ratio - 0.5) < 0.015) return 'π/2';
-  if (Math.abs(ratio - 1.5) < 0.015) return '3π/2';
-  return `${formatNum(ratio, 2)}π`;
+  // Keep the grid and its θ labels centered while it bends.
+  const center = useMemo(() => {
+    const xs: number[] = [];
+    const ys: number[] = [];
+    for (let i = 0; i <= 96; i++) {
+      for (const r of [rLow, rHigh + 0.8]) {
+        const p = bendPoint((thetaMax * i) / 96, r, bend, axisUnit);
+        xs.push(p.x);
+        ys.push(p.y);
+      }
+    }
+    return {
+      x: (Math.min(...xs) + Math.max(...xs)) / 2,
+      y: (Math.min(...ys) + Math.max(...ys)) / 2,
+    };
+  }, [thetaMax, rLow, rHigh, bend, axisUnit]);
+
+  const at = (t: number, r: number): Point => {
+    const p = bendPoint(t, r, bend, axisUnit);
+    return {
+      x: width / 2 + (p.x - center.x) * PX_PER_R,
+      y: HEIGHT / 2 - (p.y - center.y) * PX_PER_R,
+    };
+  };
+  const pathOf = (points: { theta: number; r: number }[]) =>
+    points
+      .map(({ theta: t, r }, i) => {
+        const p = at(t, r);
+        return `${i === 0 ? 'M' : 'L'}${p.x.toFixed(2)} ${p.y.toFixed(2)}`;
+      })
+      .join('');
+  const alongTheta = (end: number, r: (t: number) => number) =>
+    pathOf(Array.from({ length: 121 }, (_, i) => ({ theta: (end * i) / 120, r: r((end * i) / 120) })));
+
+  const line = (t: number, r0: number, r1: number) => {
+    const a = at(t, r0);
+    const b = at(t, r1);
+    return { x1: a.x, y1: a.y, x2: b.x, y2: b.y };
+  };
+
+  const full = useMemo(() => splitBySign(preset, thetaMax), [preset, thetaMax]);
+  const traced = useMemo(() => splitBySign(preset, theta), [preset, theta]);
+  const curve = (runs: SignedRun[], opacity: number, strokeWidth: number) =>
+    runs.map((run, i) => (
+      <path
+        key={i}
+        d={pathOf(run.points)}
+        fill="none"
+        stroke={signColor(run.negative)}
+        strokeWidth={strokeWidth}
+        strokeOpacity={opacity}
+        strokeLinejoin="round"
+      />
+    ));
+
+  const barCount = Math.round(thetaMax / (Math.PI / 12));
+  const tickStep = thetaMax > 7 ? Math.PI : Math.PI / 2;
+  const thetaTicks = Array.from({ length: Math.round(thetaMax / tickStep) + 1 }, (_, i) => i * tickStep);
+  const rTicks: number[] = [];
+  for (let r = Math.ceil(rLow); r <= rHigh; r++) rTicks.push(r);
+
+  // Angles that point the same way end up at one spot, so stack their labels there.
+  const thetaLabels: { x: number; y: number; text: string }[] = [];
+  for (const t of thetaTicks) {
+    const p = at(t, rHigh + 0.46);
+    const below = thetaLabels.filter((l) => Math.hypot(l.x - p.x, l.y - p.y) < 40).at(-1);
+    thetaLabels.push({ ...(below && bend > 0.5 ? { x: p.x, y: Math.min(p.y, below.y - 15) } : p), text: formatPi(t) });
+  }
+
+  const r = preset.r(theta);
+  const backward = isNegative(Math.floor(turn) % 2 === 0 ? r : -r);
+  const color = signColor(backward);
+  const rayTheta = theta + turn * Math.PI;
+  const tip = at(theta, r);
+  const pole = at(0, 0);
+
+  const toWorld = (event: React.PointerEvent<SVGSVGElement>): Point => {
+    const rect = svgRef.current!.getBoundingClientRect();
+    const sx = ((event.clientX - rect.left) / rect.width) * width;
+    const sy = ((event.clientY - rect.top) / rect.height) * HEIGHT;
+    return {
+      x: center.x + (sx - width / 2) / PX_PER_R,
+      y: center.y - (sy - HEIGHT / 2) / PX_PER_R,
+    };
+  };
+  const dragTo = (angle: number) => {
+    dragging.current = angle;
+    const next = clamp(angle, 0, thetaMax);
+    const snapped = Math.round(next / (2 * STEP)) * 2 * STEP;
+    onTheta(Math.abs(next - snapped) < 0.03 ? snapped : next);
+  };
+
+  const text = {
+    fontSize: 13,
+    fontFamily: 'var(--font-mono)',
+    fill: 'var(--math-axis-label)',
+    textAnchor: 'middle',
+    stroke: 'var(--math-canvas-bg)',
+    strokeWidth: 4,
+    paintOrder: 'stroke',
+  } as const;
+
+  return (
+    <svg
+      ref={svgRef}
+      className="viz-svg"
+      viewBox={`0 0 ${width} ${HEIGHT}`}
+      style={{ aspectRatio: `${width} / ${HEIGHT}`, cursor: 'grab', touchAction: 'pan-y' }}
+      role="img"
+      aria-label={label}
+      onPointerDown={(event) => {
+        const touch = event.pointerType === 'touch';
+        if (touch && !(event.target as Element).closest('[data-drag]')) return;
+        event.currentTarget.setPointerCapture(event.pointerId);
+        const p = toWorld(event);
+        const dot = bendPoint(theta, r, bend, axisUnit);
+        grip.current = touch ? { x: dot.x - p.x, y: dot.y - p.y } : { x: 0, y: 0 };
+        dragTo(touch ? theta : pressTheta(p, preset, bend, axisUnit, theta));
+      }}
+      onPointerMove={(event) => {
+        if (dragging.current === null) return;
+        const p = toWorld(event);
+        dragTo(dragTheta({ x: p.x + grip.current.x, y: p.y + grip.current.y }, bend, axisUnit, dragging.current));
+      }}
+      onPointerUp={() => (dragging.current = null)}
+      onPointerCancel={() => (dragging.current = null)}
+    >
+      {/* Grid: θ-lines become rays, r-lines become circles */}
+      <g fill="none" stroke="var(--math-grid-major)">
+        {rTicks.map((v) => v !== 0 && <path key={`r${v}`} d={alongTheta(thetaMax, () => v)} />)}
+        {thetaTicks.map((t) => (
+          <line key={`t${t}`} {...line(t, rLow, rHigh)} />
+        ))}
+      </g>
+      <path d={alongTheta(thetaMax, () => 0)} fill="none" stroke="var(--math-axis)" strokeWidth={1.8} />
+
+      {Array.from({ length: barCount + 1 }, (_, i) => {
+        const t = (thetaMax * i) / barCount;
+        const v = preset.r(t);
+        return (
+          <line
+            key={i}
+            {...line(t, 0, v)}
+            stroke={signColor(v < 0)}
+            strokeWidth={1.6}
+            strokeOpacity={t <= theta + 1e-9 ? 0.5 : 0.2}
+            strokeDasharray={v < 0 ? '4 3' : undefined}
+          />
+        );
+      })}
+      {curve(full, 0.32, 1.8)}
+      {curve(traced, 1, 3)}
+
+      {/* θ so far: on the axis when flat, opening into the usual angle arc */}
+      <path
+        d={alongTheta(rayTheta, (t) => bend * (0.35 + 0.03 * Math.min(t, 16)))}
+        fill="none"
+        stroke="var(--math-parameter)"
+        strokeWidth={3}
+      />
+      <line {...line(rayTheta, 0, rHigh)} stroke="var(--math-parameter)" strokeWidth={2} strokeDasharray="2 4" />
+
+      {isPolar && (
+        <g strokeWidth={2}>
+          <line x1={pole.x} y1={pole.y} x2={tip.x} y2={pole.y} stroke="var(--math-secant)" />
+          <line x1={tip.x} y1={pole.y} x2={tip.x} y2={tip.y} stroke="var(--math-area)" />
+        </g>
+      )}
+
+      {thetaLabels.map((l) => (
+        <text key={l.text} x={l.x} y={l.y + 4} {...text}>
+          {l.text}
+        </text>
+      ))}
+      {rTicks.map((v) => {
+        const p = at(0, v);
+        return (
+          <text key={v} x={p.x} y={p.y + 17} {...text}>
+            {v === 0 && isPolar ? '' : formatNum(v, 0)}
+          </text>
+        );
+      })}
+
+      {sameBars.map((t) => {
+        const p = at(t, preset.r(t));
+        return (
+          <g key={t} fill="none" stroke={signColor(isNegative(preset.r(t)))} strokeWidth={2.4}>
+            <line {...line(t, 0, preset.r(t))} />
+            <circle cx={p.x} cy={p.y} r={11} />
+          </g>
+        );
+      })}
+      <line {...line(theta, 0, r)} stroke={color} strokeWidth={5} strokeDasharray={backward ? '8 4' : undefined} />
+      {isPolar && Math.min(Math.abs(tip.x - pole.x), Math.abs(tip.y - pole.y)) > 14 && (
+        <>
+          <text x={(pole.x + tip.x) / 2} y={pole.y + (tip.y > pole.y ? -8 : 17)} {...text} fill="var(--math-secant)">
+            x
+          </text>
+          <text x={tip.x + (tip.x < pole.x ? -10 : 10)} y={(pole.y + tip.y) / 2 + 4} {...text} fill="var(--math-area)">
+            y
+          </text>
+        </>
+      )}
+      <circle cx={tip.x} cy={tip.y} r={7.5} fill={color} stroke="var(--math-handle-ring)" strokeWidth={2} />
+      {/* About 24px in radius on a phone */}
+      <circle data-drag cx={tip.x} cy={tip.y} r={32} fill="transparent" />
+    </svg>
+  );
 }
+
+const prefersReducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 export function PolarCoordinatesViz() {
-  const [preset, setPreset] = useState<PolarPresetId>('limacon');
-  const [theta, setTheta] = useState<number>(Math.PI);
-  const [isAnimating, setIsAnimating] = useState<boolean>(false);
-  const [draggingPane, setDraggingPane] = useState<'cartesian' | 'polar' | null>(null);
-  const [activePromptId, setActivePromptId] = useState<string>('limacon-loop');
+  const [preset, setPreset] = useState(() => POLAR_PRESETS[0]);
+  const [theta, setTheta] = useState(preset.startTheta);
+  const [bend, setBend] = useState(START_BEND);
+  const [guess, setGuess] = useState<number | null>(null);
+  const [motion, setMotion] = useState<'bend' | 'flatten' | 'sweep' | 'turn' | null>(null);
+  // Half-turns of the ray about the fixed point: where it is, and where it is swinging to.
+  const [turn, setTurn] = useState(0);
+  const [turnGoal, setTurnGoal] = useState(0);
 
-  const svgRef = useRef<SVGSVGElement | null>(null);
-  const leftClipId = useId();
-  const rightClipId = useId();
-
-  const meta = getPolarPreset(preset);
-
-  // Animation loop
   useEffect(() => {
-    if (!isAnimating) return;
-    let frameId = 0;
-    let lastTime = performance.now();
+    if (!motion) return;
+    let last = performance.now();
+    let frame = requestAnimationFrame(function step(now) {
+      const dt = clamp((now - last) / 1000, 0, 0.05);
+      last = now;
+      if (motion === 'sweep') setTheta((t) => Math.min(preset.thetaMax, t + dt * 1.2));
+      else if (motion === 'turn') setTurn((k) => Math.min(turnGoal, k + dt * 0.8));
+      else setBend((b) => clamp(b + (motion === 'bend' ? dt : -dt) * 0.4, 0, 1));
+      frame = requestAnimationFrame(step);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [motion, preset, turnGoal]);
 
-    const step = (now: number) => {
-      const dt = Math.min(0.05, (now - lastTime) / 1000);
-      lastTime = now;
-      const speed = meta.thetaMax > 7 ? 1.4 : 1.05;
-      setTheta((prev) => {
-        const next = prev + dt * speed;
-        return next > meta.thetaMax ? meta.thetaMin : next;
-      });
-      frameId = requestAnimationFrame(step);
-    };
+  const finished =
+    (motion === 'bend' && bend === 1) ||
+    (motion === 'flatten' && bend === 0) ||
+    (motion === 'sweep' && theta === preset.thetaMax) ||
+    (motion === 'turn' && turn === turnGoal);
+  useEffect(() => {
+    if (finished) setMotion(null);
+  }, [finished]);
 
-    frameId = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(frameId);
-  }, [isAnimating, meta.thetaMax, meta.thetaMin]);
-
-  // Cartesian left-pane transform (world -> local box -> SVG coords)
-  const cartTransform = useMemo(
-    () =>
-      createPlotTransform(
-        {
-          xMin: meta.thetaMin,
-          xMax: meta.thetaMax,
-          yMin: meta.rMin,
-          yMax: meta.rMax,
-        },
-        LEFT_BOX.w,
-        LEFT_BOX.h,
-      ),
-    [meta.thetaMin, meta.thetaMax, meta.rMin, meta.rMax],
-  );
-
-  const toCartScreenX = (t: number) => LEFT_BOX.x + cartTransform.toScreenX(t);
-  const toCartScreenY = (rVal: number) => LEFT_BOX.y + cartTransform.toScreenY(rVal);
-
-  const polarScale = POLAR_RADIUS_PX / meta.maxRadius;
-  const toPolarScreenX = (wx: number) => POLAR_CX + wx * polarScale;
-  const toPolarScreenY = (wy: number) => POLAR_CY - wy * polarScale;
-
-  // Full ghost curve samples
-  const ghostSamples = useMemo(
-    () => samplePolarCurve(preset, meta.thetaMin, meta.thetaMax, 360),
-    [preset, meta.thetaMin, meta.thetaMax],
-  );
-
-  const ghostCartPath = useMemo(() => {
-    return ghostSamples
-      .map(
-        (pt, idx) =>
-          `${idx === 0 ? 'M' : 'L'} ${toCartScreenX(pt.theta).toFixed(2)} ${toCartScreenY(pt.r).toFixed(2)}`,
-      )
-      .join(' ');
-  }, [ghostSamples, cartTransform]);
-
-  const ghostPolarPath = useMemo(() => {
-    return ghostSamples
-      .map(
-        (pt, idx) =>
-          `${idx === 0 ? 'M' : 'L'} ${toPolarScreenX(pt.x).toFixed(2)} ${toPolarScreenY(pt.y).toFixed(2)}`,
-      )
-      .join(' ');
-  }, [ghostSamples, polarScale]);
-
-  // Traced sign-split segments from 0 to theta
-  const tracedSegments = useMemo(
-    () => splitPolarBySign(preset, meta.thetaMin, theta, Math.max(40, Math.round(theta * 60))),
-    [preset, meta.thetaMin, theta],
-  );
-
-  const buildCartSegmentPath = (pts: PolarPoint[]) =>
-    pts
-      .map(
-        (pt, idx) =>
-          `${idx === 0 ? 'M' : 'L'} ${toCartScreenX(pt.theta).toFixed(2)} ${toCartScreenY(pt.r).toFixed(2)}`,
-      )
-      .join(' ');
-
-  const buildCartAreaPath = (pts: PolarPoint[]) => {
-    if (pts.length < 2) return '';
-    const zeroY = toCartScreenY(0);
-    const firstX = toCartScreenX(pts[0].theta);
-    const lastX = toCartScreenX(pts[pts.length - 1].theta);
-    const topPart = pts
-      .map(
-        (pt, idx) =>
-          `${idx === 0 ? 'M' : 'L'} ${toCartScreenX(pt.theta).toFixed(2)} ${toCartScreenY(pt.r).toFixed(2)}`,
-      )
-      .join(' ');
-    return `${topPart} L ${lastX.toFixed(2)} ${zeroY.toFixed(2)} L ${firstX.toFixed(2)} ${zeroY.toFixed(2)} Z`;
+  const resetTurn = () => {
+    setTurn(0);
+    setTurnGoal(0);
   };
 
-  const buildPolarSegmentPath = (pts: PolarPoint[]) =>
-    pts
-      .map(
-        (pt, idx) =>
-          `${idx === 0 ? 'M' : 'L'} ${toPolarScreenX(pt.x).toFixed(2)} ${toPolarScreenY(pt.y).toFixed(2)}`,
-      )
-      .join(' ');
-
-  const currentR = evaluatePolarR(preset, theta);
-  const currentCart = polarToCartesian(currentR, theta);
-  const isNegativeR = currentR < -1e-6;
-
-  // Forward ray endpoint in polar view (direction theta)
-  const forwardRayTip = polarToCartesian(meta.maxRadius * 0.96, theta);
-
-  // Angle arc near origin (from 0 to theta mod 2pi)
-  const arcRadiusPx = 24;
-  const modTheta = ((theta % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
-  const arcEndX = POLAR_CX + arcRadiusPx * Math.cos(modTheta);
-  const arcEndY = POLAR_CY - arcRadiusPx * Math.sin(modTheta);
-  const arcLargeFlag = modTheta > Math.PI ? 1 : 0;
-
-  const toSvgCoords = (clientX: number, clientY: number) => {
-    const svg = svgRef.current;
-    if (!svg) return { sx: 0, sy: 0 };
-    const rect = svg.getBoundingClientRect();
-    return {
-      sx: clamp(((clientX - rect.left) / rect.width) * SVG_WIDTH, 0, SVG_WIDTH),
-      sy: clamp(((clientY - rect.top) / rect.height) * SVG_HEIGHT, 0, SVG_HEIGHT),
-    };
+  const choosePreset = (next: PolarPreset) => {
+    setMotion(null);
+    setPreset(next);
+    setTheta(next.startTheta);
+    setBend(START_BEND);
+    setGuess(null);
+    resetTurn();
   };
 
-  const updateFromPointer = (pane: 'cartesian' | 'polar', sx: number, sy: number) => {
-    setIsAnimating(false);
-    setActivePromptId('');
-    if (pane === 'cartesian') {
-      const localX = clamp(sx - LEFT_BOX.x, 0, LEFT_BOX.w);
-      const nextTheta = clamp(
-        cartTransform.toWorldX(localX),
-        meta.thetaMin,
-        meta.thetaMax,
-      );
-      setTheta(nextTheta);
-    } else {
-      const wx = sx - POLAR_CX;
-      const wy = POLAR_CY - sy;
-      if (Math.hypot(wx, wy) < 4) return;
-      const rawAngle = Math.atan2(wy, wx);
-      const nextTheta = unwrapThetaNear(rawAngle, theta, meta.thetaMin, meta.thetaMax);
-      setTheta(nextTheta);
-    }
+  const chooseTheta = (next: number) => {
+    setMotion((m) => (m === 'sweep' || m === 'turn' ? null : m));
+    resetTurn();
+    setTheta(next);
   };
 
-  const handlePointerDown = (event: React.PointerEvent<SVGSVGElement>) => {
-    const { sx, sy } = toSvgCoords(event.clientX, event.clientY);
-    const pane: 'cartesian' | 'polar' = sx < 400 ? 'cartesian' : 'polar';
-    event.currentTarget.setPointerCapture(event.pointerId);
-    setDraggingPane(pane);
-    updateFromPointer(pane, sx, sy);
+  const toggleBend = () => {
+    resetTurn();
+    if (motion === 'bend' || motion === 'flatten') setMotion(null);
+    else if (prefersReducedMotion()) setBend(bend === 1 ? 0 : 1);
+    else setMotion(bend === 1 ? 'flatten' : 'bend');
   };
 
-  const handlePointerMove = (event: React.PointerEvent<SVGSVGElement>) => {
-    if (!draggingPane) return;
-    const { sx, sy } = toSvgCoords(event.clientX, event.clientY);
-    updateFromPointer(draggingPane, sx, sy);
+  const isPolar = bend === 1;
+  const r = preset.r(theta);
+  const atPole = Math.abs(r) < 1e-9;
+  const halfTurns = Math.floor(turn);
+  const sameBars = isPolar ? otherNames(preset, theta) : [];
+  const nameOf = (k: number) => {
+    const signed = atPole ? 0 : k % 2 === 0 ? r : -r;
+    return (
+      <span className="mono-val" style={{ color: signColor(isNegative(signed)) }}>
+        {`(${formatNum(signed)}, ${formatPi(theta + k * Math.PI)})`}
+      </span>
+    );
   };
 
-  const handlePointerUp = () => {
-    setDraggingPane(null);
+  const turnRay = () => {
+    setTurnGoal(turnGoal + 1);
+    if (prefersReducedMotion()) setTurn(turnGoal + 1);
+    else setMotion('turn');
   };
-
-  const selectPreset = (nextId: PolarPresetId) => {
-    const nextMeta = getPolarPreset(nextId);
-    setIsAnimating(false);
-    setPreset(nextId);
-    setTheta(nextMeta.defaultTheta);
-    setActivePromptId('');
-  };
-
-  const applyPrompt = (prompt: DiscoveryPrompt) => {
-    setIsAnimating(false);
-    setPreset(prompt.preset);
-    setTheta(prompt.theta);
-    setActivePromptId(prompt.id);
-  };
-
-  // Axis ticks for left Cartesian pane
-  const thetaTicks = useMemo(() => {
-    if (meta.thetaMax > 7) {
-      return [0, Math.PI, 2 * Math.PI, 3 * Math.PI, 4 * Math.PI];
-    }
-    return [0, Math.PI / 2, Math.PI, (3 * Math.PI) / 2, 2 * Math.PI];
-  }, [meta.thetaMax]);
-
-  const rTicks = useMemo(() => {
-    const list: number[] = [];
-    const start = Math.ceil(meta.rMin);
-    const end = Math.floor(meta.rMax);
-    for (let v = start; v <= end; v++) list.push(v);
-    return list;
-  }, [meta.rMin, meta.rMax]);
-
-  const polarCircles = useMemo(() => {
-    const list: number[] = [];
-    for (let rVal = 1; rVal <= Math.floor(meta.maxRadius); rVal++) {
-      list.push(rVal);
-    }
-    return list;
-  }, [meta.maxRadius]);
-
-  const spokeAngles = useMemo(() => {
-    const list: number[] = [];
-    for (let k = 0; k < 12; k++) {
-      list.push((k * Math.PI) / 6);
-    }
-    return list;
-  }, []);
-
-  const cartCursorX = toCartScreenX(theta);
-  const cartCursorY = toCartScreenY(currentR);
-  const cartZeroY = toCartScreenY(0);
-  const polarPtX = toPolarScreenX(currentCart.x);
-  const polarPtY = toPolarScreenY(currentCart.y);
-
-  const intuitionText = useMemo(() => {
-    if (isNegativeR) {
-      return `Right now r(θ) = ${formatNum(currentR, 2)} < 0: the ray points toward θ = ${formatPiFraction(theta)}, so the plotted point reflects backward across the origin along θ + π.`;
-    }
-    if (Math.abs(currentR) < 0.08) {
-      return `At θ = ${formatPiFraction(theta)}, r(θ) ≈ 0: the polar curve passes directly through the pole (origin).`;
-    }
-    if (preset === 'rose-3' && theta >= Math.PI - 0.04) {
-      return `Notice that by θ = π, all 3 petals are complete—continuing past π retraces the exact same petals because cos(3(θ + π)) = −cos(3θ).`;
-    }
-    return `${meta.note} Drag either pane to scrub θ and compare the Cartesian wave height with the polar spoke length.`;
-  }, [isNegativeR, currentR, theta, preset, meta.note]);
+  const bendName = bend === 0 ? 'flat' : isPolar ? 'polar' : `${Math.round(bend * 100)}%`;
 
   return (
     <div className="viz-workspace">
       <div className="surface-card viz-stage-card">
         <div className="viz-toolbar">
-          <div className="preset-pills" role="group" aria-label="Polar curve presets">
+          <div className="preset-pills" role="group" aria-label="Choose r(θ)">
             {POLAR_PRESETS.map((item) => (
               <button
                 key={item.id}
                 type="button"
-                className={`btn btn-sm ${preset === item.id ? 'is-selected' : ''}`}
-                onClick={() => selectPreset(item.id)}
+                className={`btn btn-sm ${preset === item ? 'is-selected' : ''}`}
+                aria-pressed={preset === item}
+                onClick={() => choosePreset(item)}
               >
                 {item.label}
               </button>
             ))}
           </div>
+        </div>
 
-          <div className="preset-pills">
-            <button
-              type="button"
-              className={`btn btn-sm ${isAnimating ? 'btn-primary' : ''}`}
-              onClick={() => {
-                if (!isAnimating && theta >= meta.thetaMax - 0.02) {
-                  setTheta(meta.thetaMin);
-                }
-                setIsAnimating((prev) => !prev);
-                setActivePromptId('');
-              }}
-            >
-              {isAnimating ? 'Pause θ' : 'Animate θ'}
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => {
-                setIsAnimating(false);
-                setTheta(meta.thetaMin);
-                setActivePromptId('');
-              }}
-              aria-label="Reset angle theta to zero"
-            >
-              θ = 0
-            </button>
+        <div style={{ marginBottom: '0.9rem' }}>
+          <p style={{ margin: '0 0 0.6rem' }}>
+            <strong>Predict:</strong> <MathTex tex={preset.formulaTex} />. {preset.question}
+          </p>
+          <div className="preset-pills" role="group" aria-label="Your prediction">
+            {preset.options.map((option, i) => (
+              <button
+                key={option}
+                type="button"
+                className={`btn btn-sm ${guess === i ? 'is-selected' : ''}`}
+                aria-pressed={guess === i}
+                onClick={() => setGuess(i)}
+              >
+                {option}
+              </button>
+            ))}
           </div>
         </div>
 
-        <div className="svg-stage-wrap">
-          <svg
-            ref={svgRef}
-            className="viz-svg"
-            viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
-            style={{ aspectRatio: `${SVG_WIDTH} / ${SVG_HEIGHT}` }}
-            onPointerDown={handlePointerDown}
-            onPointerMove={handlePointerMove}
-            onPointerUp={handlePointerUp}
-            onPointerCancel={handlePointerUp}
-            role="img"
-            aria-label="Dual pane Cartesian wave r(theta) and polar spoke plot"
+        {/* Side by side from 500px; below that, stacked at widths that keep the two scales equal. */}
+        <div
+          className="svg-stage-wrap"
+          style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center' }}
+        >
+          <div style={{ width: `max(${(100 * FLAT_WIDTH) / (FLAT_WIDTH + BENT_WIDTH)}%, min(${(100 * FLAT_WIDTH) / BENT_WIDTH}%, (500px - 100%) * 999))` }}>
+            <div className="control-label-row" style={{ justifyContent: 'center', paddingTop: '0.6rem' }}>
+              Graph of r(θ), on its side
+            </div>
+            <BentGraph
+              preset={preset}
+              theta={theta}
+              bend={0}
+              sameBars={sameBars}
+              width={FLAT_WIDTH}
+              label="Graph of r against θ on its side, with θ upward and r to the right"
+              onTheta={chooseTheta}
+            />
+          </div>
+          <div style={{ width: `max(${(100 * BENT_WIDTH) / (FLAT_WIDTH + BENT_WIDTH)}%, min(100%, (500px - 100%) * 999))` }}>
+            <div className="control-label-row" style={{ justifyContent: 'center', paddingTop: '0.6rem' }}>
+              The same bars, bent
+            </div>
+            <BentGraph
+              preset={preset}
+              theta={theta}
+              bend={bend}
+              sameBars={sameBars}
+              turn={turn}
+              width={BENT_WIDTH}
+              label={`The same graph, bent toward polar form: ${bendName}`}
+              onTheta={chooseTheta}
+            />
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.4rem 0.8rem', marginTop: '0.75rem' }}>
+          <button
+            type="button"
+            className="btn btn-sm"
+            style={{ opacity: isPolar ? 1 : 0.5 }}
+            disabled={!isPolar}
+            onClick={turnRay}
           >
-            <defs>
-              <clipPath id={leftClipId}>
-                <rect
-                  x={LEFT_BOX.x}
-                  y={LEFT_BOX.y}
-                  width={LEFT_BOX.w}
-                  height={LEFT_BOX.h}
-                  rx={6}
-                />
-              </clipPath>
-              <clipPath id={rightClipId}>
-                <rect
-                  x={RIGHT_BOX.x}
-                  y={RIGHT_BOX.y}
-                  width={RIGHT_BOX.w}
-                  height={RIGHT_BOX.h}
-                  rx={6}
-                />
-              </clipPath>
-            </defs>
-
-            {/* Pane Header Pills */}
-            <g>
-              <rect
-                x={LEFT_BOX.x}
-                y={12}
-                width={198}
-                height={24}
-                rx={12}
-                fill="var(--math-callout-bg)"
-                stroke="var(--math-callout-border)"
-                strokeWidth={1}
-              />
-              <text
-                x={LEFT_BOX.x + 99}
-                y={28}
-                textAnchor="middle"
-                fontSize="11.5"
-                fontWeight="600"
-                fontFamily="var(--font-mono)"
-                fill="var(--text-primary)"
-              >
-                Cartesian Wave: r(θ)
-              </text>
-
-              <rect
-                x={RIGHT_BOX.x}
-                y={12}
-                width={236}
-                height={24}
-                rx={12}
-                fill="var(--math-callout-bg)"
-                stroke="var(--math-callout-border)"
-                strokeWidth={1}
-              />
-              <text
-                x={RIGHT_BOX.x + 118}
-                y={28}
-                textAnchor="middle"
-                fontSize="11.5"
-                fontWeight="600"
-                fontFamily="var(--font-mono)"
-                fill="var(--text-primary)"
-              >
-                Polar Spoke: (r cos θ, r sin θ)
-              </text>
-            </g>
-
-            {/* Center Divider */}
-            <line
-              x1={400}
-              y1={14}
-              x2={400}
-              y2={474}
-              stroke="var(--border-color)"
-              strokeWidth={1.2}
-            />
-
-            {/* LEFT PANE: Cartesian r(theta) vs theta */}
-            <rect
-              x={LEFT_BOX.x}
-              y={LEFT_BOX.y}
-              width={LEFT_BOX.w}
-              height={LEFT_BOX.h}
-              rx={6}
-              fill="var(--math-canvas-bg)"
-              stroke="var(--border-color)"
-              strokeWidth={1}
-            />
-
-            <g clipPath={`url(#${leftClipId})`}>
-              {/* Horizontal r grid lines */}
-              {rTicks.map((rv) => {
-                const sy = toCartScreenY(rv);
-                const isZero = rv === 0;
-                return (
-                  <line
-                    key={`r-grid-${rv}`}
-                    x1={LEFT_BOX.x}
-                    y1={sy}
-                    x2={LEFT_BOX.x + LEFT_BOX.w}
-                    y2={sy}
-                    stroke={isZero ? 'var(--math-axis)' : 'var(--math-grid-major)'}
-                    strokeWidth={isZero ? 1.6 : 1}
-                  />
-                );
-              })}
-
-              {/* Vertical theta grid lines */}
-              {thetaTicks.map((tv) => {
-                const sx = toCartScreenX(tv);
-                const isZero = Math.abs(tv) < 1e-6;
-                return (
-                  <line
-                    key={`t-grid-${tv.toFixed(3)}`}
-                    x1={sx}
-                    y1={LEFT_BOX.y}
-                    x2={sx}
-                    y2={LEFT_BOX.y + LEFT_BOX.h}
-                    stroke={isZero ? 'var(--math-axis)' : 'var(--math-grid-major)'}
-                    strokeWidth={isZero ? 1.6 : 1}
-                  />
-                );
-              })}
-
-              {/* Ghost full Cartesian wave */}
-              <path
-                d={ghostCartPath}
-                fill="none"
-                stroke="var(--text-muted)"
-                strokeOpacity={0.35}
-                strokeWidth={1.8}
-                strokeDasharray="4 4"
-              />
-
-              {/* Shaded positive/negative regions up to theta */}
-              {tracedSegments.map((seg, idx) => (
-                <path
-                  key={`cart-fill-${idx}`}
-                  d={buildCartAreaPath(seg.points)}
-                  fill={seg.sign === 'pos' ? 'var(--math-curve)' : 'var(--math-tangent)'}
-                  fillOpacity={seg.sign === 'pos' ? 0.16 : 0.22}
-                />
-              ))}
-
-              {/* Traced Cartesian wave segments colored by sign */}
-              {tracedSegments.map((seg, idx) => (
-                <path
-                  key={`cart-line-${idx}`}
-                  d={buildCartSegmentPath(seg.points)}
-                  fill="none"
-                  stroke={seg.sign === 'pos' ? 'var(--math-curve)' : 'var(--math-tangent)'}
-                  strokeWidth={2.8}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              ))}
-
-              {/* Vertical cursor line at theta */}
-              <line
-                x1={cartCursorX}
-                y1={LEFT_BOX.y}
-                x2={cartCursorX}
-                y2={LEFT_BOX.y + LEFT_BOX.h}
-                stroke="var(--math-secant)"
-                strokeWidth={1.5}
-                strokeDasharray="4 4"
-              />
-              <line
-                x1={cartCursorX}
-                y1={cartZeroY}
-                x2={cartCursorX}
-                y2={cartCursorY}
-                stroke={isNegativeR ? 'var(--math-tangent)' : 'var(--math-curve)'}
-                strokeWidth={3}
-              />
-
-              {/* Draggable point handle on Cartesian curve */}
-              <circle
-                cx={cartCursorX}
-                cy={cartCursorY}
-                r={7.5}
-                fill={isNegativeR ? 'var(--math-tangent)' : 'var(--math-handle-p)'}
-                stroke="var(--math-handle-ring)"
-                strokeWidth={2.2}
-                style={{ cursor: 'ew-resize' }}
-              />
-            </g>
-
-            {/* Left pane Y tick labels (outside clip) */}
-            {rTicks.map((rv) => {
-              const sy = toCartScreenY(rv);
-              if (sy < LEFT_BOX.y + 8 || sy > LEFT_BOX.y + LEFT_BOX.h - 6) return null;
-              return (
-                <text
-                  key={`r-lbl-${rv}`}
-                  x={LEFT_BOX.x - 6}
-                  y={sy + 4}
-                  textAnchor="end"
-                  fontSize="11"
-                  fontFamily="var(--font-mono)"
-                  fill="var(--math-axis-label)"
-                >
-                  {rv}
-                </text>
-              );
-            })}
-
-            {/* Left pane theta tick labels below box */}
-            {thetaTicks.map((tv) => {
-              const sx = toCartScreenX(tv);
-              return (
-                <text
-                  key={`t-lbl-${tv.toFixed(3)}`}
-                  x={sx}
-                  y={LEFT_BOX.y + LEFT_BOX.h + 16}
-                  textAnchor="middle"
-                  fontSize="11"
-                  fontFamily="var(--font-mono)"
-                  fill="var(--math-axis-label)"
-                >
-                  {formatPiFraction(tv)}
-                </text>
-              );
-            })}
-
-            {/* RIGHT PANE: Polar Grid & Spoke */}
-            <rect
-              x={RIGHT_BOX.x}
-              y={RIGHT_BOX.y}
-              width={RIGHT_BOX.w}
-              height={RIGHT_BOX.h}
-              rx={6}
-              fill="var(--math-canvas-bg)"
-              stroke="var(--border-color)"
-              strokeWidth={1}
-            />
-
-            <g clipPath={`url(#${rightClipId})`}>
-              {/* Angle spokes */}
-              {spokeAngles.map((ang, i) => {
-                const isAxis = i % 3 === 0;
-                const ex = POLAR_CX + (POLAR_RADIUS_PX + 14) * Math.cos(ang);
-                const ey = POLAR_CY - (POLAR_RADIUS_PX + 14) * Math.sin(ang);
-                return (
-                  <line
-                    key={`spoke-${i}`}
-                    x1={POLAR_CX}
-                    y1={POLAR_CY}
-                    x2={ex}
-                    y2={ey}
-                    stroke={isAxis ? 'var(--math-axis)' : 'var(--math-grid-major)'}
-                    strokeWidth={isAxis ? 1.3 : 0.9}
-                    strokeOpacity={isAxis ? 0.85 : 0.75}
-                  />
-                );
-              })}
-
-              {/* Concentric circles */}
-              {polarCircles.map((rVal) => {
-                const radPx = rVal * polarScale;
-                return (
-                  <g key={`ring-${rVal}`}>
-                    <circle
-                      cx={POLAR_CX}
-                      cy={POLAR_CY}
-                      r={radPx}
-                      fill="none"
-                      stroke="var(--math-grid-major)"
-                      strokeWidth={1}
-                    />
-                    <text
-                      x={POLAR_CX + radPx + 3}
-                      y={POLAR_CY - 4}
-                      fontSize="10"
-                      fontFamily="var(--font-mono)"
-                      fill="var(--math-axis-label)"
-                    >
-                      {rVal}
-                    </text>
-                  </g>
-                );
-              })}
-
-              {/* Cardinal angle labels */}
-              <text
-                x={POLAR_CX + POLAR_RADIUS_PX + 12}
-                y={POLAR_CY + 14}
-                fontSize="11"
-                fontFamily="var(--font-mono)"
-                fill="var(--math-axis-label)"
-              >
-                0
-              </text>
-              <text
-                x={POLAR_CX + 6}
-                y={POLAR_CY - POLAR_RADIUS_PX - 8}
-                fontSize="11"
-                fontFamily="var(--font-mono)"
-                fill="var(--math-axis-label)"
-              >
-                π/2
-              </text>
-              <text
-                x={POLAR_CX - POLAR_RADIUS_PX - 15}
-                y={POLAR_CY + 14}
-                fontSize="11"
-                fontFamily="var(--font-mono)"
-                fill="var(--math-axis-label)"
-              >
-                π
-              </text>
-              <text
-                x={POLAR_CX + 6}
-                y={POLAR_CY + POLAR_RADIUS_PX + 16}
-                fontSize="11"
-                fontFamily="var(--font-mono)"
-                fill="var(--math-axis-label)"
-              >
-                3π/2
-              </text>
-
-              {/* Ghost full polar curve */}
-              <path
-                d={ghostPolarPath}
-                fill="none"
-                stroke="var(--text-muted)"
-                strokeOpacity={0.32}
-                strokeWidth={1.8}
-                strokeDasharray="4 4"
-              />
-
-              {/* Traced polar curve colored by sign */}
-              {tracedSegments.map((seg, idx) => (
-                <path
-                  key={`polar-line-${idx}`}
-                  d={buildPolarSegmentPath(seg.points)}
-                  fill="none"
-                  stroke={seg.sign === 'pos' ? 'var(--math-curve)' : 'var(--math-tangent)'}
-                  strokeWidth={2.9}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              ))}
-
-              {/* Angle sweep arc around pole */}
-              {modTheta > 0.04 && modTheta < 2 * Math.PI - 0.04 && (
-                <path
-                  d={`M ${POLAR_CX + arcRadiusPx} ${POLAR_CY} A ${arcRadiusPx} ${arcRadiusPx} 0 ${arcLargeFlag} 0 ${arcEndX.toFixed(2)} ${arcEndY.toFixed(2)}`}
-                  fill="none"
-                  stroke="var(--math-secant)"
-                  strokeWidth={1.8}
-                />
-              )}
-
-              {/* Forward direction guide ray along +theta */}
-              <line
-                x1={POLAR_CX}
-                y1={POLAR_CY}
-                x2={toPolarScreenX(forwardRayTip.x)}
-                y2={toPolarScreenY(forwardRayTip.y)}
-                stroke="var(--math-secant)"
-                strokeWidth={1.4}
-                strokeDasharray="4 4"
-                strokeOpacity={0.75}
-              />
-
-              {/* Active rotating spoke (solid if r >= 0, dashed backward if r < 0) */}
-              <line
-                x1={POLAR_CX}
-                y1={POLAR_CY}
-                x2={polarPtX}
-                y2={polarPtY}
-                stroke={isNegativeR ? 'var(--math-tangent)' : 'var(--math-curve)'}
-                strokeWidth={2.8}
-                strokeDasharray={isNegativeR ? '6 4' : undefined}
-                strokeLinecap="round"
-              />
-
-              {/* Origin dot */}
-              <circle cx={POLAR_CX} cy={POLAR_CY} r={3.5} fill="var(--math-axis)" />
-
-              {/* Polar point P */}
-              <circle
-                cx={polarPtX}
-                cy={polarPtY}
-                r={7.5}
-                fill={isNegativeR ? 'var(--math-tangent)' : 'var(--math-handle-p)'}
-                stroke="var(--math-handle-ring)"
-                strokeWidth={2.2}
-                style={{ cursor: 'grab' }}
-              />
-            </g>
-
-            {/* Bottom status pill inside SVG */}
-            <g>
-              <rect
-                x={92}
-                y={482}
-                width={616}
-                height={28}
-                rx={14}
-                fill="var(--math-callout-bg)"
-                stroke="var(--math-callout-border)"
-                strokeWidth={1}
-              />
-              <text
-                x={400}
-                y={500}
-                textAnchor="middle"
-                fontSize="12"
-                fontFamily="var(--font-mono)"
-                fill={isNegativeR ? 'var(--math-tangent)' : 'var(--text-primary)'}
-                fontWeight="600"
-              >
-                {`θ = ${formatNum(theta, 2)} (${formatPiFraction(theta)})   |   r(θ) = ${formatNum(currentR, 3)}   |   ${
-                  isNegativeR
-                    ? 'r < 0: reflected backward along θ + π'
-                    : 'r ≥ 0: forward along θ'
-                }`}
-              </text>
-            </g>
-          </svg>
+            Keep the point, turn the ray by π
+          </button>
+          <span aria-live={motion === 'sweep' ? 'off' : 'polite'}>
+            {isPolar ? <>Its name: {nameOf(halfTurns)}</> : 'Finish the bend first.'}
+          </span>
         </div>
 
         <div className="viz-legend">
           <span className="legend-item">
             <span className="legend-swatch" style={{ background: 'var(--math-curve)' }} />
             <span>
-              <MathTex tex={meta.formulaTex} /> (<MathTex tex="r \ge 0" />)
+              <MathTex tex="r \ge 0" />, along the ray
             </span>
           </span>
           <span className="legend-item">
             <span className="legend-swatch" style={{ background: 'var(--math-tangent)' }} />
             <span>
-              Reflected (<MathTex tex="r < 0" />)
+              <MathTex tex="r < 0" />, backward (dashed)
             </span>
           </span>
           <span className="legend-item">
-            <span className="legend-swatch" style={{ background: 'var(--math-secant)' }} />
+            <span className="legend-swatch" style={{ background: 'var(--math-parameter)' }} />
             <span>
-              Forward ray <MathTex tex="\theta" />
+              <MathTex tex="\theta" /> and its ray
             </span>
           </span>
+          {isPolar && (
+            // Hidden, not removed, so the controls below do not jump during a sweep.
+            <span className="legend-item" style={{ visibility: sameBars.length ? 'visible' : 'hidden' }}>
+              ○ another bar with the same polar point
+            </span>
+          )}
         </div>
 
-        <div className="viz-controls-row" style={{ gridTemplateColumns: '1.6fr 1fr' }}>
-          <label className="control-field">
-            <div className="control-label-row">
-              <span>Angle θ (drag either graph directly!)</span>
-              <span className="mono-val">
-                {formatNum(theta, 2)} rad ({formatPiFraction(theta)})
-              </span>
-            </div>
+        <div
+          className="viz-controls-row"
+          style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))' }}
+        >
+          <div className="control-field">
+            <label className="control-label-row" htmlFor="polar-bend">
+              <span>Bend the θ-axis to a point</span>
+              <span className="mono-val">{bendName}</span>
+            </label>
             <input
+              id="polar-bend"
               className="range-slider"
               type="range"
-              min={meta.thetaMin}
-              max={meta.thetaMax}
+              min={0}
+              max={1}
               step={0.01}
-              value={theta}
+              value={bend}
+              aria-valuetext={bendName}
               onChange={(e) => {
-                setIsAnimating(false);
-                setTheta(Number(e.target.value));
-                setActivePromptId('');
+                setMotion(null);
+                resetTurn();
+                setBend(Number(e.target.value));
               }}
             />
-          </label>
-
+            <button type="button" className="btn btn-sm btn-primary" onClick={toggleBend}>
+              {motion === 'bend' || motion === 'flatten' ? 'Pause' : isPolar ? 'Flatten' : 'Bend'}
+            </button>
+          </div>
           <div className="control-field">
-            <div className="control-label-row">
-              <span>Jump to Landmark Angle</span>
-            </div>
-            <div className="zoom-presets">
-              {[
-                { label: 'π/2', val: Math.PI / 2 },
-                { label: '2π/3', val: (2 * Math.PI) / 3 },
-                { label: 'π', val: Math.PI },
-                { label: '3π/2', val: (3 * Math.PI) / 2 },
-                { label: '2π', val: 2 * Math.PI },
-              ].map((snap) => (
-                <button
-                  key={snap.label}
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => {
-                    setIsAnimating(false);
-                    setTheta(clamp(snap.val, meta.thetaMin, meta.thetaMax));
-                    setActivePromptId('');
-                  }}
-                >
-                  {snap.label}
-                </button>
-              ))}
-            </div>
+            <label className="control-label-row" htmlFor="polar-theta">
+              <span>Angle θ (or drag the dot)</span>
+              <span className="mono-val">{formatPi(theta)}</span>
+            </label>
+            <input
+              id="polar-theta"
+              className="range-slider"
+              type="range"
+              min={0}
+              max={Math.round(preset.thetaMax / STEP)}
+              step={1}
+              value={theta / STEP}
+              aria-valuetext={formatPi(theta)}
+              onChange={(e) => chooseTheta(Number(e.target.value) * STEP)}
+            />
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => {
+                resetTurn();
+                if (motion !== 'sweep' && theta >= preset.thetaMax) setTheta(0);
+                setMotion(motion === 'sweep' ? null : 'sweep');
+              }}
+            >
+              {motion === 'sweep' ? 'Pause' : 'Sweep θ'}
+            </button>
           </div>
         </div>
       </div>
 
       <aside className="surface-card viz-guide-panel">
-        <div>
-          <span className="eyebrow">Explore → Notice → Connect</span>
-          <h2 className="panel-heading">Cartesian Wave to Polar Spoke</h2>
+        <div className="insight-callout" aria-live="polite">
+          {isPolar && guess !== null && <div>You said: {preset.options[guess]}.</div>}
+          {isPolar
+            ? preset.answer
+            : 'Bend the graph to find out. Each bar keeps its length; only its direction changes. The θ-axis shrinks to one point, the pole.'}
         </div>
 
-        <div className="math-readout-box">
-          <div className="readout-row">
-            <span>Polar curve</span>
-            <MathTex tex={meta.formulaTex} />
-          </div>
-          <div className="readout-row">
-            <span>Angle &amp; Radius</span>
-            <MathTex
-              tex={String.raw`\theta = ${formatNum(theta, 2)},\quad r = ${formatNum(currentR, 3)}`}
-            />
-          </div>
-          <div className="readout-row">
-            <span>Cartesian coords</span>
-            <MathTex
-              tex={String.raw`(x, y) = (${formatNum(currentCart.x, 2)},\; ${formatNum(currentCart.y, 2)})`}
-            />
-          </div>
-        </div>
-
-        <div className="insight-callout">{intuitionText}</div>
-
         <div>
-          <h3 className="panel-heading" style={{ fontSize: '1rem', marginBottom: '0.55rem' }}>
-            Try These Discoveries
-          </h3>
-          <div className="prompt-list">
-            {DISCOVERY_PROMPTS.map((prompt) => (
-              <button
-                key={prompt.id}
-                type="button"
-                className={`prompt-card ${activePromptId === prompt.id ? 'is-active' : ''}`}
-                onClick={() => applyPrompt(prompt)}
-              >
-                <span className="prompt-title">{prompt.title}</span>
-                <span className="prompt-desc">{prompt.description}</span>
-              </button>
-            ))}
+          <h2 className="panel-heading" style={{ marginBottom: '0.55rem' }}>
+            {isPolar ? 'One point, many names' : 'The selected bar'}
+          </h2>
+          <div className="math-readout-box">
+            <div className="readout-row">
+              <span>(r, θ) on this graph</span>
+              {nameOf(0)}
+            </div>
+            {isPolar && (
+              <div className="readout-row">
+                <span>
+                  <span style={{ color: 'var(--math-secant)' }}>x = r cos θ</span>,{' '}
+                  <span style={{ color: 'var(--math-area)' }}>y = r sin θ</span>
+                </span>
+                <span className="mono-val">
+                  {`(${formatNum(r * Math.cos(theta))}, ${formatNum(r * Math.sin(theta))})`}
+                </span>
+              </div>
+            )}
           </div>
+          {isPolar && (
+            <p style={{ margin: '0.75rem 0 0' }}>
+              {atPole
+                ? 'At the pole r = 0, so every angle names this point: (0, any θ).'
+                : halfTurns < 2
+                  ? 'Turn the ray by π and the dot stays still. What has to change in its name?'
+                  : 'The names never run out: (r, θ + 2kπ) and (−r, θ + π + 2kπ), for every integer k, negative ones too.'}
+            </p>
+          )}
         </div>
       </aside>
     </div>

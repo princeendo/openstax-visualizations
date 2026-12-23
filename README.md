@@ -15,7 +15,7 @@ The goal is **geometric and conceptual intuition**—letting students poke, drag
 - **110 “How would you start?” activities across all 131 section pages:** Try a first move, see how it changes the problem, and apply the idea to a fresh problem. Sections shared across volumes use the same activity.
 - **Dual-Theme Studio:** Warm editorial **Drafting Table** default with a first-class **Dark Studio** header toggle sharing synchronized semantic math tokens.
 
-The [visualization review task list](docs/visualization-review-tasks.md) records open corrections and teaching improvements for all 112 exhibits.
+The [visualization review task list](docs/visualization-review-tasks.md) records open corrections and teaching improvements for all 112 exhibits. The [insight review](docs/insight-review.md) sets the teaching standard and logs its two-reviewer rounds, starting with Volume 2 Chapter 7.
 
 ## Local Development
 

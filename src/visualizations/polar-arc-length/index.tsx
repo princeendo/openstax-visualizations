@@ -1,322 +1,216 @@
-import { useId, useMemo, useRef, useState } from 'react';
+import { useId, useRef, useState, useSyncExternalStore, type PointerEvent } from 'react';
 import { MathTex } from '../../components/MathTex';
-import { clamp, createPlotTransform, formatNum } from '../shared/plot';
+import { clamp, formatNum } from '../shared/plot';
 import {
-  computeLocalPolarTriangle,
   getPolarArcPreset,
-  integratePolarArcLength,
+  integrate,
+  lengthRate,
+  magnifiedStep,
   POLAR_ARC_PRESETS,
-  samplePolarArcCurve,
+  polarPoint,
+  sampleRange,
+  stepShares,
   unwrapArcThetaNear,
+  type Point,
+  type PolarArcPreset,
   type PolarArcPresetId,
 } from './math';
 
-const SVG_WIDTH = 800;
-const SVG_HEIGHT = 540;
+/** `unit` is one unit of length in the step and the graph, on both axes, so areas can be counted in squares. */
+const WIDE = { w: 800, pad: 14, planeH: 296, planeUnit: 80, unit: 78, gap: 40, h: 622, font: 14 };
+const NARROW = { w: 360, pad: 6, planeH: 270, planeUnit: 74, unit: 35, gap: 18, h: 435, font: 11.5 };
 
-const MAIN_BOX = { x: 14, y: 14, w: 500, h: 512 };
-const INSET_BOX = { x: 528, y: 14, w: 258, h: 274 };
-const STATS_BOX = { x: 528, y: 300, w: 258, h: 226 };
+const narrowQuery = window.matchMedia('(max-width: 640px)');
+function subscribeNarrow(onChange: () => void) {
+  narrowQuery.addEventListener('change', onChange);
+  return () => narrowQuery.removeEventListener('change', onChange);
+}
 
-interface DiscoveryPrompt {
+const PROMPTS: Array<{
   id: string;
   title: string;
   description: string;
   preset: PolarArcPresetId;
   theta: number;
   dTheta: number;
-}
-
-const DISCOVERY_PROMPTS: DiscoveryPrompt[] = [
+}> = [
   {
-    id: 'circle-dr-zero',
-    title: '1. On a circle (dr = 0), arc length reduces to r·dθ',
+    id: 'center',
+    title: '1. Start with a circle you know',
     description:
-      'At θ = 0 on 2.6 cos θ, r′(0) = 0 so dr ≈ 0 and the local step is purely angular r·dθ. Drag θ toward π/2: radial dr grows as r·dθ shrinks, keeping √(r² + r′²) = 2.6 constant!',
-    preset: 'circle-offcenter',
+      'Trace the whole circle. Which leg of the step is missing? What shape is the area, and what is its size?',
+    preset: 'circle',
     theta: 0,
-    dTheta: 0.22,
+    dTheta: 0.3,
   },
   {
-    id: 'spiral-radial',
-    title: '2. On a spiral, dr adds extra length every turn',
+    id: 'rim',
+    title: '2. Move the pole to the rim',
     description:
-      'Unlike a centered circle, the spiral r(θ) = 0.35θ + 0.5 stretches radially by dr = 0.35 dθ on every turn, tilting ds outward via √((r dθ)² + dr²).',
-    preset: 'spiral',
-    theta: 4.2,
-    dTheta: 0.35,
+      'It is the same circle, but now r grows from 0 to 2.6 and shrinks back. Predict the shape of the red top edge, then trace it.',
+    preset: 'circle-rim',
+    theta: -Math.PI / 2,
+    dTheta: 0.16,
   },
   {
-    id: 'cardioid-pinch',
-    title: '3. Cardioid pinch at θ = π',
+    id: 'pole',
+    title: '3. Does r = 0 mean no length?',
     description:
-      'Near θ = π on 1.3(1 + cos θ), r shrinks toward 0 so both r·dθ and dr collapse at the origin cusp—leaving ds ≈ 0 right at the pinch.',
+      'On the rim circle, a step at the pole still had height 2.6. Predict the height where the cardioid reaches the pole, then drag to θ = π.',
     preset: 'cardioid',
-    theta: Math.PI - 0.16,
-    dTheta: 0.24,
+    theta: 1.5,
+    dTheta: 0.1,
+  },
+  {
+    id: 'shrink',
+    title: '4. Shrink the step',
+    description:
+      'Slide dθ down to 0.02. The step almost disappears on the curve. Predict what happens to its magnified copy.',
+    preset: 'spiral',
+    theta: 2.4,
+    dTheta: 0.5,
   },
 ];
 
-function formatPiVal(rad: number): string {
-  const ratio = rad / Math.PI;
-  if (Math.abs(ratio) < 0.015) return '0';
-  if (Math.abs(ratio - 1) < 0.015) return 'π';
-  if (Math.abs(ratio - 0.5) < 0.015) return 'π/2';
-  if (Math.abs(ratio + 0.5) < 0.015) return '−π/2';
-  if (Math.abs(ratio - 2) < 0.015) return '2π';
-  if (Math.abs(ratio - 3) < 0.015) return '3π';
-  return `${formatNum(ratio, 2)}π`;
+const piLabel = (rad: number) => `${formatNum(rad / Math.PI, 2)}π`;
+const TICK_NAMES: Record<number, string> = { [-1]: '−π/2', 0: '0', 1: 'π/2', 2: 'π', 3: '3π/2', 4: '2π' };
+
+function path(points: Point[], toX: (x: number) => number, toY: (y: number) => number): string {
+  return points
+    .map((p, i) => `${i === 0 ? 'M' : 'L'} ${toX(p.x).toFixed(2)} ${toY(p.y).toFixed(2)}`)
+    .join(' ');
+}
+
+function describeStep(preset: PolarArcPreset, theta: number, dTheta: number, atEnd: boolean): string {
+  if (atEnd) return preset.finding;
+  if (preset.id === 'circle') return 'r never changes on this circle, so dr = 0 and ds is just r dθ.';
+  const { size, around, away } = stepShares(preset, theta, dTheta);
+  if (Math.min(size, lengthRate(preset, theta)) < 0.25) return 'The curve makes a sharp point at the pole. Both legs shrink toward nothing there, and so does the height.';
+  const merged = dTheta <= 0.04 ? ' With dθ this small, the curve and ds look the same in the copy.' : '';
+  if (around < 0.15) return `r is almost 0, so r dθ is almost 0. The step still has length, and nearly all of it is dr.${merged}`;
+  if (around > 0.995) return `r is almost the same at both ends of this step, so dr is tiny and ds nearly matches r dθ.${merged}`;
+  return `r dθ is about ${formatNum(100 * around, 0)}% of ds and dr is about ${formatNum(100 * away, 0)}%. Those do not add to 100%, but their squares do: ${(around ** 2).toFixed(2)} + ${(away ** 2).toFixed(2)} = 1.${merged}`;
 }
 
 export function PolarArcLengthViz() {
-  const [preset, setPreset] = useState<PolarArcPresetId>('spiral');
-  const [theta, setTheta] = useState<number>(4.2);
-  const [dTheta, setDTheta] = useState<number>(0.32);
-  const [dragging, setDragging] = useState<boolean>(false);
-  const [activePromptId, setActivePromptId] = useState<string>('');
-
+  const [presetId, setPresetId] = useState<PolarArcPresetId>('circle');
+  const [thetaRaw, setTheta] = useState(1);
+  const [dTheta, setDTheta] = useState(0.3);
+  const [dragging, setDragging] = useState<'plane' | 'graph' | null>(null);
+  const [activePromptId, setActivePromptId] = useState('');
   const svgRef = useRef<SVGSVGElement | null>(null);
-  const mainClipId = useId();
-  const insetClipId = useId();
+  const uid = useId();
+  const narrow = useSyncExternalStore(subscribeNarrow, () => narrowQuery.matches);
 
-  const meta = getPolarArcPreset(preset);
+  const L = narrow ? NARROW : WIDE;
+  const preset = getPolarArcPreset(presetId);
+  // The step always fits inside the curve, and totals run to the end of the step.
+  const thetaLast = preset.thetaMax - dTheta;
+  const theta = clamp(thetaRaw, preset.thetaMin, thetaLast);
+  const thetaEnd = theta + dTheta;
+  const atEnd = thetaLast - theta < 0.005;
 
-  const mainBounds = useMemo(() => {
-    const halfY =
-      preset === 'spiral' ? 4.25 : preset === 'cardioid' ? 2.25 : 1.9;
-    const halfX = (halfY * MAIN_BOX.w) / MAIN_BOX.h;
-    return {
-      xMin: meta.centerWorldX - halfX,
-      xMax: meta.centerWorldX + halfX,
-      yMin: meta.centerWorldY - halfY,
-      yMax: meta.centerWorldY + halfY,
-    };
-  }, [preset, meta.centerWorldX, meta.centerWorldY]);
+  const planeX = (x: number) => L.w / 2 + (x - preset.center.x) * L.planeUnit;
+  const planeY = (y: number) => L.pad + L.planeH / 2 - (y - preset.center.y) * L.planeUnit;
+  const lowerTop = L.pad * 2 + L.planeH;
+  const baseY = L.h - L.pad - L.font * 2;
+  const upY = (v: number) => baseY - v * L.unit;
+  const stepX = (x: number) => L.pad + 4 + (preset.stepReach + x) * L.unit;
+  const graphLeft = stepX(preset.stepReach) + L.gap;
+  const graphX = (t: number) => graphLeft + (t - preset.thetaMin) * L.unit;
 
-  const mainTransform = useMemo(
-    () => createPlotTransform(mainBounds, MAIN_BOX.w, MAIN_BOX.h),
-    [mainBounds],
-  );
+  const r = preset.r(theta);
+  const onCurve = (t: number) => polarPoint(preset.r(t), t);
+  const p1 = onCurve(theta);
+  const q = polarPoint(r, thetaEnd);
+  const p2 = onCurve(thetaEnd);
+  const step = magnifiedStep(preset, theta, dTheta);
 
-  const toMainX = (wx: number) => MAIN_BOX.x + mainTransform.toScreenX(wx);
-  const toMainY = (wy: number) => MAIN_BOX.y + mainTransform.toScreenY(wy);
-  const mainScale = MAIN_BOX.h / (mainBounds.yMax - mainBounds.yMin);
+  const rEdge = sampleRange(preset.thetaMin, thetaEnd, 240, (t) => ({ x: t, y: preset.r(t) }));
+  const dsEdge = sampleRange(preset.thetaMin, thetaEnd, 240, (t) => ({ x: t, y: lengthRate(preset, t) }));
+  const base = [{ x: thetaEnd, y: 0 }, { x: preset.thetaMin, y: 0 }];
+  const curveLength = integrate((t) => lengthRate(preset, t), preset.thetaMin, thetaEnd);
+  const angularOnly = integrate(preset.r, preset.thetaMin, thetaEnd);
 
-  const maxStartTheta = Math.max(meta.thetaMin, meta.thetaMax - dTheta);
-  const clampedTheta = clamp(theta, meta.thetaMin, maxStartTheta);
-
-  const curveSamples = useMemo(
-    () => samplePolarArcCurve(preset, meta.thetaMin, meta.thetaMax, 380),
-    [preset, meta.thetaMin, meta.thetaMax],
-  );
-
-  const curvePath = useMemo(
-    () =>
-      curveSamples
-        .map(
-          (pt, idx) =>
-            `${idx === 0 ? 'M' : 'L'} ${toMainX(pt.x).toFixed(2)} ${toMainY(pt.y).toFixed(2)}`,
-        )
-        .join(' '),
-    [curveSamples, mainTransform],
-  );
-
-  const tri = useMemo(
-    () => computeLocalPolarTriangle(preset, clampedTheta, dTheta),
-    [preset, clampedTheta, dTheta],
-  );
-
-  const totalArcLength = useMemo(
-    () => integratePolarArcLength(preset, meta.thetaMin, meta.thetaMax, 480),
-    [preset, meta.thetaMin, meta.thetaMax],
-  );
-
-  const arcUpToTheta = useMemo(
-    () => integratePolarArcLength(preset, meta.thetaMin, clampedTheta, 240),
-    [preset, meta.thetaMin, clampedTheta],
-  );
-
-  // Main polar origin in screen coords
-  const ox = toMainX(0);
-  const oy = toMainY(0);
-
-  // Main arc P1 -> Q (centered at origin, radius r1)
-  const mainArcRadiusPx = Math.abs(tri.r1) * mainScale;
-  const mainP1x = toMainX(tri.p1.x);
-  const mainP1y = toMainY(tri.p1.y);
-  const mainQx = toMainX(tri.q.x);
-  const mainQy = toMainY(tri.q.y);
-  const mainP2x = toMainX(tri.p2.x);
-  const mainP2y = toMainY(tri.p2.y);
-
-  // Zoomed inset transform centered on {P1, Q, P2}
-  const insetGeometry = useMemo(() => {
-    const xs = [tri.p1.x, tri.q.x, tri.p2.x];
-    const ys = [tri.p1.y, tri.q.y, tri.p2.y];
-    const minX = Math.min(...xs);
-    const maxX = Math.max(...xs);
-    const minY = Math.min(...ys);
-    const maxY = Math.max(...ys);
-    const span = Math.max(maxX - minX, maxY - minY, 0.08);
-    const cxWorld = 0.5 * (minX + maxX);
-    const cyWorld = 0.5 * (minY + maxY);
-    const insetScale = clamp(148 / span, 50, 1200);
-    const insetCenterX = INSET_BOX.x + INSET_BOX.w / 2;
-    const insetCenterY = INSET_BOX.y + 152;
-
-    const toIx = (wx: number) => insetCenterX + (wx - cxWorld) * insetScale;
-    const toIy = (wy: number) => insetCenterY - (wy - cyWorld) * insetScale;
-
-    const p1 = { x: toIx(tri.p1.x), y: toIy(tri.p1.y) };
-    const q = { x: toIx(tri.q.x), y: toIy(tri.q.y) };
-    const p2 = { x: toIx(tri.p2.x), y: toIy(tri.p2.y) };
-    const origin = { x: toIx(0), y: toIy(0) };
-
-    const snippetSamples = samplePolarArcCurve(
-      preset,
-      Math.max(meta.thetaMin, clampedTheta - dTheta * 0.6),
-      Math.min(meta.thetaMax, clampedTheta + dTheta * 1.6),
-      64,
-    );
-    const snippetPath = snippetSamples
-      .map(
-        (pt, idx) =>
-          `${idx === 0 ? 'M' : 'L'} ${toIx(pt.x).toFixed(2)} ${toIy(pt.y).toFixed(2)}`,
-      )
-      .join(' ');
-
-    // Right-angle corner square at Q
-    const uRadScreen = {
-      x: Math.cos(tri.theta2),
-      y: -Math.sin(tri.theta2),
-    };
-    const uTanScreen = {
-      x: Math.sin(tri.theta2),
-      y: Math.cos(tri.theta2),
-    };
-    const sRad = tri.dr >= 0 ? 1 : -1;
-    const sqSize = 11;
-    const showRightAngle =
-      Math.hypot(p1.x - q.x, p1.y - q.y) > 16 &&
-      Math.hypot(p2.x - q.x, p2.y - q.y) > 16;
-
-    const sqA = {
-      x: q.x + uTanScreen.x * sqSize,
-      y: q.y + uTanScreen.y * sqSize,
-    };
-    const sqB = {
-      x: sqA.x + uRadScreen.x * sRad * sqSize,
-      y: sqA.y + uRadScreen.y * sRad * sqSize,
-    };
-    const sqC = {
-      x: q.x + uRadScreen.x * sRad * sqSize,
-      y: q.y + uRadScreen.y * sRad * sqSize,
-    };
-
-    return {
-      insetScale,
-      p1,
-      q,
-      p2,
-      origin,
-      snippetPath,
-      showRightAngle,
-      rightAnglePath: `M ${sqA.x.toFixed(2)} ${sqA.y.toFixed(2)} L ${sqB.x.toFixed(2)} ${sqB.y.toFixed(2)} L ${sqC.x.toFixed(2)} ${sqC.y.toFixed(2)}`,
-    };
-  }, [tri, preset, meta.thetaMin, meta.thetaMax, clampedTheta, dTheta]);
-
-  const toSvgCoords = (clientX: number, clientY: number) => {
-    const svg = svgRef.current;
-    if (!svg) return { sx: 0, sy: 0 };
-    const rect = svg.getBoundingClientRect();
-    return {
-      sx: clamp(((clientX - rect.left) / rect.width) * SVG_WIDTH, 0, SVG_WIDTH),
-      sy: clamp(((clientY - rect.top) / rect.height) * SVG_HEIGHT, 0, SVG_HEIGHT),
-    };
-  };
-
-  const updateThetaFromPointer = (sx: number, sy: number) => {
-    const localX = sx - MAIN_BOX.x;
-    const localY = sy - MAIN_BOX.y;
-    const wx = mainTransform.toWorldX(localX);
-    const wy = mainTransform.toWorldY(localY);
-    if (Math.hypot(wx, wy) < 0.08) return;
-
-    const rawAngle = Math.atan2(wy, wx);
-    const nextTheta = unwrapArcThetaNear(
-      rawAngle,
-      clampedTheta,
-      meta.thetaMin,
-      maxStartTheta,
-    );
-    setTheta(nextTheta);
+  const setCursor = (next: number) => {
+    setTheta(clamp(next, preset.thetaMin, thetaLast));
     setActivePromptId('');
   };
 
-  const handlePointerDown = (event: React.PointerEvent<SVGSVGElement>) => {
-    const { sx, sy } = toSvgCoords(event.clientX, event.clientY);
-    if (sx > MAIN_BOX.x + MAIN_BOX.w) return;
+  const drag = (event: PointerEvent<SVGSVGElement>, target: 'plane' | 'graph') => {
+    const rect = svgRef.current!.getBoundingClientRect();
+    const sx = ((event.clientX - rect.left) / rect.width) * L.w;
+    const sy = ((event.clientY - rect.top) / rect.height) * L.h;
+    if (target === 'graph') {
+      setCursor(preset.thetaMin + (sx - graphLeft) / L.unit);
+      return;
+    }
+    const dx = sx - planeX(0);
+    const dy = planeY(0) - sy;
+    if (Math.hypot(dx, dy) < 6) return;
+    setCursor(unwrapArcThetaNear(Math.atan2(dy, dx), theta, preset.thetaMin, thetaLast));
+  };
+
+  const handlePointerDown = (event: PointerEvent<SVGSVGElement>) => {
+    const target = (event.target as Element).closest('[data-drag]')?.getAttribute('data-drag');
+    if (target !== 'plane' && target !== 'graph') return;
     event.currentTarget.setPointerCapture(event.pointerId);
-    setDragging(true);
-    updateThetaFromPointer(sx, sy);
+    setDragging(target);
+    drag(event, target);
   };
 
-  const handlePointerMove = (event: React.PointerEvent<SVGSVGElement>) => {
-    if (!dragging) return;
-    const { sx, sy } = toSvgCoords(event.clientX, event.clientY);
-    updateThetaFromPointer(sx, sy);
-  };
-
-  const handlePointerUp = () => {
-    setDragging(false);
-  };
-
-  const selectPreset = (nextId: PolarArcPresetId) => {
-    const nextMeta = getPolarArcPreset(nextId);
-    setPreset(nextId);
-    setTheta(nextMeta.defaultTheta);
+  const selectPreset = (next: PolarArcPreset) => {
+    setPresetId(next.id);
+    setTheta(next.defaultTheta);
     setActivePromptId('');
   };
 
-  const applyPrompt = (prompt: DiscoveryPrompt) => {
-    setPreset(prompt.preset);
-    setTheta(prompt.theta);
-    setDTheta(prompt.dTheta);
-    setActivePromptId(prompt.id);
+  const halo = {
+    stroke: 'var(--math-canvas-bg)',
+    strokeWidth: 4,
+    paintOrder: 'stroke' as const,
+    fontSize: L.font,
+    fontWeight: 700,
   };
-
-  // Energy split percentages for (r dTheta)^2 vs (dr)^2
-  const dsSq = Math.max(1e-12, tri.dsApprox * tri.dsApprox);
-  const angularSharePct = (tri.angularLeg * tri.angularLeg * 100) / dsSq;
-  const radialSharePct = 100 - angularSharePct;
-
-  const intuitionText = useMemo(() => {
-    if (tri.dsApprox < 0.03) {
-      return `At θ ≈ ${formatPiVal(clampedTheta)}, r is near 0 and r′ ≈ 0—the curve pinches to a cusp so both r·dθ and dr vanish.`;
-    }
-    if (Math.abs(tri.dr) < 0.15 * tri.angularLeg) {
-      return `Right here dr = ${formatNum(tri.dr, 3)} is tiny compared to r·dθ = ${formatNum(tri.angularLeg, 3)} (${formatNum(angularSharePct, 0)}% angular), so ds ≈ r·dθ.`;
-    }
-    return `Every tiny step splits into two perpendicular legs: an angular swing r·dθ = ${formatNum(tri.angularLeg, 3)} and a radial stretch dr = ${formatNum(tri.dr, 3)}, forming ds = √((r dθ)² + dr²).`;
-  }, [tri, clampedTheta, angularSharePct]);
-
-  const spokeAngles = useMemo(() => {
-    const arr: number[] = [];
-    for (let k = 0; k < 12; k++) arr.push((k * Math.PI) / 6);
-    return arr;
-  }, []);
+  const drSide = step.p2.x >= step.q.x ? 1 : -1;
+  // Labels sit outside the triangle. The arc bulges right, so ds can be on its left even when r grows a little.
+  const lean = step.p2.x / 2 >= step.arc[12].x ? 1 : -1;
+  const outward = lean > 0 ? 'end' : 'start';
+  const drPx = Math.hypot(step.p2.x - step.q.x, step.p2.y - step.q.y) * L.unit;
+  const hyp = { x: step.p2.x / (step.height || 1), y: step.p2.y / (step.height || 1) };
+  const turn = Math.min(0.16, drPx / L.unit / 3);
+  const cornerDown = { x: Math.sin(dTheta) * turn, y: -Math.cos(dTheta) * turn };
+  const cornerOut = { x: Math.cos(dTheta) * turn * drSide, y: Math.sin(dTheta) * turn * drSide };
+  const corner = [
+    { x: step.q.x + cornerDown.x, y: step.q.y + cornerDown.y },
+    { x: step.q.x + cornerDown.x + cornerOut.x, y: step.q.y + cornerDown.y + cornerOut.y },
+    { x: step.q.x + cornerOut.x, y: step.q.y + cornerOut.y },
+  ];
+  // The cardioid reaches the pole from the left, so its label goes on the right.
+  const poleSide = preset.id === 'cardioid' ? 1 : -1;
+  // Keep r inside the cardioid on both of its lobes.
+  const radiusSide = theta > Math.PI ? -1 : 1;
+  const barLabelV = Math.max(step.height, lengthRate(preset, theta), lengthRate(preset, thetaEnd));
+  // On a phone, a dr leg that leans toward the graph would put its label under ds/dθ.
+  const drAtCorner = narrow && drSide > 0 && r * L.unit > 22;
+  const firstTick = Math.round(preset.thetaMin / (Math.PI / 2));
+  const lastTick = Math.round(preset.thetaMax / (Math.PI / 2));
+  const lensX = (planeX(p1.x) + planeX(p2.x)) / 2;
+  const lensY = (planeY(p1.y) + planeY(p2.y)) / 2;
+  const lensR = Math.max(13, Math.hypot(p2.x - p1.x, p2.y - p1.y) * L.planeUnit * 0.5 + 9);
 
   return (
     <div className="viz-workspace">
       <div className="surface-card viz-stage-card">
         <div className="viz-toolbar">
-          <div className="preset-pills" role="group" aria-label="Polar arc length presets">
+          <div className="preset-pills" role="group" aria-label="Polar curves">
             {POLAR_ARC_PRESETS.map((item) => (
               <button
                 key={item.id}
                 type="button"
-                className={`btn btn-sm ${preset === item.id ? 'is-selected' : ''}`}
-                onClick={() => selectPreset(item.id)}
+                className={`btn btn-sm ${presetId === item.id ? 'is-selected' : ''}`}
+                aria-pressed={presetId === item.id}
+                onClick={() => selectPreset(item)}
               >
                 {item.label}
               </button>
@@ -328,530 +222,266 @@ export function PolarArcLengthViz() {
           <svg
             ref={svgRef}
             className="viz-svg"
-            viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
-            style={{ aspectRatio: `${SVG_WIDTH} / ${SVG_HEIGHT}` }}
+            viewBox={`0 0 ${L.w} ${L.h}`}
+            style={{ aspectRatio: `${L.w} / ${L.h}`, touchAction: 'pan-y' }}
             onPointerDown={handlePointerDown}
-            onPointerMove={handlePointerMove}
-            onPointerUp={handlePointerUp}
-            onPointerCancel={handlePointerUp}
+            onPointerMove={(event) => dragging && drag(event, dragging)}
+            onPointerUp={() => setDragging(null)}
+            onPointerCancel={() => setDragging(null)}
             role="img"
-            aria-label="Polar arc length radial and angular decomposition"
+            aria-label={`A step on the polar curve at θ = ${piLabel(theta)}, the same step magnified, and a graph of curve length per radian whose area is ${formatNum(curveLength, 2)}`}
           >
             <defs>
-              <clipPath id={mainClipId}>
-                <rect
-                  x={MAIN_BOX.x}
-                  y={MAIN_BOX.y}
-                  width={MAIN_BOX.w}
-                  height={MAIN_BOX.h}
-                  rx={8}
-                />
+              <clipPath id={`${uid}-plane`}>
+                <rect x={L.pad} y={L.pad} width={L.w - 2 * L.pad} height={L.planeH} rx={8} />
               </clipPath>
-              <clipPath id={insetClipId}>
-                <rect
-                  x={INSET_BOX.x}
-                  y={INSET_BOX.y + 32}
-                  width={INSET_BOX.w}
-                  height={INSET_BOX.h - 32}
-                  rx={6}
-                />
-              </clipPath>
+              <pattern id={`${uid}-missed`} width={7} height={7} patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                <rect width={7} height={7} fill="var(--math-tangent)" fillOpacity={0.14} />
+                <line x1={0} y1={0} x2={0} y2={7} stroke="var(--math-tangent)" strokeWidth={2.4} strokeOpacity={0.6} />
+              </pattern>
             </defs>
 
-            {/* MAIN POLAR PANE */}
-            <rect
-              x={MAIN_BOX.x}
-              y={MAIN_BOX.y}
-              width={MAIN_BOX.w}
-              height={MAIN_BOX.h}
-              rx={8}
-              fill="var(--math-canvas-bg)"
-              stroke="var(--border-color)"
-              strokeWidth={1}
-            />
-
-            <g clipPath={`url(#${mainClipId})`}>
-              {/* Polar spokes */}
-              {spokeAngles.map((ang, i) => {
-                const isAxis = i % 3 === 0;
-                const len = 6.0;
+            {/* The curve on its polar grid */}
+            <g clipPath={`url(#${uid}-plane)`} data-drag="plane" style={{ cursor: 'grab' }}>
+              <rect x={L.pad} y={L.pad} width={L.w - 2 * L.pad} height={L.planeH} fill="var(--math-canvas-bg)" />
+              {Array.from({ length: 12 }, (_, k) => {
+                const far = polarPoint(8, (k * Math.PI) / 6);
                 return (
                   <line
-                    key={`main-spoke-${i}`}
-                    x1={ox}
-                    y1={oy}
-                    x2={toMainX(len * Math.cos(ang))}
-                    y2={toMainY(len * Math.sin(ang))}
-                    stroke={isAxis ? 'var(--math-axis)' : 'var(--math-grid-major)'}
-                    strokeWidth={isAxis ? 1.3 : 0.9}
-                    strokeOpacity={isAxis ? 0.75 : 0.65}
+                    key={k}
+                    x1={planeX(0)}
+                    y1={planeY(0)}
+                    x2={planeX(far.x)}
+                    y2={planeY(far.y)}
+                    stroke={k % 6 === 0 ? 'var(--math-axis)' : 'var(--math-grid-major)'}
+                    strokeOpacity={0.7}
                   />
                 );
               })}
-
-              {/* Concentric circles */}
-              {[1, 2, 3, 4].map((rad) => (
+              {Array.from({ length: 12 }, (_, k) => (
                 <circle
-                  key={`main-ring-${rad}`}
-                  cx={ox}
-                  cy={oy}
-                  r={rad * mainScale}
+                  key={k}
+                  cx={planeX(0)}
+                  cy={planeY(0)}
+                  r={((k + 1) / 2) * L.planeUnit}
                   fill="none"
                   stroke="var(--math-grid-major)"
-                  strokeWidth={1}
+                  strokeOpacity={0.7}
                 />
               ))}
-
-              {/* Full polar curve */}
               <path
-                d={curvePath}
+                d={path(sampleRange(preset.thetaMin, thetaEnd, 240, onCurve), planeX, planeY)}
                 fill="none"
-                stroke="var(--math-curve)"
-                strokeWidth={2.7}
-                strokeLinecap="round"
+                stroke="var(--math-tangent)"
+                strokeOpacity={0.28}
+                strokeWidth={11}
                 strokeLinejoin="round"
               />
-
-              {/* Radial guide rays at theta and theta + dTheta */}
-              <line
-                x1={ox}
-                y1={oy}
-                x2={mainP1x}
-                y2={mainP1y}
-                stroke="var(--math-handle-p)"
-                strokeWidth={1.6}
-                strokeDasharray="4 4"
-              />
-              <line
-                x1={ox}
-                y1={oy}
-                x2={mainP2x}
-                y2={mainP2y}
-                stroke="var(--math-axis-label)"
-                strokeWidth={1.3}
-                strokeDasharray="4 4"
-              />
-
-              {/* Circular arc leg r*dTheta from P1 to Q */}
-              {mainArcRadiusPx > 1 && (
-                <path
-                  d={`M ${mainP1x.toFixed(2)} ${mainP1y.toFixed(2)} A ${mainArcRadiusPx.toFixed(2)} ${mainArcRadiusPx.toFixed(2)} 0 0 0 ${mainQx.toFixed(2)} ${mainQy.toFixed(2)}`}
-                  fill="none"
-                  stroke="var(--math-area)"
-                  strokeWidth={3.4}
-                  strokeLinecap="round"
-                />
-              )}
-
-              {/* Radial leg dr from Q to P2 */}
-              <line
-                x1={mainQx}
-                y1={mainQy}
-                x2={mainP2x}
-                y2={mainP2y}
-                stroke="var(--math-secant)"
-                strokeWidth={3.4}
-                strokeLinecap="round"
-              />
-
-              {/* Hypotenuse ds from P1 to P2 */}
-              <line
-                x1={mainP1x}
-                y1={mainP1y}
-                x2={mainP2x}
-                y2={mainP2y}
-                stroke="var(--math-tangent)"
-                strokeWidth={2.6}
-                strokeDasharray="5 3"
-                strokeLinecap="round"
-              />
-
-              {/* Origin pole dot */}
-              <circle cx={ox} cy={oy} r={3.5} fill="var(--math-axis)" />
-
-              {/* P1 draggable handle, Q corner, P2 endpoint */}
-              <circle cx={mainQx} cy={mainQy} r={4} fill="var(--math-area)" />
-              <circle cx={mainP2x} cy={mainP2y} r={5} fill="var(--math-tangent)" />
-              <circle
-                cx={mainP1x}
-                cy={mainP1y}
-                r={7.5}
-                fill="var(--math-handle-p)"
-                stroke="var(--math-handle-ring)"
-                strokeWidth={2.2}
-                style={{ cursor: 'grab' }}
-              />
-            </g>
-
-            {/* Main pane top-left drag hint pill */}
-            <g>
-              <rect
-                x={24}
-                y={24}
-                width={254}
-                height={28}
-                rx={14}
-                fill="var(--math-callout-bg)"
-                stroke="var(--math-callout-border)"
-                strokeWidth={1}
-              />
-              <text
-                x={151}
-                y={42}
-                textAnchor="middle"
-                fontSize="11.5"
-                fontFamily="var(--font-mono)"
-                fontWeight="600"
-                fill="var(--text-primary)"
-              >
-                {`Drag polar angle: θ = ${formatNum(clampedTheta, 2)} (${formatPiVal(clampedTheta)})`}
-              </text>
-            </g>
-
-            {/* ZOOMED INSET BOX (Top Right) */}
-            <rect
-              x={INSET_BOX.x}
-              y={INSET_BOX.y}
-              width={INSET_BOX.w}
-              height={INSET_BOX.h}
-              rx={8}
-              fill="var(--math-canvas-bg)"
-              stroke="var(--border-strong)"
-              strokeWidth={1.2}
-            />
-            <rect
-              x={INSET_BOX.x + 1}
-              y={INSET_BOX.y + 1}
-              width={INSET_BOX.w - 2}
-              height={30}
-              rx={7}
-              fill="var(--bg-subtle)"
-            />
-            <text
-              x={INSET_BOX.x + INSET_BOX.w / 2}
-              y={INSET_BOX.y + 20}
-              textAnchor="middle"
-              fontSize="11.5"
-              fontWeight="700"
-              fontFamily="var(--font-mono)"
-              fill="var(--text-primary)"
-            >
-              Zoomed Polar Right Triangle
-            </text>
-
-            <g clipPath={`url(#${insetClipId})`}>
-              {/* Local curve snippet */}
               <path
-                d={insetGeometry.snippetPath}
+                d={path(sampleRange(preset.thetaMin, preset.thetaMax, 360, onCurve), planeX, planeY)}
                 fill="none"
                 stroke="var(--math-curve)"
-                strokeOpacity={0.45}
-                strokeWidth={2.4}
+                strokeWidth={2.6}
+                strokeLinejoin="round"
               />
-
-              {/* Circular arc P1 -> Q in inset */}
-              {tri.r1 > 1e-4 ? (
-                <path
-                  d={`M ${insetGeometry.p1.x.toFixed(2)} ${insetGeometry.p1.y.toFixed(2)} A ${(tri.r1 * insetGeometry.insetScale).toFixed(2)} ${(tri.r1 * insetGeometry.insetScale).toFixed(2)} 0 0 0 ${insetGeometry.q.x.toFixed(2)} ${insetGeometry.q.y.toFixed(2)}`}
-                  fill="none"
-                  stroke="var(--math-area)"
-                  strokeWidth={3.4}
-                  strokeLinecap="round"
-                />
-              ) : (
-                <line
-                  x1={insetGeometry.p1.x}
-                  y1={insetGeometry.p1.y}
-                  x2={insetGeometry.q.x}
-                  y2={insetGeometry.q.y}
-                  stroke="var(--math-area)"
-                  strokeWidth={3.4}
-                />
-              )}
-
-              {/* Radial leg Q -> P2 in inset */}
               <line
-                x1={insetGeometry.q.x}
-                y1={insetGeometry.q.y}
-                x2={insetGeometry.p2.x}
-                y2={insetGeometry.p2.y}
-                stroke="var(--math-secant)"
+                x1={planeX(0)}
+                y1={planeY(0)}
+                x2={planeX(p1.x)}
+                y2={planeY(p1.y)}
+                stroke="var(--math-axis-label)"
+                strokeWidth={1.8}
+                strokeDasharray="5 4"
+              />
+              {r * L.planeUnit > 60 && (
+                <text
+                  x={planeX(p1.x / 2) + Math.sin(theta) * radiusSide * 13}
+                  y={planeY(p1.y / 2) + Math.cos(theta) * radiusSide * 13 + L.font * 0.3}
+                  textAnchor="middle"
+                  fill="var(--math-axis-label)"
+                  {...halo}
+                >
+                  r
+                </text>
+              )}
+              <path
+                d={path(sampleRange(theta, thetaEnd, 24, (t) => polarPoint(r, t)), planeX, planeY)}
+                fill="none"
+                stroke="var(--math-area)"
                 strokeWidth={3.4}
-                strokeLinecap="round"
               />
-
-              {/* Right-angle marker at Q */}
-              {insetGeometry.showRightAngle && (
-                <path
-                  d={insetGeometry.rightAnglePath}
-                  fill="none"
-                  stroke="var(--text-primary)"
-                  strokeWidth={1.5}
-                />
-              )}
-
-              {/* Hypotenuse chord P1 -> P2 */}
-              <line
-                x1={insetGeometry.p1.x}
-                y1={insetGeometry.p1.y}
-                x2={insetGeometry.p2.x}
-                y2={insetGeometry.p2.y}
-                stroke="var(--math-tangent)"
-                strokeWidth={2.8}
-                strokeDasharray="6 3.5"
+              <line x1={planeX(q.x)} y1={planeY(q.y)} x2={planeX(p2.x)} y2={planeY(p2.y)} stroke="var(--math-secant)" strokeWidth={3.4} />
+              <line x1={planeX(p1.x)} y1={planeY(p1.y)} x2={planeX(p2.x)} y2={planeY(p2.y)} stroke="var(--math-tangent)" strokeWidth={2.6} />
+              <circle cx={lensX} cy={lensY} r={lensR} fill="none" stroke="var(--math-axis-label)" strokeWidth={1.4} />
+              <circle cx={planeX(0)} cy={planeY(0)} r={3.5} fill="var(--math-axis)" />
+              <text x={planeX(0) + poleSide * 7} y={planeY(0) + L.font + 3} textAnchor={poleSide > 0 ? 'start' : 'end'} fill="var(--math-axis-label)" {...halo} fontWeight={600}>
+                pole
+              </text>
+              <circle
+                cx={planeX(p1.x)}
+                cy={planeY(p1.y)}
+                r={6.5}
+                fill="var(--math-parameter)"
+                stroke="var(--math-handle-ring)"
+                strokeWidth={2}
               />
-
-              {/* Vertices P1, Q, P2 */}
-              <circle cx={insetGeometry.p1.x} cy={insetGeometry.p1.y} r={5} fill="var(--math-handle-p)" />
-              <circle cx={insetGeometry.q.x} cy={insetGeometry.q.y} r={4.5} fill="var(--math-area)" />
-              <circle cx={insetGeometry.p2.x} cy={insetGeometry.p2.y} r={5} fill="var(--math-tangent)" />
-
-              {/* Leg labels inside inset with backing pills */}
-              {(() => {
-                const angLen = Math.hypot(
-                  insetGeometry.p1.x - insetGeometry.q.x,
-                  insetGeometry.p1.y - insetGeometry.q.y,
-                );
-                if (angLen <= 22) return null;
-                const midX = (insetGeometry.p1.x + insetGeometry.q.x) / 2;
-                const midY = (insetGeometry.p1.y + insetGeometry.q.y) / 2;
-                const outX = midX - insetGeometry.p2.x;
-                const outY = midY - insetGeometry.p2.y;
-                const outLen = Math.hypot(outX, outY) || 1;
-                const lx = clamp(midX + (outX / outLen) * 16, 30, INSET_BOX.w - 30);
-                const ly = clamp(midY + (outY / outLen) * 16, 44, INSET_BOX.h - 14);
-                return (
-                  <g>
-                    <rect
-                      x={lx - 26}
-                      y={ly - 10}
-                      width={52}
-                      height={20}
-                      rx={6}
-                      fill="var(--math-callout-bg)"
-                      stroke="var(--math-area)"
-                      strokeWidth={1}
-                    />
-                    <text
-                      x={lx}
-                      y={ly + 4}
-                      textAnchor="middle"
-                      fontSize="11"
-                      fontWeight="700"
-                      fontFamily="var(--font-mono)"
-                      fill="var(--math-area)"
-                    >
-                      r dθ
-                    </text>
-                  </g>
-                );
-              })()}
-
-              {(() => {
-                const radLen = Math.hypot(
-                  insetGeometry.p2.x - insetGeometry.q.x,
-                  insetGeometry.p2.y - insetGeometry.q.y,
-                );
-                if (radLen <= 22) return null;
-                const midX = (insetGeometry.p2.x + insetGeometry.q.x) / 2;
-                const midY = (insetGeometry.p2.y + insetGeometry.q.y) / 2;
-                const outX = midX - insetGeometry.p1.x;
-                const outY = midY - insetGeometry.p1.y;
-                const outLen = Math.hypot(outX, outY) || 1;
-                const lx = clamp(midX + (outX / outLen) * 16, 22, INSET_BOX.w - 22);
-                const ly = clamp(midY + (outY / outLen) * 16, 44, INSET_BOX.h - 14);
-                return (
-                  <g>
-                    <rect
-                      x={lx - 18}
-                      y={ly - 10}
-                      width={36}
-                      height={20}
-                      rx={6}
-                      fill="var(--math-callout-bg)"
-                      stroke="var(--math-secant)"
-                      strokeWidth={1}
-                    />
-                    <text
-                      x={lx}
-                      y={ly + 4}
-                      textAnchor="middle"
-                      fontSize="11"
-                      fontWeight="700"
-                      fontFamily="var(--font-mono)"
-                      fill="var(--math-secant)"
-                    >
-                      dr
-                    </text>
-                  </g>
-                );
-              })()}
-
-              {(() => {
-                const hypLen = Math.hypot(
-                  insetGeometry.p2.x - insetGeometry.p1.x,
-                  insetGeometry.p2.y - insetGeometry.p1.y,
-                );
-                if (hypLen <= 26) return null;
-                const midX = (insetGeometry.p1.x + insetGeometry.p2.x) / 2;
-                const midY = (insetGeometry.p1.y + insetGeometry.p2.y) / 2;
-                const outX = midX - insetGeometry.q.x;
-                const outY = midY - insetGeometry.q.y;
-                const outLen = Math.hypot(outX, outY) || 1;
-                const lx = clamp(midX + (outX / outLen) * 16, 22, INSET_BOX.w - 22);
-                const ly = clamp(midY + (outY / outLen) * 16, 44, INSET_BOX.h - 14);
-                return (
-                  <g>
-                    <rect
-                      x={lx - 18}
-                      y={ly - 10}
-                      width={36}
-                      height={20}
-                      rx={6}
-                      fill="var(--math-callout-bg)"
-                      stroke="var(--math-tangent)"
-                      strokeWidth={1}
-                    />
-                    <text
-                      x={lx}
-                      y={ly + 4}
-                      textAnchor="middle"
-                      fontSize="11"
-                      fontWeight="700"
-                      fontFamily="var(--font-mono)"
-                      fill="var(--math-tangent)"
-                    >
-                      ds
-                    </text>
-                  </g>
-                );
-              })()}
+              <circle cx={planeX(p1.x)} cy={planeY(p1.y)} r={24} fill="transparent" style={{ touchAction: 'none' }} />
             </g>
 
-            {/* PYTHAGOREAN BREAKDOWN CARD (Bottom Right) */}
-            <rect
-              x={STATS_BOX.x}
-              y={STATS_BOX.y}
-              width={STATS_BOX.w}
-              height={STATS_BOX.h}
-              rx={8}
-              fill="var(--math-canvas-bg)"
-              stroke="var(--border-strong)"
-              strokeWidth={1.2}
-            />
-            <text
-              x={STATS_BOX.x + 16}
-              y={STATS_BOX.y + 26}
-              fontSize="12"
-              fontWeight="700"
-              fontFamily="var(--font-mono)"
-              fill="var(--text-primary)"
-            >
-              Orthogonal Step Breakdown
+            {/* The same step, 1/dθ times larger, standing on the graph's baseline */}
+            <text x={stepX(-preset.stepReach)} y={lowerTop + L.font} fontSize={L.font} fontWeight={600} fill="var(--text-primary)">
+              {narrow ? 'Ring, turned, ÷ dθ' : `Ringed step, turned, ÷ dθ (× ${Number((1 / dTheta).toFixed(1))})`}
             </text>
+            <line x1={stepX(-preset.stepReach)} y1={baseY} x2={stepX(preset.stepReach)} y2={baseY} stroke="var(--math-axis)" />
 
-            <text
-              x={STATS_BOX.x + 16}
-              y={STATS_BOX.y + 56}
-              fontSize="12"
-              fontFamily="var(--font-mono)"
-              fontWeight="600"
-              fill="var(--math-area)"
-            >
-              {`Angular (r·dθ): ${formatNum(tri.angularLeg, 4)}`}
-            </text>
-            <text
-              x={STATS_BOX.x + 16}
-              y={STATS_BOX.y + 82}
-              fontSize="12"
-              fontFamily="var(--font-mono)"
-              fontWeight="600"
-              fill="var(--math-secant)"
-            >
-              {`Radial (dr):    ${formatNum(tri.dr, 4)}`}
-            </text>
-            <text
-              x={STATS_BOX.x + 16}
-              y={STATS_BOX.y + 108}
-              fontSize="12"
-              fontFamily="var(--font-mono)"
-              fontWeight="600"
-              fill="var(--math-tangent)"
-            >
-              {`Hypotenuse ds:  ${formatNum(tri.dsApprox, 4)}`}
-            </text>
+            {/* The graph, drawn only as far as the curve has been traced */}
+            <g data-drag="graph" style={{ cursor: 'ew-resize' }}>
+              <rect
+                x={graphLeft - 8}
+                y={lowerTop}
+                width={(preset.thetaMax - preset.thetaMin) * L.unit + 16}
+                height={L.h - lowerTop - 2}
+                fill="transparent"
+              />
+              <text x={graphLeft} y={lowerTop + L.font} fontSize={L.font} fontWeight={600} fill="var(--text-primary)">
+                {narrow ? 'Area = length' : 'Area = length. One square = one unit.'}
+              </text>
+              {Array.from({ length: Math.floor(preset.thetaMax - preset.thetaMin) }, (_, k) => (
+                <line key={k} x1={graphLeft + (k + 1) * L.unit} y1={upY(3)} x2={graphLeft + (k + 1) * L.unit} y2={baseY} stroke="var(--math-grid-major)" />
+              ))}
+              {[1, 2, 3].map((v) => (
+                <g key={v}>
+                  <line x1={graphLeft} y1={upY(v)} x2={graphX(preset.thetaMax)} y2={upY(v)} stroke="var(--math-grid-major)" />
+                  <text x={graphLeft - 5} y={upY(v) + L.font * 0.35} textAnchor="end" fontSize={L.font} fill="var(--math-axis-label)">
+                    {v}
+                  </text>
+                </g>
+              ))}
+              <path d={`${path([...rEdge, ...base], graphX, upY)} Z`} fill="var(--math-area)" fillOpacity={0.24} />
+              <path d={`${path([...dsEdge, ...[...rEdge].reverse()], graphX, upY)} Z`} fill={`url(#${uid}-missed)`} />
+              <path d={path(rEdge, graphX, upY)} fill="none" stroke="var(--math-area)" strokeWidth={2.4} />
+              <path d={path(dsEdge, graphX, upY)} fill="none" stroke="var(--math-tangent)" strokeWidth={2.6} />
+              <line x1={graphLeft} y1={upY(3)} x2={graphLeft} y2={baseY} stroke="var(--math-axis)" />
+              <line x1={graphLeft} y1={baseY} x2={graphX(preset.thetaMax)} y2={baseY} stroke="var(--math-axis)" />
+              {Array.from({ length: lastTick - firstTick + 1 }, (_, i) => firstTick + i).map((k) => (
+                <g key={k}>
+                  <line x1={graphX((k * Math.PI) / 2)} y1={baseY} x2={graphX((k * Math.PI) / 2)} y2={baseY + 5} stroke="var(--math-axis)" />
+                  <text x={graphX((k * Math.PI) / 2)} y={baseY + 8 + L.font} textAnchor="middle" fontSize={L.font} fill="var(--math-axis-label)">
+                    {TICK_NAMES[k]}
+                  </text>
+                </g>
+              ))}
+              <rect
+                x={graphX(theta)}
+                y={upY(step.height)}
+                width={dTheta * L.unit}
+                height={step.height * L.unit}
+                fill="none"
+                stroke="var(--math-tangent)"
+                strokeWidth={2}
+              />
+              <text x={graphX(theta + dTheta / 2)} y={upY(barLabelV) - 5} textAnchor="middle" fill="var(--text-primary)" {...halo}>
+                dθ
+              </text>
+              <circle cx={graphX(theta)} cy={baseY} r={6.5} fill="var(--math-parameter)" stroke="var(--math-handle-ring)" strokeWidth={2} />
+              <circle cx={graphX(theta)} cy={baseY} r={24} fill="transparent" style={{ touchAction: 'none' }} />
+            </g>
 
-            {/* Energy bar comparing (r dTheta)^2 vs (dr)^2 */}
-            <text
-              x={STATS_BOX.x + 16}
-              y={STATS_BOX.y + 144}
-              fontSize="11"
-              fontFamily="var(--font-mono)"
-              fill="var(--text-secondary)"
-            >
-              {`ds² share: ${formatNum(angularSharePct, 0)}% (r·dθ)² + ${formatNum(radialSharePct, 0)}% dr²`}
-            </text>
-            <rect
-              x={STATS_BOX.x + 16}
-              y={STATS_BOX.y + 156}
-              width={226}
-              height={14}
-              rx={7}
-              fill="var(--bg-subtle)"
-              stroke="var(--border-color)"
-              strokeWidth={1}
-            />
-            <rect
-              x={STATS_BOX.x + 16}
-              y={STATS_BOX.y + 156}
-              width={(226 * clamp(angularSharePct, 0, 100)) / 100}
-              height={14}
-              rx={7}
-              fill="var(--math-area)"
-            />
-            <rect
-              x={STATS_BOX.x + 16 + (226 * clamp(angularSharePct, 0, 100)) / 100}
-              y={STATS_BOX.y + 156}
-              width={(226 * clamp(radialSharePct, 0, 100)) / 100}
-              height={14}
-              rx={4}
-              fill="var(--math-secant)"
-            />
-
-            <text
-              x={STATS_BOX.x + 16}
-              y={STATS_BOX.y + 202}
-              fontSize="11.5"
-              fontFamily="var(--font-mono)"
-              fill="var(--text-primary)"
-              fontWeight="600"
-            >
-              {`Total L = ${formatNum(totalArcLength, 4)}`}
-            </text>
+            {/* Swing ds upright about the moving point, then carry its height and r across */}
+            <g pointerEvents="none">
+              <line x1={stepX(0)} y1={upY(r)} x2={graphX(theta)} y2={upY(r)} stroke="var(--math-area)" strokeWidth={1.5} strokeDasharray="2 4" />
+              <path
+                d={`M ${stepX(step.p2.x)} ${upY(step.p2.y)} A ${step.height * L.unit} ${step.height * L.unit} 0 0 ${step.p2.x > 0 ? 0 : 1} ${stepX(0)} ${upY(step.height)} L ${graphX(theta)} ${upY(step.height)}`}
+                fill="none"
+                stroke="var(--math-tangent)"
+                strokeWidth={1.5}
+                strokeDasharray="5 4"
+              />
+              <text x={graphLeft - L.font - 4} y={upY(step.height) - 5} textAnchor="end" fill="var(--math-tangent)" {...halo}>
+                {step.height < 0.1 ? 'ds/dθ ≈ 0' : 'ds/dθ'}
+              </text>
+              {r * L.unit > L.font + 4 && (
+                <text x={graphLeft - L.font - 4} y={upY(r) + L.font} textAnchor="end" fill="var(--math-area)" {...halo}>
+                  r
+                </text>
+              )}
+              <path d={path(step.curve, stepX, upY)} fill="none" stroke="var(--math-curve)" strokeWidth={2.2} />
+              <path d={path(step.arc, stepX, upY)} fill="none" stroke="var(--math-area)" strokeWidth={6} />
+              <line x1={stepX(step.q.x)} y1={upY(step.q.y)} x2={stepX(step.p2.x)} y2={upY(step.p2.y)} stroke="var(--math-secant)" strokeWidth={7} />
+              <line x1={stepX(0)} y1={baseY} x2={stepX(step.p2.x)} y2={upY(step.p2.y)} stroke="var(--math-tangent)" strokeWidth={2.6} />
+              {r > 0.3 && drPx > 12 && <path d={path(corner, stepX, upY)} fill="none" stroke="var(--text-primary)" strokeWidth={1.3} />}
+              <circle cx={stepX(0)} cy={baseY} r={5} fill="var(--math-parameter)" stroke="var(--math-handle-ring)" strokeWidth={1.5} />
+              {r * L.unit > 22 && (
+                <text x={stepX(step.q.x / 4) - lean * 9} y={upY(step.q.y / 2)} textAnchor={outward} fill="var(--math-area)" {...halo}>
+                  r dθ
+                </text>
+              )}
+              {drPx > 16 && (
+                <text
+                  x={drAtCorner ? stepX(step.q.x) - 5 : stepX((step.q.x + step.p2.x) / 2)}
+                  y={upY(drAtCorner ? step.q.y : Math.max(step.q.y, step.p2.y)) - (drAtCorner ? 3 : 8)}
+                  textAnchor={drAtCorner ? 'end' : 'middle'}
+                  fill="var(--math-secant)"
+                  {...halo}
+                >
+                  dr
+                </text>
+              )}
+              {step.height * L.unit > 22 && (
+                <text
+                  x={stepX(step.p2.x * 0.55) + lean * hyp.y * 11}
+                  y={hyp.y < 0.4 ? baseY + L.font + 4 : upY(step.p2.y * 0.55) + Math.abs(hyp.x) * 16 + 4}
+                  textAnchor={hyp.y < 0.4 ? 'middle' : lean > 0 ? 'start' : 'end'}
+                  fill="var(--math-tangent)"
+                  {...halo}
+                >
+                  ds
+                </text>
+              )}
+            </g>
           </svg>
         </div>
 
         <div className="viz-legend">
           <span className="legend-item">
             <span className="legend-swatch" style={{ background: 'var(--math-curve)' }} />
-            <MathTex tex={meta.formulaTex} />
+            <MathTex tex={preset.formulaTex} />
           </span>
           <span className="legend-item">
             <span className="legend-swatch" style={{ background: 'var(--math-area)' }} />
             <span>
-              Angular <MathTex tex="r\,d\theta" />
+              Around the pole, <MathTex tex="r\,d\theta" />
             </span>
           </span>
           <span className="legend-item">
             <span className="legend-swatch" style={{ background: 'var(--math-secant)' }} />
             <span>
-              Radial <MathTex tex="dr" />
+              Away from the pole, <MathTex tex="dr" />
             </span>
           </span>
           <span className="legend-item">
             <span className="legend-swatch" style={{ background: 'var(--math-tangent)' }} />
             <span>
-              Arc step <MathTex tex="ds" />
+              Along the curve, <MathTex tex="ds" />
+            </span>
+          </span>
+          <span className="legend-item">
+            <svg width={18} height={14} aria-hidden="true">
+              <rect width={18} height={14} fill={`url(#${uid}-missed)`} />
+            </svg>
+            <span>
+              Missed by <MathTex tex="r\,d\theta" /> alone
+            </span>
+          </span>
+          <span className="legend-item">
+            <svg width={10} height={16} aria-hidden="true">
+              <rect x={1} y={1} width={8} height={14} fill="none" stroke="var(--math-tangent)" strokeWidth={2} />
+            </svg>
+            <span>
+              Height × width = <MathTex tex="ds" />:{' '}
+              <MathTex
+                tex={String.raw`${step.height.toFixed(2)} \times ${dTheta.toFixed(2)} = ${(step.height * dTheta).toFixed(2)}`}
+              />
             </span>
           </span>
         </div>
@@ -859,36 +489,33 @@ export function PolarArcLengthViz() {
         <div className="viz-controls-row" style={{ gridTemplateColumns: '1fr 1fr' }}>
           <label className="control-field">
             <div className="control-label-row">
-              <span>Angle cursor θ</span>
-              <span className="mono-val">
-                {formatNum(clampedTheta, 2)} rad ({formatPiVal(clampedTheta)})
-              </span>
+              <span>Angle θ</span>
+              <span className="mono-val">{piLabel(theta)}</span>
             </div>
             <input
               className="range-slider"
               type="range"
-              min={meta.thetaMin}
-              max={Number(maxStartTheta.toFixed(2))}
-              step={0.02}
-              value={clampedTheta}
-              onChange={(e) => {
-                setTheta(Number(e.target.value));
-                setActivePromptId('');
-              }}
+              aria-label="Angle θ"
+              aria-valuetext={`${piLabel(theta)} radians`}
+              min={preset.thetaMin}
+              max={thetaLast}
+              step="any"
+              value={theta}
+              onChange={(e) => setCursor(Number(e.target.value))}
             />
           </label>
-
           <label className="control-field">
             <div className="control-label-row">
-              <span>Angle step dθ</span>
-              <span className="mono-val">dθ = {formatNum(dTheta, 2)} rad</span>
+              <span>Step dθ</span>
+              <span className="mono-val">{formatNum(dTheta, 2)}</span>
             </div>
             <input
               className="range-slider"
               type="range"
-              min={0.08}
-              max={0.55}
-              step={0.01}
+              aria-label="Step dθ"
+              min={0.02}
+              max={0.5}
+              step={0.02}
               value={dTheta}
               onChange={(e) => {
                 setDTheta(Number(e.target.value));
@@ -902,50 +529,55 @@ export function PolarArcLengthViz() {
       <aside className="surface-card viz-guide-panel">
         <div>
           <span className="eyebrow">Explore → Notice → Connect</span>
-          <h2 className="panel-heading">Polar Arc Length Decomposition</h2>
+          <h2 className="panel-heading">Pythagoras on a polar grid</h2>
         </div>
 
-        <div className="math-readout-box">
-          <div className="readout-row">
-            <span>Polar Pythagorean law</span>
-            <MathTex tex={String.raw`ds = \sqrt{(r\,d\theta)^2 + dr^2}`} />
-          </div>
-          <div className="readout-row">
-            <span>Local step</span>
-            <MathTex
-              tex={String.raw`\sqrt{(${formatNum(tri.angularLeg, 3)})^2 + (${formatNum(tri.dr, 3)})^2} = ${formatNum(tri.dsApprox, 4)}`}
-            />
-          </div>
-          <div className="readout-row">
-            <span>Arc swept to θ</span>
-            <MathTex
-              tex={String.raw`\int_{${formatPiVal(meta.thetaMin)}}^{${formatNum(clampedTheta, 2)}} \sqrt{r^2 + (r')^2}\,d\theta = ${formatNum(arcUpToTheta, 4)}`}
-            />
-          </div>
-          <div className="readout-row">
-            <span>Full curve length</span>
-            <MathTex tex={String.raw`L = ${formatNum(totalArcLength, 4)}`} />
-          </div>
+        <div className="insight-callout" aria-live="polite">
+          {describeStep(preset, theta, dTheta, atEnd)}
         </div>
-
-        <div className="insight-callout">{intuitionText}</div>
 
         <div>
           <h3 className="panel-heading" style={{ fontSize: '1rem', marginBottom: '0.55rem' }}>
-            Try These Discoveries
+            Predict, then drag
           </h3>
           <div className="prompt-list">
-            {DISCOVERY_PROMPTS.map((prompt) => (
+            {PROMPTS.map((prompt) => (
               <button
                 key={prompt.id}
                 type="button"
                 className={`prompt-card ${activePromptId === prompt.id ? 'is-active' : ''}`}
-                onClick={() => applyPrompt(prompt)}
+                onClick={() => {
+                  setPresetId(prompt.preset);
+                  setTheta(prompt.theta);
+                  setDTheta(prompt.dTheta);
+                  setActivePromptId(prompt.id);
+                }}
               >
                 <span className="prompt-title">{prompt.title}</span>
                 <span className="prompt-desc">{prompt.description}</span>
               </button>
             ))}
+          </div>
+        </div>
+
+        <div className="math-readout-box">
+          <div className="readout-row">
+            <span>One step</span>
+            <MathTex tex={String.raw`ds = \sqrt{(r\,d\theta)^2 + dr^2}`} />
+          </div>
+          <div className="readout-row">
+            <span>Divide by dθ</span>
+            <MathTex tex={String.raw`\frac{ds}{d\theta} = \sqrt{r^2 + \left(\frac{dr}{d\theta}\right)^2}`} />
+          </div>
+          <div className="readout-row">
+            <span>Length so far</span>
+            <MathTex
+              tex={String.raw`\int\! \sqrt{r^2 + \left(\frac{dr}{d\theta}\right)^2}\,d\theta = ${formatNum(curveLength, 2)}`}
+            />
+          </div>
+          <div className="readout-row">
+            <span>From r dθ alone</span>
+            <MathTex tex={String.raw`\int r\,d\theta = ${formatNum(angularOnly, 2)}`} />
           </div>
         </div>
       </aside>

@@ -1,51 +1,84 @@
 import { describe, expect, test } from 'bun:test';
 import {
-  computeExactPolarArea,
-  computePolarAreaSummary,
-  evaluatePolarAreaR,
+  ANGLE_UNIT, buildSlices, formatPiUnits, POLAR_AREA_PRESETS, sampleRepeats, sliceOutline, sliceSpan, sliceSum, staggered, sweptArea, unwrapUnit,
 } from './math';
 
+const [cardioid, rose, limacon] = POLAR_AREA_PRESETS;
+const U = ANGLE_UNIT;
+
 describe('polar-area-wedges math', () => {
-  test('cardioid exact area on [0, 2pi] equals 2.94 * pi', () => {
-    // 0.5 * 1.4^2 * int_0^{2pi} (1 + cos t)^2 dt = 0.98 * 3*pi = 2.94*pi
-    const exact = computeExactPolarArea('cardioid', 0, 2 * Math.PI);
-    expect(exact).toBeCloseTo(2.94 * Math.PI, 7);
+  test('exact areas match the textbook values', () => {
+    expect(sweptArea(cardioid, 0, 2 * Math.PI)).toBeCloseTo(1.5 * Math.PI, 9);
+    expect(sweptArea(rose, -4 * U, 4 * U)).toBeCloseTo(Math.PI / 3, 9);
+    expect(sweptArea(limacon, 16 * U, 32 * U)).toBeCloseTo(Math.PI - 1.5 * Math.sqrt(3), 9);
   });
 
-  test('rose single petal exact area on [-pi/4, pi/4] equals 0.72 * pi', () => {
-    // 0.5 * 2.4^2 * int_{-pi/4}^{pi/4} cos^2(2t) dt = 2.88 * (pi/4) = 0.72*pi
-    const exact = computeExactPolarArea('rose-petal', -Math.PI / 4, Math.PI / 4);
-    expect(exact).toBeCloseTo(0.72 * Math.PI, 7);
-    expect(evaluatePolarAreaR('rose-petal', -Math.PI / 4)).toBeCloseTo(0, 8);
-    expect(evaluatePolarAreaR('rose-petal', Math.PI / 4)).toBeCloseTo(0, 8);
+  test('inner and outer sums bracket the area, and the cardioid gap halves when Δθ halves', () => {
+    for (const p of POLAR_AREA_PRESETS) {
+      for (const width of [4, 2, 0.5]) {
+        const slices = buildSlices(p, p.first + 1, p.first + 41, width);
+        const exact = sweptArea(p, (p.first + 1) * U, (p.first + 41) * U);
+        expect(sliceSum(slices, 'inner')).toBeLessThan(exact);
+        expect(sliceSum(slices, 'outer')).toBeGreaterThan(exact);
+      }
+    }
+    const gap = (width: number) => {
+      const slices = buildSlices(cardioid, 0, 48, width);
+      return sliceSum(slices, 'outer') - sliceSum(slices, 'inner');
+    };
+    expect(gap(4)).toBeCloseTo((2 * Math.PI) / 3, 9);
+    expect(gap(2)).toBeCloseTo(Math.PI / 3, 9);
   });
 
-  test('limacon inner loop exact area on [2pi/3, 4pi/3] equals pi - (3*sqrt(3))/2', () => {
-    const exact = computeExactPolarArea(
-      'limacon-loop',
-      (2 * Math.PI) / 3,
-      (4 * Math.PI) / 3,
-    );
-    const analytical = Math.PI - (3 * Math.sqrt(3)) / 2;
-    expect(exact).toBeCloseTo(analytical, 7);
-
-    // Every wedge inside (2pi/3, 4pi/3) has negative rMid and is marked reflected
-    const summary = computePolarAreaSummary(
-      'limacon-loop',
-      (2 * Math.PI) / 3,
-      (4 * Math.PI) / 3,
-      12,
-    );
-    expect(summary.wedges.every((w) => w.reflected && w.rMid < 0)).toBe(true);
+  test('end slices are trimmed to α and β; the inner loop is drawn backward', () => {
+    expect(buildSlices(rose, -3, 6, 4).map(sliceSpan)).toEqual([3, 4, 2]);
+    // The bar the callout describes: height × the slice's own width, not × Δθ.
+    const end = buildSlices(cardioid, 0, 33, 4)[8];
+    expect(formatPiUnits(sliceSpan(end))).toBe('π/24');
+    expect((end.outer ** 2 / 2) * sliceSpan(end) * U).toBeCloseTo(sliceSum([end], 'outer'), 9);
+    expect(buildSlices(limacon, 16, 32, 2).every((s) => s.negative)).toBe(true);
   });
 
-  test('wedge Riemann sum converges monotonically in accuracy as n increases on a partial arc', () => {
-    const coarse = computePolarAreaSummary('cardioid', 0.2, 1.8, 4);
-    const medium = computePolarAreaSummary('cardioid', 0.2, 1.8, 12);
-    const fine = computePolarAreaSummary('cardioid', 0.2, 1.8, 40);
+  test('repeated ground: none on a cardioid, a whole rose, the limaçon inner loop', () => {
+    expect(sampleRepeats(cardioid, 0, 48).area).toBe(0);
+    expect(sampleRepeats(rose, -4, 20).area).toBeCloseTo(0, 9);
+    expect(sampleRepeats(rose, -4, 44).area).toBeCloseTo(Math.PI, 5);
+    expect(sampleRepeats(limacon, -16, 32).area).toBeCloseTo(Math.PI - 1.5 * Math.sqrt(3), 4);
+  });
 
-    expect(medium.error).toBeLessThan(coarse.error);
-    expect(fine.error).toBeLessThan(medium.error);
-    expect(fine.error).toBeLessThan(0.002);
+  test('a slice keeps its area all the way from wedge to bar', () => {
+    for (const [r, d] of [[2, Math.PI / 2], [1.3, 0.2]]) {
+      for (let t = 0; t <= 1.0001; t += 0.05) {
+        const pts = sliceOutline(r, d, 0.6 * d, t);
+        const doubled = pts.reduce((sum, [x, y], i) => {
+          const [nx, ny] = pts[(i + 1) % pts.length];
+          return sum + x * ny - nx * y;
+        }, 0);
+        expect(Math.abs(doubled) / 2 / (0.5 * r * r * d)).toBeCloseTo(1, 2);
+      }
+    }
+    expect(sliceOutline(0, 0.2, 0.1, 1)[1][1]).toBe(0);
+  });
+
+  test('carried together, slices leave and land in order of θ', () => {
+    const at = (t: number) => [0, 5, 11].map((i) => staggered(t, i, 12));
+    expect(at(0)).toEqual([0, 0, 0]);
+    expect(at(1)).toEqual([1, 1, 1]);
+    const [a, b, c] = at(0.5);
+    expect(a).toBe(1);
+    expect(b).toBeGreaterThan(c);
+    expect(staggered(1, 0, 1)).toBe(1);
+  });
+
+  test('twice the radius gives four times the height, on the slices the prompt compares', () => {
+    const slices = buildSlices(cardioid, 0, 48, 4);
+    expect(slices[0].outer).toBeCloseTo(2, 9);
+    expect(slices[3].outer).toBeCloseTo(1, 9);
+  });
+
+  test('angles unwrap to the current turn and print as fractions of π', () => {
+    expect(unwrapUnit(0.01, 47)).toBe(48);
+    expect(unwrapUnit(-Math.PI / 2, 34)).toBe(36);
+    expect([0, -16, 24, 48, 7, 44, 0.5].map(formatPiUnits)).toEqual(['0', '−2π/3', 'π', '2π', '7π/24', '11π/6', 'π/48']);
   });
 });

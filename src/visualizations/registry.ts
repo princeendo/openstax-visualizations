@@ -480,44 +480,44 @@ export const VISUALIZATION_REGISTRY: Record<string, VisualizationMeta> = {
   },
   'parametric-curves': {
     id: 'parametric-curves',
-    title: 'Parametric Curves: Motion & Lissajous Painter',
+    title: 'Parametric Curves: Two Graphs, One Moving Point',
     subtitle:
-      'Scrub time t to watch x(t) and y(t) trace a 2D trajectory simultaneously—turning simple waves into loops, cycloids, and Lissajous knots.',
+      'One graph sets how far across the point is, the other sets how high. Drag the point or either graph and see how the pair makes the curve.',
     component: lazy(() => import('./parametric-curves')),
   },
   'parametric-calculus': {
     id: 'parametric-calculus',
-    title: 'Calculus of Parametric Curves: Velocity & Tangents',
+    title: 'Calculus of Parametric Curves: Slope, Length & Area',
     subtitle:
-      'Watch velocity components (dx/dt, dy/dt) flip sign along loops and astroids—spotting horizontal tangents (dy/dt = 0) vs. vertical tangents (dx/dt = 0).',
+      'One moving point has a horizontal rate and a vertical rate. Divide them for slope, combine them for length, or use one to sweep out area.',
     component: lazy(() => import('./parametric-calculus')),
   },
   'polar-coordinates': {
     id: 'polar-coordinates',
-    title: 'Polar Coordinates: Cartesian Wave to Polar Spoke',
+    title: 'Polar Coordinates: Bend a Graph into a Polar Curve',
     subtitle:
-      'Watch r(θ) on the left paint a rose, cardioid, or limaçon on the right—and see negative r reflect backward across the origin.',
+      'Bend the graph of r(θ) until its θ-axis closes to a point. Each bar becomes a spoke of the same length, and negative bars point backward.',
     component: lazy(() => import('./polar-coordinates')),
   },
   'polar-area-wedges': {
     id: 'polar-area-wedges',
-    title: 'Polar Area: Sweeping Pie Wedges ½ r² dθ',
+    title: 'Polar Area: Every Wedge Is a Bar',
     subtitle:
-      'Tile a cardioid, rose petal, or inner loop with circular sectors of area ½ r(θ)² Δθ instead of rectangular strips.',
+      'Carry a wedge onto the graph of ½r² and polar area becomes an ordinary Riemann sum.',
     component: lazy(() => import('./polar-area-wedges')),
   },
   'polar-arc-length': {
     id: 'polar-arc-length',
-    title: 'Polar Arc Length: Radial + Angular Decomposition',
+    title: 'Polar Arc Length: Pythagoras on a Polar Grid',
     subtitle:
-      'Zoom into a tiny step along a polar curve to see ds split orthogonally into radial stretch dr and angular swing r·dθ.',
+      'Magnify one small step along a polar curve. Its hypotenuse sets the height of a graph whose area is the curve’s length.',
     component: lazy(() => import('./polar-arc-length')),
   },
   'conic-sections': {
     id: 'conic-sections',
-    title: 'Conic Sections: Eccentricity & Focus-Directrix Lab',
+    title: 'Conic Sections: One Cone, One Plane, Four Curves',
     subtitle:
-      'Slide eccentricity e from 0 to 2 to watch a circle morph seamlessly into an ellipse, parabola (e = 1), and hyperbola while PF/PD = e.',
+      'Tilt a cone against a level plane and watch the cut change from circle to ellipse, parabola and hyperbola, with its true shape directly below.',
     component: lazy(() => import('./conic-sections')),
   },
   'vectors-2d': {
