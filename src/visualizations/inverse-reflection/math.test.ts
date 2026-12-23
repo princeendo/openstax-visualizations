@@ -1,73 +1,67 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  INVERSE_VIEWPORT,
-  clampAnchorX,
-  evaluateFunction,
-  evaluateInverseBranches,
-  horizontalLineIntersections,
-  isInverseAFunction,
-  sampleFunctionPoints,
-  sampleReflectedBranches,
-} from './math';
+import { INVERSE_PRESETS, formatOutput, inputsFor, moveAlongAxis, nearest, turnPoint } from './math';
+
+const [cubic, quadratic, sine] = INVERSE_PRESETS;
 
 describe('inverse-reflection math', () => {
-  test('cubic preset satisfies f(f⁻¹(x)) = x across domain', () => {
-    for (const target of [-3, -1.2, 0, 0.75, 2.5]) {
-      const inv = evaluateInverseBranches('cubic', target, false);
-      expect(inv.length).toBe(1);
-      const roundTrip = evaluateFunction('cubic', inv[0], false);
-      expect(roundTrip!).toBeCloseTo(target, 9);
+  test('every solution returns to b, and every kept piece has at most one', () => {
+    for (const preset of INVERSE_PRESETS) {
+      for (let i = 0; i <= 40; i++) {
+        const b = preset.bMin + ((preset.bMax - preset.bMin) * i) / 40;
+        const all = inputsFor(preset, b, null);
+        expect(all.length).toBeGreaterThan(0);
+        for (const x of all) expect(preset.f(x)).toBeCloseTo(b, 9);
+        preset.pieces.forEach((_, piece) => expect(inputsFor(preset, b, piece).length).toBeLessThanOrEqual(1));
+        // The principal piece alone still reaches every output.
+        expect(inputsFor(preset, b, 0).length).toBe(1);
+      }
     }
   });
 
-  test('quadratic preset switches between 2 branches and 1 function under domain restriction', () => {
-    expect(isInverseAFunction('quadratic', false)).toBe(false);
-    expect(isInverseAFunction('quadratic', true)).toBe(true);
-
-    // Unrestricted: y = 1.25 has two x solutions (±1.5)
-    const twoHits = horizontalLineIntersections('quadratic', 1.25, false);
-    expect(twoHits.length).toBe(2);
-    expect(twoHits[0]).toBeCloseTo(1.5, 8);
-    expect(twoHits[1]).toBeCloseTo(-1.5, 8);
-
-    // Restricted x >= 0: y = 1.25 has exactly one solution (+1.5)
-    const oneHit = horizontalLineIntersections('quadratic', 1.25, true);
-    expect(oneHit.length).toBe(1);
-    expect(oneHit[0]).toBeCloseTo(1.5, 8);
-
-    // Below vertex y = -1 has no intersections
-    expect(horizontalLineIntersections('quadratic', -1.5, false)).toEqual([]);
+  test('the round trip returns only to the kept piece', () => {
+    expect(inputsFor(cubic, cubic.f(-1.2), null)[0]).toBeCloseTo(-1.2, 9);
+    expect(inputsFor(quadratic, quadratic.f(-1.5), 0)).toEqual([1.5]);
+    expect(inputsFor(quadratic, quadratic.f(-1.5), 1)).toEqual([-1.5]);
+    expect(inputsFor(sine, Math.sin((5 * Math.PI) / 6), 0)[0]).toBeCloseTo(Math.PI / 6, 9);
   });
 
-  test('sqrt preset enforces f domain x >= -2 and f⁻¹ domain x >= 0', () => {
-    expect(evaluateFunction('sqrt', -2.5)).toBeNull();
-    expect(evaluateFunction('sqrt', -2)).toBeCloseTo(0, 10);
-    expect(evaluateFunction('sqrt', 2)).toBeCloseTo(2, 10);
-
-    expect(evaluateInverseBranches('sqrt', -0.2)).toEqual([]);
-    const inv = evaluateInverseBranches('sqrt', 1.5);
-    expect(inv.length).toBe(1);
-    expect(inv[0]).toBeCloseTo(0.25, 10);
-    expect(evaluateFunction('sqrt', inv[0])!).toBeCloseTo(1.5, 10);
+  test('turning points give one input, not a repeated one', () => {
+    expect(inputsFor(quadratic, -1, null)).toEqual([0]);
+    expect(inputsFor(sine, 1, null)).toEqual([Math.PI / 2]);
+    expect(inputsFor(quadratic, -1.2, null)).toEqual([]);
   });
 
-  test('viewport preserves exact 1:1 world-to-pixel aspect ratio for 45° mirror y = x', () => {
-    const pxPerUnitX = 800 / (INVERSE_VIEWPORT.xMax - INVERSE_VIEWPORT.xMin);
-    const pxPerUnitY = 550 / (INVERSE_VIEWPORT.yMax - INVERSE_VIEWPORT.yMin);
-    expect(pxPerUnitX).toBeCloseTo(pxPerUnitY, 8);
+  test('an output never prints as a whole number it only comes near', () => {
+    expect([0.15, 0.05, -0.05, 0.2, 0, 1, 1.2].map((a) => formatOutput(cubic.f(a)))).toEqual([
+      '0.0034', '0.00013', '−0.00013', '0.008', '0.00', '1.00', '1.73',
+    ]);
+    expect(formatOutput(quadratic.f(0.05))).toBe('−0.9975');
+    expect(formatOutput(quadratic.f(0.2))).toBe('−0.96');
+    expect(formatOutput(Math.sin(Math.PI))).toBe('0.00');
+    expect(formatOutput(-0.5)).toBe('−0.50');
   });
 
-  test('sampling and clamping respect domain boundaries', () => {
-    expect(clampAnchorX('quadratic', -1.5, true)).toBe(0);
-    expect(clampAnchorX('sqrt', -3.0, false)).toBe(-2);
+  test('nearest keeps the first of two equal distances', () => {
+    expect(nearest([1.5, -1.5], 0)).toBe(1.5);
+    expect(nearest([1.5, -1.5], -0.1)).toBe(-1.5);
+  });
 
-    const restrictedPts = sampleFunctionPoints('quadratic', -4, 4, true, 50);
-    expect(restrictedPts[0].x).toBe(0);
-    expect(restrictedPts[0].y).toBe(-1);
+  test('turning swaps coordinates, passes through the mirror line and fixes it', () => {
+    const p = { x: 1.2, y: 1.7 };
+    expect(turnPoint(p, 0)).toEqual(p);
+    const edge = turnPoint(p, 0.5);
+    expect(edge.x).toBeCloseTo(edge.y, 12);
+    const back = turnPoint(p, 1);
+    expect(back.x).toBeCloseTo(1.7, 12);
+    expect(back.y).toBeCloseTo(1.2, 12);
+    expect(turnPoint({ x: 2, y: 2 }, 0.3)).toEqual({ x: 2, y: 2 });
+  });
 
-    const twoBranches = sampleReflectedBranches('quadratic', -4, 4, false, 40);
-    expect(twoBranches.length).toBe(2);
-    expect(twoBranches[0][0]).toEqual({ x: -1, y: 0 });
-    expect(twoBranches[1][0]).toEqual({ x: -1, y: 0 });
+  test('a drag follows its axis at every stage of the turn', () => {
+    for (const turn of [0, 0.3, 0.5, 1]) {
+      const axis = { x: 1, y: 0 };
+      const e = turnPoint({ x: 0.7, y: 0 }, turn);
+      expect(moveAlongAxis(e, axis, turn)).toBeCloseTo(0.7, 12);
+    }
   });
 });

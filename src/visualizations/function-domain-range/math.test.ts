@@ -1,84 +1,47 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  computeSweptRangeSegments,
-  DOMAIN_RANGE_BOUNDS,
-  evaluateVerticalProbe,
-  getDomainIntervals,
-  getRangeIntervals,
-  sampleRelationBranches,
-} from './math';
+import { flatten, RELATIONS, type Relation } from './math';
+
+const get = (id: string): Relation => RELATIONS.find((r) => r.id === id)!;
 
 describe('function-domain-range math', () => {
-  test('sqrt evaluates for x >= -2 and is outside domain for x < -2', () => {
-    const left = evaluateVerticalProbe('sqrt', -2.5);
-    expect(left.inDomain).toBe(false);
-    expect(left.yValues).toEqual([]);
-    expect(left.status).toBe('outside-domain');
-
-    const edge = evaluateVerticalProbe('sqrt', -2);
-    expect(edge.inDomain).toBe(true);
-    expect(edge.yValues).toEqual([0]);
-    expect(edge.status).toBe('valid');
-
-    const right = evaluateVerticalProbe('sqrt', 2);
-    expect(right.inDomain).toBe(true);
-    expect(right.yValues[0]).toBeCloseTo(2, 8);
+  test('every sampled point is one of the outputs at its x', () => {
+    for (const relation of RELATIONS) {
+      for (const p of relation.branches.flat()) {
+        const error = Math.min(...relation.outputs(p.x).map((y) => Math.abs(y - p.y)));
+        expect(error / Math.max(1, Math.abs(p.y))).toBeLessThan(1e-6);
+      }
+    }
   });
 
-  test('reciprocal excludes vertical asymptote x = 0.5 and splits into two branches', () => {
-    const atAsymptote = evaluateVerticalProbe('reciprocal', 0.5);
-    expect(atAsymptote.inDomain).toBe(false);
-    expect(atAsymptote.yValues).toEqual([]);
-    expect(atAsymptote.status).toBe('outside-domain');
-
-    const probe = evaluateVerticalProbe('reciprocal', 1.5);
-    expect(probe.inDomain).toBe(true);
-    expect(probe.yValues[0]).toBeCloseTo(1, 8);
-
-    const branches = sampleRelationBranches('reciprocal', DOMAIN_RANGE_BOUNDS, 60);
-    expect(branches.length).toBe(2);
-    expect(branches[0].every((p) => p.x < 0.5 && p.y < 0)).toBe(true);
-    expect(branches[1].every((p) => p.x > 0.5 && p.y > 0)).toBe(true);
+  test('the x-shadow is doubled exactly when some input has two outputs', () => {
+    for (const relation of RELATIONS) {
+      const most = Math.max(...relation.branches.flat().map((p) => relation.outputs(p.x).length));
+      expect(relation.doubled.x).toBe(most === 2);
+    }
   });
 
-  test('bounded semicircle has domain [-2, 2] and single output', () => {
-    expect(evaluateVerticalProbe('bounded', -2.2).inDomain).toBe(false);
-    expect(evaluateVerticalProbe('bounded', 2.2).inDomain).toBe(false);
-    expect(evaluateVerticalProbe('bounded', 0).yValues[0]).toBeCloseTo(2, 8);
-    expect(evaluateVerticalProbe('bounded', -2).yValues[0]).toBeCloseTo(0, 8);
+  test('the circle has two outputs inside, one at each end and none outside', () => {
+    expect([-2.05, -2, 1, 2, 2.05].map((x) => get('circle').outputs(x).length)).toEqual([0, 1, 2, 1, 0]);
   });
 
-  test('circle x^2 + y^2 = 4 fails vertical line test for |x| < 2', () => {
-    const interior = evaluateVerticalProbe('circle', 1);
-    expect(interior.inDomain).toBe(true);
-    expect(interior.hitsMultiple).toBe(true);
-    expect(interior.status).toBe('fails-vlt');
-    expect(interior.yValues.length).toBe(2);
-    expect(interior.yValues[0]).toBeCloseTo(Math.sqrt(3), 8);
-    expect(interior.yValues[1]).toBeCloseTo(-Math.sqrt(3), 8);
-
-    // At the tangent edge x = 2, only y = 0 hits
-    const tangentEdge = evaluateVerticalProbe('circle', 2);
-    expect(tangentEdge.inDomain).toBe(true);
-    expect(tangentEdge.hitsMultiple).toBe(false);
-    expect(tangentEdge.yValues).toEqual([0]);
-
-    expect(evaluateVerticalProbe('circle', 2.5).inDomain).toBe(false);
+  test('a doubled y-shadow pairs x with −x, at the same height', () => {
+    for (const relation of RELATIONS.filter((r) => r.doubled.y)) {
+      for (const x of [0.5, 1, 2]) expect(relation.outputs(-x)).toEqual(relation.outputs(x));
+    }
   });
 
-  test('domain/range intervals and swept range segments preserve asymptote gap', () => {
-    const dom = getDomainIntervals('reciprocal');
-    expect(dom.length).toBe(2);
-    expect(dom[0].maxClosed).toBe(false);
-    expect(dom[1].minClosed).toBe(false);
+  test('missing inputs have no output', () => {
+    expect(get('reciprocal').outputs(0.5)).toEqual([]);
+    expect(get('root').outputs(-2.05)).toEqual([]);
+    expect(get('root').outputs(-2)).toEqual([0]);
+  });
 
-    const rng = getRangeIntervals('bounded');
-    expect(rng).toEqual([{ min: 0, max: 2, minClosed: true, maxClosed: true }]);
-
-    const swept = computeSweptRangeSegments('reciprocal', [-2, -0.5, 0.4, 3]);
-    expect(swept).toEqual([
-      { min: -2, max: -0.5 },
-      { min: 0.4, max: 3 },
-    ]);
+  test('flattening lands points on the axis, in two layers only where two land', () => {
+    const circle = get('circle');
+    expect(flatten({ x: 1, y: 1.7 }, circle, 'x', 0)).toEqual({ x: 1, y: 1.7, layer: 0 });
+    expect(flatten({ x: 1, y: 1.7 }, circle, 'x', 1)).toEqual({ x: 1, y: 0, layer: 1 });
+    expect(flatten({ x: 1, y: -1.7 }, circle, 'x', 1).layer).toBe(-1);
+    expect(flatten({ x: 2, y: 0 }, circle, 'x', 1).layer).toBe(0);
+    expect(flatten({ x: -1, y: 1.7 }, get('semicircle'), 'y', 1)).toEqual({ x: -0, y: 1.7, layer: -1 });
   });
 });

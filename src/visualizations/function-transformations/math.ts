@@ -1,7 +1,8 @@
-import { formatNum, type ViewportBounds } from '../shared/plot';
+import { clamp } from '../shared/plot';
 
 export type ParentFunctionId = 'parabola' | 'abs' | 'sqrt' | 'sine';
 
+/** The sheet lies at x = u/b + h and y = a·v + k, so its graph v = f(u) becomes y = a·f(b(x − h)) + k. */
 export interface TransformParams {
   a: number;
   b: number;
@@ -9,234 +10,88 @@ export interface TransformParams {
   k: number;
 }
 
-export interface ParentFunctionMeta {
-  id: ParentFunctionId;
-  label: string;
-  formulaTex: string;
-  defaultSampleX: number;
-}
-
-export interface MappedSamplePoint {
-  parent: { x: number; y: number };
-  mapped: { x: number; y: number };
-}
-
-export const TRANSFORM_BOUNDS: ViewportBounds = {
-  xMin: -5.5,
-  xMax: 5.5,
-  yMin: -4.2,
-  yMax: 4.2,
+export const PARENTS: Record<ParentFunctionId, { label: string; at: (u: number) => number; tex: (u: string) => string }> = {
+  parabola: { label: 'x²', at: (u) => u * u, tex: (u) => (u.length === 1 ? `${u}^2` : `(${u})^2`) },
+  abs: { label: '|x|', at: Math.abs, tex: (u) => `|${u}|` },
+  sqrt: { label: '√x', at: Math.sqrt, tex: (u) => `\\sqrt{${u}}` },
+  sine: { label: 'sin x', at: Math.sin, tex: (u) => `\\sin(${u})` },
 };
 
-export const PARENT_FUNCTIONS: ParentFunctionMeta[] = [
-  {
-    id: 'parabola',
-    label: 'x²',
-    formulaTex: String.raw`f(x) = x^2`,
-    defaultSampleX: 1,
-  },
-  {
-    id: 'abs',
-    label: '|x|',
-    formulaTex: String.raw`f(x) = |x|`,
-    defaultSampleX: 1,
-  },
-  {
-    id: 'sqrt',
-    label: '√x',
-    formulaTex: String.raw`f(x) = \sqrt{x}`,
-    defaultSampleX: 1,
-  },
-  {
-    id: 'sine',
-    label: 'sin x',
-    formulaTex: String.raw`f(x) = \sin x`,
-    defaultSampleX: Math.PI / 2,
-  },
-];
+export const IDENTITY: TransformParams = { a: 1, b: 1, h: 0, k: 0 };
 
-export function getParentFunctionMeta(id: ParentFunctionId): ParentFunctionMeta {
-  return PARENT_FUNCTIONS.find((item) => item.id === id) ?? PARENT_FUNCTIONS[0];
+/** Stretch factors in steps of 1/4. Those near zero are left out: they would flatten the sheet. */
+export const SCALES = Array.from({ length: 17 }, (_, i) => i / 4 - 2).filter((s) => Math.abs(s) >= 0.5);
+
+export function nearestScale(value: number): number {
+  const target = clamp(value, -2, 2);
+  return SCALES.reduce((best, s) => (Math.abs(s - target) < Math.abs(best - target) ? s : best));
 }
 
-/** Skip across zero cleanly when tuning non-zero stretch sliders a and b. */
-export function avoidZeroStretch(
-  nextValue: number,
-  prevValue: number,
-  minAbs = 0.2,
-): number {
-  if (Math.abs(nextValue) >= minAbs) return nextValue;
-  if (prevValue > 0 && nextValue < prevValue) return -minAbs;
-  if (prevValue < 0 && nextValue > prevValue) return minAbs;
-  return prevValue >= 0 ? minAbs : -minAbs;
+/** g(x), or NaN where f has no output. */
+export function evaluateTransformed(id: ParentFunctionId, { a, b, h, k }: TransformParams, x: number): number {
+  return a * PARENTS[id].at(b * (x - h)) + k;
 }
 
-/** Evaluate parent function f(u), returning null outside its real domain. */
-export function evaluateParent(id: ParentFunctionId, u: number): number | null {
-  switch (id) {
-    case 'parabola':
-      return u * u;
-    case 'abs':
-      return Math.abs(u);
-    case 'sqrt':
-      if (u < -1e-9) return null;
-      return Math.sqrt(Math.max(0, u));
-    case 'sine':
-      return Math.sin(u);
+/** Points of the parent graph carried by the sheet, across xMin ≤ x ≤ xMax. */
+export function sampleSheetCurve(id: ParentFunctionId, { a, b, h, k }: TransformParams, xMin: number, xMax: number, steps = 300) {
+  const ends = [b * (xMin - h), b * (xMax - h)].sort((p, q) => p - q);
+  const start = id === 'sqrt' ? Math.max(0, ends[0]) : ends[0];
+  if (start > ends[1]) return [];
+  const us = Array.from({ length: steps + 1 }, (_, i) => start + (ends[1] - start) * (i / steps) ** (id === 'sqrt' ? 2 : 1));
+  // Keep the corner of |x| sharp.
+  if (start < 0 && ends[1] > 0) us.push(0);
+  return us.sort((p, q) => p - q).map((u) => ({ x: u / b + h, y: a * PARENTS[id].at(u) + k }));
+}
+
+/** Different placements can give one graph: turning x² over left to right changes nothing. */
+export function sameGraph(id: ParentFunctionId, p: TransformParams, q: TransformParams): boolean {
+  return Array.from({ length: 41 }, (_, i) => i / 4 - 5).every((x) => {
+    const [y, z] = [evaluateTransformed(id, p, x), evaluateTransformed(id, q, x)];
+    return Number.isNaN(y) ? Number.isNaN(z) : Math.abs(y - z) < 1e-9;
+  });
+}
+
+/** Trimmed decimal, or a fraction of π when one fits. KaTeX reads π and − as they are. */
+export function formatValue(value: number, pi = false, digits = 3): string {
+  const sign = value < 0 ? '−' : '';
+  const turns = Math.abs(value) / Math.PI;
+  const d = pi && turns > 1e-9 ? [1, 2, 3, 4, 6, 8, 12, 16].find((n) => Math.abs(turns * n - Math.round(turns * n)) < 1e-9) : undefined;
+  if (d) {
+    const n = Math.round(turns * d);
+    return `${sign}${n === 1 ? '' : n}π${d === 1 ? '' : `/${d}`}`;
   }
+  const size = Number(Math.abs(value).toFixed(digits));
+  return size === 0 ? '0' : `${sign}${size}`;
 }
 
-/** Evaluate transformed function g(x) = a * f(b * (x - h)) + k. */
-export function evaluateTransformed(
-  id: ParentFunctionId,
-  params: TransformParams,
-  x: number,
-): number | null {
-  if (Math.abs(params.b) < 1e-9) return null;
-  const u = params.b * (x - params.h);
-  const fy = evaluateParent(id, u);
-  if (fy === null) return null;
-  return params.a * fy + params.k;
+/** The value with = in front, or ≈ when two decimals round it. */
+export function equalsValue(value: number, pi = false): string {
+  const text = formatValue(value, pi, 2);
+  return `${text.includes('π') || Math.abs(value * 100 - Math.round(value * 100)) < 1e-7 ? '=' : '≈'} ${text}`;
 }
 
-/** Map a sample point (xp, f(xp)) on the parent curve to (xp/b + h, a*f(xp) + k) on g. */
-export function mapSamplePoint(
-  id: ParentFunctionId,
-  params: TransformParams,
-  xp: number,
-): MappedSamplePoint | null {
-  if (Math.abs(params.b) < 1e-9) return null;
-  const fy = evaluateParent(id, xp);
-  if (fy === null) return null;
-  return {
-    parent: { x: xp, y: fy },
-    mapped: {
-      x: xp / params.b + params.h,
-      y: params.a * fy + params.k,
-    },
-  };
+/** A size or turn of the sheet, in words that do not give away the factor in the formula. */
+export function describeStretch(factor: number, wideOrTall: 'wide' | 'tall'): string {
+  const size = Math.abs(factor);
+  const words = size === 1 ? '' : size === 0.5 ? `half as ${wideOrTall}` : size === 2 ? `twice as ${wideOrTall}` : `${formatValue(size, false, 2)} times as ${wideOrTall}`;
+  return [words, factor < 0 ? 'turned over' : ''].filter(Boolean).join(', ') || 'same';
 }
 
-/** Sample parent function f(x) cleanly across the visible viewport. */
-export function sampleParentCurve(
-  id: ParentFunctionId,
-  bounds: ViewportBounds = TRANSFORM_BOUNDS,
-  steps = 180,
-): Array<{ x: number; y: number }> {
-  return sampleTransformedCurve(
-    id,
-    { a: 1, b: 1, h: 0, k: 0 },
-    bounds,
-    steps,
-  );
+/** m·name + c as a student would write it. */
+export function linearTex(m: number, name: string, c: number, pi = false): string {
+  const size = Math.abs(m);
+  const term = `${size === 1 ? '' : formatValue(size)}${name}`;
+  if (Math.abs(c) < 1e-9) return m < 0 ? `−${term}` : term;
+  if (m < 0 && c > 0) return `${formatValue(c, pi)} − ${term}`;
+  return `${m < 0 ? '−' : ''}${term} ${c < 0 ? '−' : '+'} ${formatValue(Math.abs(c), pi)}`;
 }
 
-/** Sample transformed function g(x) with exact vertex/boundary inclusion. */
-export function sampleTransformedCurve(
-  id: ParentFunctionId,
-  params: TransformParams,
-  bounds: ViewportBounds = TRANSFORM_BOUNDS,
-  steps = 200,
-): Array<{ x: number; y: number }> {
-  if (Math.abs(params.b) < 1e-9) return [];
-
-  if (id === 'sqrt') {
-    const pts: Array<{ x: number; y: number }> = [];
-    if (params.b > 0) {
-      const start = Math.max(params.h, bounds.xMin);
-      const end = bounds.xMax;
-      if (end < start) return [];
-      for (let i = 0; i <= steps; i++) {
-        const t = i / steps;
-        const x = start + (end - start) * (t * t);
-        const y = evaluateTransformed(id, params, x);
-        if (y !== null) pts.push({ x, y });
-      }
-    } else {
-      const start = bounds.xMin;
-      const end = Math.min(params.h, bounds.xMax);
-      if (end < start) return [];
-      for (let i = 0; i <= steps; i++) {
-        const t = i / steps;
-        // Cluster points densely near the endpoint x = h
-        const x = start + (end - start) * (1 - (1 - t) * (1 - t));
-        const y = evaluateTransformed(id, params, x);
-        if (y !== null) pts.push({ x, y });
-      }
-    }
-    return pts;
-  }
-
-  const xs: number[] = [];
-  for (let i = 0; i <= steps; i++) {
-    xs.push(bounds.xMin + ((bounds.xMax - bounds.xMin) * i) / steps);
-  }
-  if (params.h >= bounds.xMin && params.h <= bounds.xMax) {
-    xs.push(params.h);
-    xs.sort((u, v) => u - v);
-  }
-
-  const pts: Array<{ x: number; y: number }> = [];
-  for (const x of xs) {
-    const y = evaluateTransformed(id, params, x);
-    if (y !== null) pts.push({ x, y });
-  }
-  return pts;
+export function formulaTex(id: ParentFunctionId, { a, b, h, k }: TransformParams): string {
+  return linearTex(a, PARENTS[id].tex(linearTex(b, 'x', -b * h, id === 'sine')), k);
 }
 
-function formatInnerInputTex(b: number, h: number): string {
-  const hZero = Math.abs(h) < 0.005;
-  const bOne = Math.abs(b - 1) < 0.005;
-  const bNegOne = Math.abs(b + 1) < 0.005;
-
-  const shiftPart = hZero
-    ? 'x'
-    : h > 0
-      ? `(x - ${formatNum(h, 2)})`
-      : `(x + ${formatNum(Math.abs(h), 2)})`;
-
-  if (bOne) return shiftPart;
-  if (bNegOne) return `-${shiftPart}`;
-  return `${formatNum(b, 2)}${shiftPart}`;
-}
-
-/** Build a clean KaTeX equation string for g(x) = a * f(b(x - h)) + k. */
-export function buildTransformEquationTex(
-  id: ParentFunctionId,
-  params: TransformParams,
-): string {
-  const { a, b, h, k } = params;
-  const aOne = Math.abs(a - 1) < 0.005;
-  const aNegOne = Math.abs(a + 1) < 0.005;
-  const aPrefix = aOne ? '' : aNegOne ? '-' : `${formatNum(a, 2)}`;
-
-  const inner = formatInnerInputTex(b, h);
-  const hZero = Math.abs(h) < 0.005;
-  const bOne = Math.abs(b - 1) < 0.005;
-  const bareShift = hZero ? 'x' : h > 0 ? `x - ${formatNum(h, 2)}` : `x + ${formatNum(Math.abs(h), 2)}`;
-
-  let coreTex: string;
-  switch (id) {
-    case 'parabola':
-      coreTex = bOne && hZero ? 'x^2' : bOne ? `(${bareShift})^2` : `\\left(${inner}\\right)^2`;
-      break;
-    case 'abs':
-      coreTex = bOne ? `|${bareShift}|` : `|${inner}|`;
-      break;
-    case 'sqrt':
-      coreTex = bOne ? `\\sqrt{${bareShift}}` : `\\sqrt{${inner}}`;
-      break;
-    case 'sine':
-      coreTex = bOne && hZero ? '\\sin(x)' : bOne ? `\\sin(${bareShift})` : `\\sin\\left(${inner}\\right)`;
-      break;
-  }
-
-  const kZero = Math.abs(k) < 0.005;
-  const kSuffix = kZero
-    ? ''
-    : k > 0
-      ? ` + ${formatNum(k, 2)}`
-      : ` - ${formatNum(Math.abs(k), 2)}`;
-
-  return `g(x) = ${aPrefix}${coreTex}${kSuffix}`;
+/** x = u/b + h, the inside rule solved for x. */
+export function placementTex(b: number, h: number, pi = false): string {
+  const whole = Number.isInteger(1 / b);
+  return whole ? linearTex(1 / b, 'u', h, pi) : linearTex(Math.sign(b), `u/${formatValue(Math.abs(b))}`, h, pi);
 }

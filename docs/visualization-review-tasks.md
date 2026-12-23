@@ -2,6 +2,8 @@
 
 Follow-on work from the December 1, 2026 review of the 112 exhibits across 131 section pages. The reviewed catalog is commit `b3e8789`. Each exhibit has one checkbox, including exhibits used in multiple sections. Links open the owning implementation.
 
+Checked tasks in chapters covered by the [insight review](insight-review.md) were folded into, or replaced by, that redesign.
+
 ## Priority corrections
 
 - [x] **V3 §7.2 · [Forced Oscillations, Beats & Resonance Blow-Up](../src/visualizations/nonhomogeneous-resonance/index.tsx)** — At ω = ω₀ = 2.50 and ζ = 0.01, the screen gives gain 9.60 and also claims ζ = 0 and unbounded growth. Reserve the unbounded message and linear envelope for exact undamped resonance. Positive damping needs the finite-response explanation. Check zero damping and the first nonzero slider step at the same driving frequency.
@@ -29,11 +31,11 @@ For new teaching activities, prioritize ordinary limit laws (V1 §2.3), quotient
 
 ### Volume 1, chapter 1 · Functions and Graphs
 
-- [ ] **V1 §1.1 · [Domain, Range & Vertical Line Test](../src/visualizations/function-domain-range/index.tsx)** — On the circle, move the probe to x = 2. The line hits once, while the sidebar still says “Fails (2 hits).” Give two separate readouts, “Hits at this x: 1” and “Whole relation: fails,” and leave a faint interior line showing a two-hit counterexample.
-- [ ] **V1 §1.1 · [Graph Transformations Lab](../src/visualizations/function-transformations/index.tsx)** — The anchor makes translation tangible. When b changes, leave a faint copy of the marked parent point and connect it to its image. A student should see the same height move from π/2 to π/4 when b doubles on sine.
-- [ ] **V1 §1.3 · [Unit Circle → Sine & Cosine Unroller](../src/visualizations/unit-circle-trig/index.tsx)** — Give the circle and both waves the same short moving labels for sin θ and cos θ. At π/2, pause and connect the circle’s zero horizontal component to the cosine graph’s zero crossing.
-- [ ] **V1 §1.4 · [Inverse Mirror Across y = x & Domain Restriction](../src/visualizations/inverse-reflection/index.tsx)** — Let the student keep either half of the parabola. Selecting x ≤ 0 should retain the negative square-root branch. That makes the choice of inverse depend visibly on which inputs survive.
-- [ ] **V1 §1.5 · [Exponential & Logarithm Mirror](../src/visualizations/exp-log-duality/index.tsx)** — Give b = 1 its own deliberate stop. Show the horizontal line y = 1, reflect it into x = 1, and let the student see why a logarithm cannot be selected for this base.
+- [x] **V1 §1.1 · [Domain, Range & Vertical Line Test](../src/visualizations/function-domain-range/index.tsx)** — On the circle, move the probe to x = 2. The line hits once, while the sidebar still says “Fails (2 hits).” Give two separate readouts, “Hits at this x: 1” and “Whole relation: fails,” and leave a faint interior line showing a two-hit counterexample.
+- [x] **V1 §1.1 · [Graph Transformations Lab](../src/visualizations/function-transformations/index.tsx)** — The anchor makes translation tangible. When b changes, leave a faint copy of the marked parent point and connect it to its image. A student should see the same height move from π/2 to π/4 when b doubles on sine.
+- [x] **V1 §1.3 · [Unit Circle → Sine & Cosine Unroller](../src/visualizations/unit-circle-trig/index.tsx)** — Give the circle and both waves the same short moving labels for sin θ and cos θ. At π/2, pause and connect the circle’s zero horizontal component to the cosine graph’s zero crossing.
+- [x] **V1 §1.4 · [Inverse Mirror Across y = x & Domain Restriction](../src/visualizations/inverse-reflection/index.tsx)** — Let the student keep either half of the parabola. Selecting x ≤ 0 should retain the negative square-root branch. That makes the choice of inverse depend visibly on which inputs survive.
+- [x] **V1 §1.5 · [Exponential & Logarithm Mirror](../src/visualizations/exp-log-duality/index.tsx)** — Give b = 1 its own deliberate stop. Show the horizontal line y = 1, reflect it into x = 1, and let the student see why a logarithm cannot be selected for this base.
 
 ### Volume 1, chapter 2 · Limits
 

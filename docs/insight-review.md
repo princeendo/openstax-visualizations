@@ -113,3 +113,18 @@ The last craft change on `parametric-calculus` was a theme color that builders w
 Touch was tested by emulation only, not on a real phone.
 
 `--math-parameter` is used only by this chapter's exhibits. Other exhibits still use `--math-handle-q`, which matches `--math-secant` in the dark theme; check this as each chapter is reviewed.
+
+## Later chapters
+
+Each chapter has its own color grammar and directions. Required changes per round are shown as insight + craft.
+
+### [Calculus Volume 1, Chapter 1: Functions and Graphs](insight-review/v1-ch1.md)
+
+| Exhibit | Rounds | Result |
+| --- | --- | --- |
+| `function-domain-range` | 3+1, 0+0, 0+1, 0+0, 0+0 | complete |
+| `function-transformations` | 3+2, 0+0, 0+0 | complete |
+| `function-families` | 2+2, 0+0, 0+0 | complete |
+| `unit-circle-trig` | 4+5, 0+1, 0+0, 0+0 | complete |
+| `inverse-reflection` | 4+2, 0+1, 0+1, 0+0, 0+0 | complete |
+| `exp-log-duality` | 3+3, 0+1, 0+0, 0+0 | complete |

@@ -6,42 +6,42 @@ export const VISUALIZATION_REGISTRY: Record<string, VisualizationMeta> = {
     id: 'function-domain-range',
     title: 'Domain, Range & Vertical Line Test',
     subtitle:
-      'Drag x along the domain to project its output shadow onto the y-axis, and sweep the vertical line test across curves vs. a circle.',
+      'Flatten a curve onto the x-axis to find its domain and onto the y-axis to find its range. Compare curves to see what makes one a function.',
     component: lazy(() => import('./function-domain-range')),
   },
   'function-transformations': {
     id: 'function-transformations',
-    title: 'Graph Transformations Lab',
+    title: 'Transformations: Slide the Sheet',
     subtitle:
-      'Drag the anchor vertex (h, k) directly on the plane and tune stretches a, b to feel why horizontal shifts go opposite the sign.',
+      'Slide, stretch and turn over a clear sheet with a graph on it. Compare its rulers with the paper’s to see why changes inside f look backwards.',
     component: lazy(() => import('./function-transformations')),
   },
   'function-families': {
     id: 'function-families',
-    title: 'Polynomial Roots & Function Families',
+    title: 'Roots, Signs and Power Functions',
     subtitle:
-      'Drag roots r₁, r₂, r₃ along the x-axis to sculpt a cubic polynomial, or race linear, quadratic, and radical growth.',
+      'Multiply the signs of three factors to see where a cubic crosses the axis, where it turns back, and what it looks like up close and far away.',
     component: lazy(() => import('./function-families')),
   },
   'unit-circle-trig': {
     id: 'unit-circle-trig',
-    title: 'Unit Circle → Sine & Cosine Unroller',
+    title: 'Unroll the Circle: Sine & Cosine as Heights',
     subtitle:
-      'Drag around the unit circle to watch height sin(θ) and width cos(θ) unroll into waves simultaneously.',
+      'Turn a point around the unit circle. Its rim unrolls into the θ-axis, and two heights draw the sine and cosine waves.',
     component: lazy(() => import('./unit-circle-trig')),
   },
   'inverse-reflection': {
     id: 'inverse-reflection',
-    title: 'Inverse Mirror Across y = x & Domain Restriction',
+    title: 'Inverses: Read the Same Graph Backwards',
     subtitle:
-      'Drag P = (a, b) along f and watch its mirror Q = (b, a) trace f⁻¹ across y = x—and see why x² needs x ≥ 0.',
+      'Walk from a to b on one graph, then walk back. Turn the sheet over and the way back becomes a graph of its own.',
     component: lazy(() => import('./inverse-reflection')),
   },
   'exp-log-duality': {
     id: 'exp-log-duality',
-    title: 'Exponential & Logarithm Mirror',
+    title: 'Exponential Staircase & Its Other Side',
     subtitle:
-      'Pivot the base b to watch bˣ and log_b(x) hinge across y = x—and discover what happens at b = e.',
+      'Take equal steps along x and watch each one multiply the height. Then turn the sheet over to read the same staircase as a logarithm.',
     component: lazy(() => import('./exp-log-duality')),
   },
   'secant-to-tangent': {

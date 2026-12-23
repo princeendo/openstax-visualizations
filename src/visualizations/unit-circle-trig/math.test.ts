@@ -1,77 +1,78 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  TAU,
-  THETA_MAX,
-  THETA_MIN,
-  buildAngleSectorPath,
-  evaluateTrig,
-  formatAngleDisplay,
-  sampleTrigWave,
-  snapSpecialAngle,
-  unwrapAngle,
-} from './math';
+import { TAU, THETA_LIMIT, formatAngle, lapStart, snapAngle, spreadLabels, stopAtLap, threadPoint, unwrapAngle, windowStart } from './math';
 
 describe('unit-circle-trig math', () => {
-  test('evaluates Pythagorean identity and special angles', () => {
-    const piOver4 = evaluateTrig(Math.PI / 4);
-    expect(piOver4.sin).toBeCloseTo(Math.SQRT1_2, 10);
-    expect(piOver4.cos).toBeCloseTo(Math.SQRT1_2, 10);
-    expect(piOver4.tan).toBeCloseTo(1, 10);
+  test('dragging continues across ±π into another lap and stops at two laps', () => {
+    expect(unwrapAngle(Math.PI - 0.1, -Math.PI + 0.1)).toBeCloseTo(Math.PI + 0.1, 10);
+    expect(unwrapAngle(TAU - 0.05, 0.2)).toBeCloseTo(TAU + 0.2, 10);
+    expect(unwrapAngle(-0.1, -0.3)).toBeCloseTo(-0.3, 10);
+    expect(unwrapAngle(THETA_LIMIT - 0.05, 0.2)).toBe(THETA_LIMIT);
+    expect(unwrapAngle(-THETA_LIMIT + 0.05, -0.2)).toBe(-THETA_LIMIT);
+  });
 
-    for (const theta of [-2.1, -0.7, 0, 1.05, 4.3]) {
-      const ev = evaluateTrig(theta);
-      expect(ev.sin * ev.sin + ev.cos * ev.cos).toBeCloseTo(1, 10);
+  test('snaps to and names multiples of π/6 and π/4, but leaves one radian alone', () => {
+    expect(snapAngle(Math.PI / 4 + 0.02)).toBeCloseTo(Math.PI / 4, 12);
+    expect(snapAngle(1)).toBe(1);
+    expect(formatAngle(1)).toBe('1.00');
+    expect([0, 1 / 6, 1 / 2, 2 / 3, 5 / 4, 1, -1 / 3, -4, 9 / 4].map((k) => formatAngle(k * Math.PI))).toEqual([
+      '0', 'π/6', 'π/2', '2π/3', '5π/4', 'π', '−π/3', '−4π', '9π/4',
+    ]);
+  });
+
+  test('the thread starts on the circle, ends on the axis and keeps its length', () => {
+    for (const s of [-2, 0.7, 5]) {
+      expect(threadPoint(s, 0, s).x).toBeCloseTo(Math.cos(s) - 1, 10);
+      expect(threadPoint(s, 0, s).y).toBeCloseTo(Math.sin(s), 10);
+      expect(threadPoint(s, 1, s)).toEqual({ x: s, y: 0, heading: 0 });
+      for (const flat of [0, 0.4, 0.9, 1]) {
+        let length = 0;
+        for (let i = 1; i <= 2000; i += 1) {
+          const a = threadPoint((s * (i - 1)) / 2000, flat, s);
+          const b = threadPoint((s * i) / 2000, flat, s);
+          length += Math.hypot(b.x - a.x, b.y - a.y);
+        }
+        expect(length).toBeCloseTo(Math.abs(s), 5);
+      }
     }
   });
 
-  test('reports tan as null at vertical asymptotes where cos(θ) = 0', () => {
-    expect(evaluateTrig(Math.PI / 2).tan).toBeNull();
-    expect(evaluateTrig(-Math.PI / 2).tan).toBeNull();
-    expect(evaluateTrig((3 * Math.PI) / 2).tan).toBeNull();
+  test('one lap of thread stays outside the circle and inside the frame while it unrolls', () => {
+    for (const length of [1, 4, TAU]) {
+      for (let flat = 0.05; flat < 1; flat += 0.05) {
+        for (let i = 0; i <= 100; i += 1) {
+          const p = threadPoint((length * i) / 100, flat, length);
+          expect(Math.hypot(1 + p.x, p.y)).toBeGreaterThan(1 - 1e-9);
+          expect(Math.abs(p.y)).toBeLessThan(1.56);
+        }
+      }
+    }
   });
 
-  test('satisfies odd/even symmetry identities across quadrants', () => {
-    const theta = 1.12;
-    const pos = evaluateTrig(theta);
-    const neg = evaluateTrig(-theta);
-    expect(neg.sin).toBeCloseTo(-pos.sin, 10);
-    expect(neg.cos).toBeCloseTo(pos.cos, 10);
-    expect(neg.tan!).toBeCloseTo(-pos.tan!, 10);
+  test('the window follows θ only when it leaves the first turn', () => {
+    expect(windowStart(3, TAU)).toBe(0);
+    expect(windowStart(TAU + 1, TAU)).toBeCloseTo(1, 10);
+    expect(windowStart(-1, TAU)).toBeCloseTo(-1.4, 10);
+    expect(windowStart(-0.001, TAU)).toBeCloseTo(-0.002, 10);
   });
 
-  test('unwraps continuous dragging across branch cut ±π within [-2π, 2π]', () => {
-    // Crossing from just below +π to just above +π (raw atan2 jumps to -π + 0.1)
-    const prev = Math.PI - 0.1;
-    const raw = -Math.PI + 0.1;
-    const unwrapped = unwrapAngle(prev, raw);
-    expect(unwrapped).toBeCloseTo(Math.PI + 0.1, 8);
-
-    // Clamps cleanly at THETA_MAX and THETA_MIN
-    expect(unwrapAngle(TAU - 0.05, 0.2)).toBeCloseTo(THETA_MAX, 8);
-    expect(unwrapAngle(-TAU + 0.05, -0.2)).toBeCloseTo(THETA_MIN, 8);
+  test('a finished turn belongs to its own lap', () => {
+    expect([1, TAU, TAU + 0.1, 2 * TAU].map((t) => lapStart(t) / TAU)).toEqual([0, 0, 1, 1]);
+    expect(lapStart(-TAU - 0.1)).toBe(-TAU);
+    expect(lapStart(-TAU)).toBeCloseTo(0, 12);
   });
 
-  test('samples waves accurately across full range', () => {
-    const sinSamples = sampleTrigWave('sin', -TAU, TAU, 100);
-    expect(sinSamples.length).toBe(101);
-    expect(sinSamples[0].theta).toBeCloseTo(-TAU, 8);
-    expect(sinSamples[0].y).toBeCloseTo(0, 8);
-    expect(sinSamples[50].theta).toBeCloseTo(0, 8);
-    expect(sinSamples[50].y).toBeCloseTo(0, 8);
-
-    const cosSamples = sampleTrigWave('cos', 0, Math.PI, 40);
-    expect(cosSamples[0].y).toBeCloseTo(1, 8);
-    expect(cosSamples[40].y).toBeCloseTo(-1, 8);
+  test('a move stops at the end of its lap', () => {
+    expect(stopAtLap(1, 2)).toBe(2);
+    expect(stopAtLap(6.2, 6.6)).toBe(TAU);
+    expect(stopAtLap(TAU, 6.6)).toBe(TAU);
+    expect(stopAtLap(7, 20)).toBe(2 * TAU);
+    expect(stopAtLap(0.1, -0.2)).toBe(-0.2);
+    expect(stopAtLap(-6.2, -6.6)).toBe(-TAU);
   });
 
-  test('builds valid angle sector paths and snaps/formats special angles', () => {
-    expect(buildAngleSectorPath(175, 230, 34, 0)).toBe('');
-    expect(buildAngleSectorPath(175, 230, 34, Math.PI / 2)).toContain('A 34 34 0 0 0');
-    expect(buildAngleSectorPath(175, 230, 34, -Math.PI / 3)).toContain('A 34 34 0 0 1');
-    expect(buildAngleSectorPath(175, 230, 34, 1.4 * Math.PI)).toContain('M 175.00 230.00');
-
-    expect(snapSpecialAngle(Math.PI / 4 + 0.02)).toBeCloseTo(Math.PI / 4, 10);
-    expect(formatAngleDisplay(Math.PI / 2).label).toBe('π/2');
-    expect(formatAngleDisplay(-Math.PI / 3).degrees).toBeCloseTo(-60, 6);
+  test('labels stay apart, in order and off the axis', () => {
+    expect(spreadLabels([40, 80], 100)).toEqual([40, 80]);
+    expect(spreadLabels([72, 68, 51], 100)).toEqual([72, 58, 44]);
+    expect(spreadLabels([100, 101, 130, 132], 100)).toEqual([75, 89, 130, 144]);
   });
 });

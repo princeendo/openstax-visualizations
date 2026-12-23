@@ -1,114 +1,74 @@
-import type { ViewportBounds } from '../shared/plot';
+import { clamp } from '../shared/plot';
 
-export const BASE_MIN = 0.25;
-export const BASE_MAX = 4.0;
-export const BASE_ONE_GUARD = 0.05;
-
-// Exact 1:1 world-to-pixel aspect ratio for an 800x550 SVG containing [-3.8, 5.2] x [-3.2, 4.2].
-const CENTER_X = 0.7;
-const HALF_SPAN_X = ((4.2 - -3.2) * 800) / (2 * 550);
-
-export const EXP_LOG_VIEWPORT: ViewportBounds = {
-  xMin: CENTER_X - HALF_SPAN_X,
-  xMax: CENTER_X + HALF_SPAN_X,
-  yMin: -3.2,
-  yMax: 4.2,
-};
-
-/**
- * Clamps base b to [0.25, 4.0] and skips smoothly across the degenerate zone |b - 1| < 0.05.
- */
-export function sanitizeBase(rawB: number, prevB?: number): number {
-  const clamped = Math.min(BASE_MAX, Math.max(BASE_MIN, rawB));
-  if (Math.abs(clamped - 1) >= BASE_ONE_GUARD) {
-    return clamped;
-  }
-  if (prevB !== undefined) {
-    if (prevB < 1 && clamped > prevB) {
-      return 1 + BASE_ONE_GUARD;
-    }
-    if (prevB > 1 && clamped < prevB) {
-      return 1 - BASE_ONE_GUARD;
-    }
-  }
-  return clamped >= 1 ? 1 + BASE_ONE_GUARD : 1 - BASE_ONE_GUARD;
+export interface Point {
+  x: number;
+  y: number;
 }
 
-export function evaluateExp(b: number, x: number): number | null {
-  if (!Number.isFinite(b) || !Number.isFinite(x) || b <= 0) {
-    return null;
-  }
-  return Math.pow(b, x);
+export const BASE_MIN = 0.3;
+export const BASE_MAX = 3.5;
+/** The square sheet runs from SHEET_MIN to SHEET_MAX on both axes, so turning it over keeps its outline. */
+export const SHEET_MIN = -2.4;
+export const SHEET_MAX = 4.6;
+const TOP = 4.4;
+
+/** The bases 1 and e are stops, so that the slider and the drag can land on them exactly. */
+export function snapBase(raw: number): number {
+  const b = clamp(raw, BASE_MIN, BASE_MAX);
+  if (Math.abs(b - 1) < 0.025) return 1;
+  if (Math.abs(b - Math.E) < 0.03) return Math.E;
+  // Two decimals, so that the base on screen is the base in use.
+  return Math.round(b * 100) / 100;
 }
 
-export function evaluateLog(b: number, x: number): number | null {
-  if (
-    !Number.isFinite(b) ||
-    !Number.isFinite(x) ||
-    b <= 0 ||
-    Math.abs(b - 1) < 1e-6 ||
-    x <= 0
-  ) {
-    return null;
-  }
-  return Math.log(x) / Math.log(b);
+/** Exponents whose bars stay on the sheet. */
+export function exponentRange(b: number): { lo: number; hi: number } {
+  const edge = Math.log(TOP) / Math.log(b);
+  return { lo: b < 1 ? Math.max(-2.3, edge) : -2.3, hi: b > 1 ? Math.min(3, edge) : 3 };
 }
 
-/**
- * Returns the slope of y = b^x at (0, 1), which equals ln(b).
- */
-export function tangentSlopeAtZero(b: number): number | null {
-  if (!Number.isFinite(b) || b <= 0) {
-    return null;
-  }
-  return Math.log(b);
+/** Clamp an exponent so that both it and its sum with `other` stay on the sheet. */
+export function fitExponent(value: number, b: number, other = 0): number {
+  const { lo, hi } = exponentRange(b);
+  return clamp(value, Math.max(lo, lo - other), Math.min(hi, hi - other));
 }
 
-export function isNaturalBase(b: number, tolerance = 0.015): boolean {
-  return Math.abs(b - Math.E) <= tolerance;
+/** Turn the sheet about y = x. c = cos(angle): 1 is the front, 0 is edge-on, −1 is the back. */
+export function turnPoint({ x, y }: Point, c: number): Point {
+  const mid = (x + y) / 2;
+  const off = ((x - y) / 2) * c;
+  return { x: mid + off, y: mid - off };
 }
 
-export function sampleExpPoints(
-  b: number,
-  xMin: number,
-  xMax: number,
-  steps = 220,
-): Array<{ x: number; y: number }> {
-  const count = Math.max(24, steps);
-  const pts: Array<{ x: number; y: number }> = [];
-  for (let i = 0; i <= count; i += 1) {
-    const x = xMin + ((xMax - xMin) * i) / count;
-    const y = evaluateExp(b, x);
-    if (y !== null && Number.isFinite(y)) {
-      pts.push({ x, y });
+/** The exponent whose point on the turned curve is closest to a pointer. */
+export function nearestExponent(b: number, target: Point, c: number, lo: number, hi: number): number {
+  let best = lo;
+  let bestDistance = Infinity;
+  for (let i = 0; i <= 400; i += 1) {
+    const x = lo + ((hi - lo) * i) / 400;
+    const p = turnPoint({ x, y: b ** x }, c);
+    const distance = Math.hypot(p.x - target.x, p.y - target.y);
+    if (distance < bestDistance) {
+      best = x;
+      bestDistance = distance;
     }
   }
-  return pts;
+  return best;
 }
 
-/**
- * Samples y = log_b(x) parametrically via x = b^y over [yMin, yMax],
- * preserving dense curve resolution along the vertical asymptote x = 0.
- */
-export function sampleLogPoints(
-  b: number,
-  xMax: number,
-  yMin: number,
-  yMax: number,
-  steps = 220,
-): Array<{ x: number; y: number }> {
-  if (b <= 0 || Math.abs(b - 1) < 1e-6) return [];
-  const count = Math.max(24, steps);
-  const yStart = yMin - 0.5;
-  const yEnd = yMax + 0.5;
-  const pts: Array<{ x: number; y: number }> = [];
+/** Cut a bar into copies of the bar before it. The last copy can be a part of one. */
+export function copies(height: number, previous: number): Array<[number, number]> {
+  return Array.from({ length: Math.ceil(height / previous - 1e-9) }, (_, i) => [
+    i * previous,
+    Math.min((i + 1) * previous, height),
+  ]);
+}
 
-  for (let i = 0; i <= count; i += 1) {
-    const y = yStart + ((yEnd - yStart) * i) / count;
-    const x = Math.pow(b, y);
-    if (Number.isFinite(x) && x > 0 && x <= xMax + 1.5) {
-      pts.push({ x, y });
-    }
-  }
-  return pts;
+/** b^x as a fraction 1/n or a short decimal, or null when it is clearer as a power. */
+export function powerLabel(b: number, x: number): string | null {
+  const value = b ** x;
+  const inverse = Math.round(1 / value);
+  if (inverse > 1 && inverse <= 9999 && Math.abs(inverse * value - 1) < 1e-9) return `1/${inverse}`;
+  if (value < 0.001 || value > 9999) return null;
+  return String(Number(value < 0.1 ? value.toPrecision(2) : value.toFixed(value < 100 ? 2 : 0)));
 }

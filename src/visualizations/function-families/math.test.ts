@@ -1,69 +1,66 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  buildFactoredCubicTex,
-  clusterRoots,
-  evaluateCubicRoots,
-  evaluateGrowthFamily,
-  evaluateGrowthRace,
-  sampleCubicPolynomial,
-} from './math';
+import { clusterRoots, evaluateCubic, HOME, intervalSigns, powerTex, ROOT_LIMIT, stripReach, zoomView, type Roots } from './math';
 
 describe('function-families math', () => {
-  test('evaluates factored cubic and includes exact zero at each root', () => {
-    const roots: [number, number, number] = [-2, 0.5, 2];
-    expect(evaluateCubicRoots(roots, 0.5, -2)).toBeCloseTo(0, 8);
-    expect(evaluateCubicRoots(roots, 0.5, 0.5)).toBeCloseTo(0, 8);
-    expect(evaluateCubicRoots(roots, 0.5, 2)).toBeCloseTo(0, 8);
-    expect(evaluateCubicRoots(roots, 0.5, 1)).toBeCloseTo(0.5 * 3 * 0.5 * -1, 8);
-
-    const pts = sampleCubicPolynomial(roots, 0.5);
-    expect(pts.some((p) => p.x === 0.5 && Math.abs(p.y) < 1e-12)).toBe(true);
+  test('clusterRoots counts the factors at each root', () => {
+    expect(clusterRoots([1.8, -1, -1])).toEqual([{ x: -1, multiplicity: 2 }, { x: 1.8, multiplicity: 1 }]);
+    expect(clusterRoots([0.5, 0.5, 0.5])).toEqual([{ x: 0.5, multiplicity: 3 }]);
   });
 
-  test('clusterRoots distinguishes cross, bounce, and triple inflection', () => {
-    const distinct = clusterRoots([-2, 0, 1.5]);
-    expect(distinct.map((c) => c.behavior)).toEqual(['cross', 'cross', 'cross']);
-
-    const doubleRoot = clusterRoots([-1, -1, 2]);
-    expect(doubleRoot.length).toBe(2);
-    expect(doubleRoot[0].multiplicity).toBe(2);
-    expect(doubleRoot[0].behavior).toBe('bounce');
-    expect(doubleRoot[1].multiplicity).toBe(1);
-    expect(doubleRoot[1].behavior).toBe('cross');
-
-    const tripleRoot = clusterRoots([1, 1.02, 0.99]);
-    expect(tripleRoot.length).toBe(1);
-    expect(tripleRoot[0].multiplicity).toBe(3);
-    expect(tripleRoot[0].behavior).toBe('inflect-cross');
+  test('p keeps its sign at a double root and changes it at single and triple roots', () => {
+    expect(intervalSigns([-2, 0, 1.5], 0.4)).toEqual([-1, 1, -1, 1]);
+    expect(intervalSigns([-1, -1, 1.8], 0.35)).toEqual([-1, -1, 1]);
+    expect(intervalSigns([-1, -1, 1.8], -0.35)).toEqual([1, 1, -1]);
+    expect(intervalSigns([1, 1, 1], 1)).toEqual([-1, 1]);
   });
 
-  test('buildFactoredCubicTex groups repeated roots cleanly', () => {
-    expect(buildFactoredCubicTex([-1, -1, 2], 0.5)).toBe(
-      'p(x) = 0.50(x + 1.00)^2(x - 2.00)',
-    );
-    expect(buildFactoredCubicTex([0, 0, 0], -1)).toBe('p(x) = -x^3');
+  test('zoom 0 is the opening view whatever the root', () => {
+    const { bounds } = zoomView([-1, -1, 1.8], 0.35, { x: -1, multiplicity: 2 }, 0);
+    expect(bounds.xMin).toBeCloseTo(-HOME.x, 10);
+    expect(bounds.xMax).toBeCloseTo(HOME.x, 10);
+    expect(bounds.yMax).toBeCloseTo(HOME.y, 10);
   });
 
-  test('growth race flips winner between 0 < x < 1 and x > 1', () => {
-    // At x = 0.25: 1/(1+x^2) ≈ 0.941 > sqrt(0.25) = 0.5 > 0.25 > 0.0625 > 0.0156
-    const small = evaluateGrowthRace(0.25);
-    expect(small[0].id).toBe('rational');
-    expect(small[1].id).toBe('radical');
-    expect(small[small.length - 1].id).toBe('cubic');
+  test('p approaches the matching power function close in and far out', () => {
+    const cases: Array<[Roots, number]> = [[[-1, -1, 1.8], 0.35], [[-2, 0, 1.5], -0.4], [[0.5, 0.55, 3], 1]];
+    for (const [roots, c] of cases) {
+      for (const focus of clusterRoots(roots)) {
+        for (const zoom of [1, -1]) {
+          const { match, half, bounds, close } = zoomView(roots, c, focus, zoom);
+          const x = zoom > 0 ? match.at + half / 2 : half;
+          expect(Math.abs(evaluateCubic(roots, c, x) / (match.k * (x - match.at) ** match.power) - 1)).toBeLessThan(0.15);
+          expect(match.at).toBeGreaterThan(bounds.xMin);
+          expect(match.at).toBeLessThan(bounds.xMax);
+          expect(close).toBe(zoom > 0);
+        }
+      }
+    }
+    expect(zoomView([-1, -1, 1.8], 0.35, { x: -1, multiplicity: 2 }, 1).match.k).toBeCloseTo(-0.98, 10);
+  });
 
-    // At x = 0.8: sqrt(0.8) ≈ 0.894 beats linear, quadratic, rational, cubic
-    const midSmall = evaluateGrowthRace(0.8);
-    expect(midSmall[0].id).toBe('radical');
+  test('a triple root is its own power function at every zoom', () => {
+    const { match, bounds } = zoomView([1, 1, 1], 0.5, { x: 1, multiplicity: 3 }, 1);
+    expect(match).toEqual({ at: 1, power: 3, k: 0.5 });
+    expect(bounds.xMax - bounds.xMin).toBeCloseTo(0.5, 10);
+  });
 
-    // At x = 2: cubic (8) dominates quadratic (4) > linear (2) > radical (1.414) > rational (0.2)
-    const large = evaluateGrowthRace(2);
-    expect(large.map((row) => row.id)).toEqual([
-      'cubic',
-      'quadratic',
-      'linear',
-      'radical',
-      'rational',
-    ]);
-    expect(evaluateGrowthFamily('rational', 2)).toBeCloseTo(0.2, 8);
+  test('strips share one scale until zooming in, and their lines always fit', () => {
+    for (const zoom of [-1, -0.5, 0, 0.3, 1]) {
+      const roots: Roots = [-ROOT_LIMIT, 0, ROOT_LIMIT];
+      const { half, center, bounds } = zoomView(roots, 1, { x: ROOT_LIMIT, multiplicity: 1 }, zoom);
+      const reaches = roots.map((r) => stripReach(r, half, center, zoom));
+      expect(new Set(reaches).size).toBe(zoom > 0 ? 3 : 1);
+      roots.forEach((r, i) => {
+        expect(reaches[i] + 1e-9).toBeGreaterThanOrEqual(Math.max(Math.abs(bounds.xMin - r), Math.abs(bounds.xMax - r)));
+      });
+      if (zoom === 1) expect(reaches[2]).toBeLessThan(0.3);
+    }
+  });
+
+  test('powerTex drops a scale of 1, trims zeros and keeps small constants', () => {
+    expect(powerTex(0.000125, [{ at: 0, power: 1 }])).toBe('0.000125x');
+    expect(powerTex(-0.98, [{ at: -1, power: 2 }])).toBe('-0.98(x + 1)^2');
+    expect(powerTex(1, [{ at: 0, power: 1 }, { at: 1.5, power: 1 }])).toBe('x(x - 1.5)');
+    expect(powerTex(-1, [{ at: 0, power: 3 }])).toBe('-x^3');
   });
 });

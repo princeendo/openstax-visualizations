@@ -1,622 +1,545 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { MathTex } from '../../components/MathTex';
 import { PlotGrid } from '../shared/PlotGrid';
-import {
-  buildPolylinePath,
-  clamp,
-  createPlotTransform,
-  formatNum,
-} from '../shared/plot';
-import {
-  computeSweptRangeSegments,
-  DOMAIN_RANGE_BOUNDS,
-  evaluateVerticalProbe,
-  getDomainIntervals,
-  getRangeIntervals,
-  getRelationPreset,
-  RELATION_PRESETS,
-  sampleRelationBranches,
-  type RelationPresetId,
-} from './math';
+import { clamp, createPlotTransform, formatNum } from '../shared/plot';
+import { BOUNDS, flatten, RELATIONS, type Axis, type Point, type Relation } from './math';
 
-const SVG_WIDTH = 800;
-const SVG_HEIGHT = 550;
-const PROBE_MIN = -4.0;
-const PROBE_MAX = 4.0;
+const PROBE_MAX = 4;
+const MARK_MAX: Record<Axis, number> = { x: 4, y: BOUNDS.yMax };
+const LAYER_GAP = 4;
+const AXES: Axis[] = ['x', 'y'];
+const AXIS_COLOR: Record<Axis, string> = { x: 'var(--math-secant)', y: 'var(--math-area)' };
+// Secondary points on the curve. A circle filled with the background would mean a missing value.
+const CURVE_TINT = 'color-mix(in srgb, var(--math-curve) 60%, var(--math-canvas-bg))';
+const SHADOW_NAME: Record<Axis, string> = { x: 'Domain', y: 'Range' };
 
-interface DiscoveryPrompt {
-  id: string;
-  title: string;
-  description: string;
-  preset: RelationPresetId;
-  xProbe: number;
-}
-
-const DISCOVERY_PROMPTS: DiscoveryPrompt[] = [
-  {
-    id: 'domain-cliff',
-    title: '1. Domain cliff on √(x + 2)',
-    description:
-      'Start at x = −2.60 where √(x + 2) has no real output, then drag right past x = −2 to watch the curve and y-axis shadow suddenly appear.',
-    preset: 'sqrt',
-    xProbe: -2.6,
-  },
-  {
-    id: 'asymptote-gap',
-    title: '2. Asymptote gap on 1/(x − 0.5)',
-    description:
-      'Sweep across x = 0.5. Outputs plunge toward −∞ on the left, vanish at x = 0.5, and reappear from +∞ on the right—skipping y = 0 forever.',
-    preset: 'reciprocal',
-    xProbe: 0.5,
-  },
-  {
-    id: 'break-vlt',
-    title: '3. Break the vertical line test on x² + y² = 4',
-    description:
-      'Inside (−2, 2), one vertical line pierces the circle twice. Because a single input x produces two outputs ±y, a circle is not a function.',
-    preset: 'circle',
-    xProbe: 1.0,
-  },
-];
-
-function snapProbeX(preset: RelationPresetId, rawX: number): number {
-  const clamped = clamp(rawX, PROBE_MIN, PROBE_MAX);
-  if (preset === 'reciprocal' && Math.abs(clamped - 0.5) < 0.05) {
-    return 0.5;
-  }
-  if ((preset === 'sqrt' || preset === 'bounded' || preset === 'circle') && Math.abs(clamped + 2) < 0.05) {
-    return -2;
-  }
-  if ((preset === 'bounded' || preset === 'circle') && Math.abs(clamped - 2) < 0.05) {
-    return 2;
-  }
-  return clamped;
-}
+const prefersReducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const num = (value: number, digits?: number) => formatNum(value, digits).replace('-', '−');
+const markText = (axis: Axis, value: number) =>
+  value === MARK_MAX[axis] && axis === 'y' ? 'the top edge' : num(value, 1);
 
 export function FunctionDomainRangeViz() {
-  const [preset, setPreset] = useState<RelationPresetId>('sqrt');
-  const [xProbe, setXProbe] = useState<number>(0.25);
-  const [sweptY, setSweptY] = useState<number[]>(() =>
-    evaluateVerticalProbe('sqrt', 0.25).yValues,
-  );
-  const [activePromptId, setActivePromptId] = useState<string>('domain-cliff');
-  const [isDragging, setIsDragging] = useState<boolean>(false);
-
+  const [relation, setRelation] = useState(RELATIONS[0]);
+  const [probeX, setProbeX] = useState(1);
+  // −1 is flat on the x-axis, 0 is the graph, 1 is flat on the y-axis.
+  const [press, setPress] = useState(0);
+  const [goal, setGoal] = useState<number | null>(null);
+  const [landed, setLanded] = useState<Record<Axis, boolean>>({ x: false, y: false });
+  const [lastAxis, setLastAxis] = useState<Axis | null>(null);
+  const [marks, setMarks] = useState(relation.predict.start);
+  const [width, setWidth] = useState(700);
   const svgRef = useRef<SVGSVGElement | null>(null);
+  // What is being dragged, and the distance from the finger to it.
+  const drag = useRef<{ target: 'probe' | number; grip: number } | null>(null);
 
-  const transform = useMemo(
-    () => createPlotTransform(DOMAIN_RANGE_BOUNDS, SVG_WIDTH, SVG_HEIGHT),
-    [],
-  );
+  // Draw at the real size, so labels stay readable on a phone.
+  useLayoutEffect(() => {
+    const svg = svgRef.current!;
+    const observer = new ResizeObserver(([entry]) => setWidth(Math.max(240, entry.contentRect.width)));
+    observer.observe(svg);
+    // A touch on a handle drags it; a touch anywhere else scrolls the page.
+    const hold = (event: TouchEvent) => {
+      if ((event.target as Element).closest('[data-drag]')) event.preventDefault();
+    };
+    svg.addEventListener('touchstart', hold, { passive: false });
+    return () => {
+      observer.disconnect();
+      svg.removeEventListener('touchstart', hold);
+    };
+  }, []);
 
-  const presetMeta = getRelationPreset(preset);
-  const probe = evaluateVerticalProbe(preset, xProbe);
-  const domainIntervals = useMemo(() => getDomainIntervals(preset), [preset]);
-  const rangeIntervals = useMemo(() => getRangeIntervals(preset), [preset]);
-  const sweptSegments = useMemo(
-    () => computeSweptRangeSegments(preset, sweptY),
-    [preset, sweptY],
-  );
+  useEffect(() => {
+    if (goal === null) return;
+    let last = performance.now();
+    let frame = requestAnimationFrame(function step(now) {
+      const dt = clamp((now - last) / 1000, 0, 0.05) * 0.6;
+      last = now;
+      setPress((p) => p + clamp(goal - p, -dt, dt));
+      frame = requestAnimationFrame(step);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [goal]);
 
-  const branchPaths = useMemo(() => {
-    const branches = sampleRelationBranches(preset, DOMAIN_RANGE_BOUNDS, 180);
-    return branches.map((pts) => buildPolylinePath(pts, transform));
-  }, [preset, transform]);
+  useEffect(() => {
+    if (press === goal) setGoal(null);
+    if (Math.abs(press) !== 1) return;
+    const axis = press < 0 ? 'x' : 'y';
+    setLanded((l) => ({ ...l, [axis]: true }));
+    setLastAxis(axis);
+  }, [press, goal]);
 
-  const updateProbe = (nextX: number, targetPreset: RelationPresetId = preset) => {
-    const snapped = snapProbeX(targetPreset, nextX);
-    setXProbe(snapped);
-    const evalResult = evaluateVerticalProbe(targetPreset, snapped);
-    if (evalResult.yValues.length > 0) {
-      const clipped = evalResult.yValues.filter(
-        (y) =>
-          y >= DOMAIN_RANGE_BOUNDS.yMin - 0.5 &&
-          y <= DOMAIN_RANGE_BOUNDS.yMax + 0.5,
-      );
-      if (clipped.length > 0) {
-        setSweptY((prev) => [...prev.slice(-260), ...clipped]);
-      }
-    }
+  const choose = (next: Relation) => {
+    setRelation(next);
+    setProbeX(1);
+    setPress(0);
+    setGoal(null);
+    setLanded({ x: false, y: false });
+    setLastAxis(null);
+    setMarks(next.predict.start);
   };
 
-  const selectPreset = (nextPreset: RelationPresetId, nextProbeX?: number) => {
-    const meta = getRelationPreset(nextPreset);
-    const targetX = nextProbeX ?? meta.defaultProbeX;
-    setPreset(nextPreset);
-    setXProbe(targetX);
-    setSweptY(evaluateVerticalProbe(nextPreset, targetX).yValues);
+  const { predict } = relation;
+  // Once the shadow is seen, the marks stay as a record of the guess.
+  const marksLocked = landed[predict.axis];
+  const moveMark = (index: number, value: number) => {
+    if (marksLocked) return;
+    const max = MARK_MAX[predict.axis];
+    const next = clamp(Math.round(value * 10) / 10, -max, max);
+    setMarks((all) => all.map((m, i) => (i === index ? next : m)));
   };
 
-  const applyPrompt = (prompt: DiscoveryPrompt) => {
-    setActivePromptId(prompt.id);
-    selectPreset(prompt.preset, prompt.xProbe);
+  const height = (width * (BOUNDS.yMax - BOUNDS.yMin)) / (BOUNDS.xMax - BOUNDS.xMin);
+  const plot = createPlotTransform(BOUNDS, width, height);
+  const { toScreenX: sx, toScreenY: sy } = plot;
+  const originX = sx(0);
+  const originY = sy(0);
+
+  const place = (p: Point, axis: Axis, amount: number): Point => {
+    const f = flatten(p, relation, axis, amount);
+    return {
+      x: sx(f.x) + (axis === 'y' ? f.layer * LAYER_GAP : 0),
+      y: sy(f.y) - (axis === 'x' ? f.layer * LAYER_GAP : 0),
+    };
+  };
+  const pathAt = (axis: Axis, amount: number) =>
+    relation.branches
+      .map((branch) =>
+        branch
+          .map((p, i) => {
+            const s = place(p, axis, amount);
+            return `${i ? 'L' : 'M'}${s.x.toFixed(1)} ${s.y.toFixed(1)}`;
+          })
+          .join(''),
+      )
+      .join('');
+
+  const pressAxis: Axis = press < 0 ? 'x' : 'y';
+  const amount = Math.abs(press);
+  const outputs = relation.outputs(probeX);
+  const hits = outputs.map((y) => ({ x: probeX, y }));
+
+  // A second input at the same height, on the other layer of a doubled y-shadow.
+  const showPartner = relation.doubled.y && probeX !== 0 && (press > 0 || (press === 0 && landed.y));
+
+  const pointer = (event: React.PointerEvent) => {
+    const rect = svgRef.current!.getBoundingClientRect();
+    return { x: plot.toWorldX(event.clientX - rect.left), y: plot.toWorldY(event.clientY - rect.top) };
+  };
+  const dragTo = (event: React.PointerEvent) => {
+    if (!drag.current) return;
+    const { target, grip } = drag.current;
+    const p = pointer(event);
+    if (target === 'probe') {
+      const x = clamp(p.x + grip, -PROBE_MAX, PROBE_MAX);
+      setProbeX(relation.landmarks.find((l) => Math.abs(l - x) < 0.07) ?? x);
+    } else moveMark(target, p[predict.axis] + grip);
   };
 
-  const clientToWorldX = (clientX: number): number => {
-    const svg = svgRef.current;
-    if (!svg) return xProbe;
-    const rect = svg.getBoundingClientRect();
-    const sx = clamp(((clientX - rect.left) / rect.width) * SVG_WIDTH, 0, SVG_WIDTH);
-    return transform.toWorldX(sx);
+  const label = {
+    fontSize: 12,
+    fontWeight: 700,
+    fontFamily: 'var(--font-mono)',
+    stroke: 'var(--math-canvas-bg)',
+    strokeWidth: 4,
+    paintOrder: 'stroke',
+  } as const;
+
+  const pressText =
+    press === 0
+      ? 'the graph'
+      : amount === 1
+        ? `flat on the ${pressAxis}-axis`
+        : `${Math.round(amount * 100)}% toward the ${pressAxis}-axis`;
+  const flattenTo = (target: number) => {
+    if (prefersReducedMotion()) setPress(target);
+    else setGoal(target);
   };
-
-  const handleSvgPointerDown = (event: React.PointerEvent<SVGSVGElement>) => {
-    event.currentTarget.setPointerCapture(event.pointerId);
-    setIsDragging(true);
-    updateProbe(clientToWorldX(event.clientX));
-  };
-
-  const handleSvgPointerMove = (event: React.PointerEvent<SVGSVGElement>) => {
-    if (!isDragging) return;
-    updateProbe(clientToWorldX(event.clientX));
-  };
-
-  const handleSvgPointerUp = () => {
-    setIsDragging(false);
-  };
-
-  const axisXScreen = transform.toScreenX(0);
-  const axisYScreen = transform.toScreenY(0);
-  const probeSx = transform.toScreenX(xProbe);
-
-  const probeStroke =
-    probe.status === 'fails-vlt'
-      ? 'var(--math-tangent)'
-      : probe.status === 'outside-domain'
-        ? 'var(--math-secant)'
-        : 'var(--math-area)';
-
-  const intuitionMessage = useMemo(() => {
-    if (probe.status === 'fails-vlt') {
-      return `At x = ${formatNum(xProbe)}, the vertical line hits TWO points (y = +${formatNum(probe.yValues[0])} and y = ${formatNum(probe.yValues[1])}). A function can only assign one output per input.`;
-    }
-    if (probe.status === 'outside-domain') {
-      if (preset === 'sqrt') {
-        return `At x = ${formatNum(xProbe)}, x + 2 = ${formatNum(xProbe + 2)} is negative, so √(x + 2) has no real output. You are outside the domain [−2, ∞).`;
-      }
-      if (preset === 'reciprocal') {
-        return 'At x = 0.50, the denominator x − 0.5 equals zero. Division by zero leaves a vertical asymptote gap in the domain.';
-      }
-      return `At x = ${formatNum(xProbe)}, 4 − x² is negative, so the point lies outside the domain [−2, 2].`;
-    }
-    if (preset === 'circle' && probe.yValues.length === 1) {
-      return 'Right at the tangent edge x = ±2 there is only 1 output (y = 0), but sliding slightly inward immediately produces 2 outputs—failing the vertical line test.';
-    }
-    return 'Drag anywhere across the canvas to sweep x through the domain. Watch each input project its y-shadow onto the vertical axis.';
-  }, [probe, preset, xProbe]);
-
-  const outsideReason = useMemo(() => {
-    if (preset === 'sqrt') return 'x + 2 < 0 (negative under radical)';
-    if (preset === 'reciprocal') return 'x = 0.50 causes division by 0';
-    return '|x| > 2 makes 4 − x² < 0';
-  }, [preset]);
+  const markList = [...marks].sort((a, b) => a - b).map((m) => markText(predict.axis, m)).join(' and ');
 
   return (
     <div className="viz-workspace">
       <div className="surface-card viz-stage-card">
         <div className="viz-toolbar">
-          <div className="preset-pills" role="group" aria-label="Choose a function or relation">
-            {RELATION_PRESETS.map((item) => (
+          <div className="preset-pills" role="group" aria-label="Choose a curve">
+            {RELATIONS.map((item) => (
               <button
                 key={item.id}
                 type="button"
-                className={`btn btn-sm ${preset === item.id ? 'is-selected' : ''}`}
-                onClick={() => selectPreset(item.id)}
+                className={`btn btn-sm ${relation === item ? 'is-selected' : ''}`}
+                aria-pressed={relation === item}
+                onClick={() => choose(item)}
               >
                 {item.label}
               </button>
             ))}
           </div>
-
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => {
-              const cur = evaluateVerticalProbe(preset, xProbe).yValues;
-              setSweptY(cur);
-            }}
-          >
-            Clear y-shadow
-          </button>
         </div>
+
+        <p style={{ margin: '0 0 0.75rem' }}>
+          <strong>Predict:</strong> {predict.ask}{' '}
+          <span style={{ whiteSpace: 'nowrap' }}>
+            Marked: <span className="mono-val">{markList}</span>
+          </span>
+        </p>
 
         <div className="svg-stage-wrap">
           <svg
             ref={svgRef}
             className="viz-svg"
-            viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
-            onPointerDown={handleSvgPointerDown}
-            onPointerMove={handleSvgPointerMove}
-            onPointerUp={handleSvgPointerUp}
-            onPointerCancel={handleSvgPointerUp}
-            style={{ cursor: isDragging ? 'grabbing' : 'crosshair' }}
-            aria-label="Interactive domain, range projection, and vertical line test graph"
+            viewBox={`0 0 ${width} ${height}`}
+            style={{ aspectRatio: `${width} / ${height}`, cursor: 'crosshair', touchAction: 'pan-y' }}
+            role="group"
+            aria-label={`Graph of ${relation.label}, ${pressText}`}
+            onPointerDown={(event) => {
+              const handle = (event.target as Element).closest('[data-drag]');
+              const touch = event.pointerType === 'touch';
+              if (touch && !handle) return;
+              event.currentTarget.setPointerCapture(event.pointerId);
+              const id = handle?.getAttribute('data-drag') ?? 'probe';
+              const target = id === 'probe' ? id : Number(id);
+              const p = pointer(event);
+              const from = target === 'probe' ? probeX - p.x : marks[target] - p[predict.axis];
+              drag.current = { target, grip: handle ? from : 0 };
+              dragTo(event);
+            }}
+            onPointerMove={dragTo}
+            onPointerUp={() => (drag.current = null)}
+            onPointerCancel={() => (drag.current = null)}
           >
-            <PlotGrid transform={transform} xLabel="x" yLabel="y" />
+            <PlotGrid transform={plot} xLabel="x" yLabel="y" />
 
-            {/* Asymptotes for reciprocal */}
-            {preset === 'reciprocal' && (
-              <g>
-                <line
-                  x1={transform.toScreenX(0.5)}
-                  y1={0}
-                  x2={transform.toScreenX(0.5)}
-                  y2={SVG_HEIGHT}
-                  stroke="var(--math-secant)"
-                  strokeWidth={1.5}
-                  strokeDasharray="6 5"
-                  opacity={0.75}
+            {/* Where the curve started, and the paths its points take */}
+            {amount > 0 && (
+              <>
+                <g stroke={AXIS_COLOR[pressAxis]} strokeWidth={1} opacity={0.4}>
+                  {relation.branches.flatMap((branch, b) =>
+                    branch
+                      .filter((p, i) => i % 6 === 0 && p.x * p.y !== 0 && Math.max(Math.abs(p.x), Math.abs(p.y)) < 12)
+                      .map((p, i) => {
+                        const to = place(p, pressAxis, amount);
+                        return <line key={`${b}-${i}`} x1={sx(p.x)} y1={sy(p.y)} x2={to.x} y2={to.y} />;
+                      }),
+                  )}
+                </g>
+                <path
+                  d={pathAt('x', 0)}
+                  fill="none"
+                  stroke="var(--math-curve)"
+                  strokeWidth={1.8}
+                  strokeDasharray="5 5"
+                  opacity={0.5}
                 />
-                <line
-                  x1={0}
-                  y1={transform.toScreenY(0)}
-                  x2={SVG_WIDTH}
-                  y2={transform.toScreenY(0)}
-                  stroke="var(--math-secant)"
-                  strokeWidth={1.5}
-                  strokeDasharray="6 5"
-                  opacity={0.55}
-                />
-              </g>
+              </>
             )}
 
-            {/* Domain highlight along x-axis */}
-            <g aria-label="Domain interval on x-axis">
-              {domainIntervals.map((seg, idx) => {
-                const x1 = transform.toScreenX(clamp(seg.min, DOMAIN_RANGE_BOUNDS.xMin, DOMAIN_RANGE_BOUNDS.xMax));
-                const x2 = transform.toScreenX(clamp(seg.max, DOMAIN_RANGE_BOUNDS.xMin, DOMAIN_RANGE_BOUNDS.xMax));
-                return (
-                  <g key={`dom-${idx}`}>
-                    <line
-                      x1={x1}
-                      y1={axisYScreen}
-                      x2={x2}
-                      y2={axisYScreen}
-                      stroke="var(--math-area)"
-                      strokeWidth={6}
-                      strokeLinecap="round"
-                      opacity={0.45}
-                    />
-                    {!seg.leftArrow && seg.min > DOMAIN_RANGE_BOUNDS.xMin && (
-                      <circle
-                        cx={x1}
-                        cy={axisYScreen}
-                        r={4.5}
-                        fill={seg.minClosed ? 'var(--math-area)' : 'var(--math-canvas-bg)'}
-                        stroke="var(--math-area)"
-                        strokeWidth={2}
-                      />
-                    )}
-                    {!seg.rightArrow && seg.max < DOMAIN_RANGE_BOUNDS.xMax && (
-                      <circle
-                        cx={x2}
-                        cy={axisYScreen}
-                        r={4.5}
-                        fill={seg.maxClosed ? 'var(--math-area)' : 'var(--math-canvas-bg)'}
-                        stroke="var(--math-area)"
-                        strokeWidth={2}
-                      />
-                    )}
-                  </g>
-                );
-              })}
-            </g>
-
-            {/* Theoretical range shadow (soft) + live swept range shadow (bright) on y-axis */}
-            <g aria-label="Range shadow on y-axis">
-              {rangeIntervals.map((seg, idx) => {
-                const y1 = transform.toScreenY(clamp(seg.min, DOMAIN_RANGE_BOUNDS.yMin, DOMAIN_RANGE_BOUNDS.yMax));
-                const y2 = transform.toScreenY(clamp(seg.max, DOMAIN_RANGE_BOUNDS.yMin, DOMAIN_RANGE_BOUNDS.yMax));
-                return (
-                  <g key={`rng-${idx}`}>
-                    <line
-                      x1={axisXScreen}
-                      y1={y1}
-                      x2={axisXScreen}
-                      y2={y2}
-                      stroke="var(--math-tangent)"
-                      strokeWidth={7}
-                      strokeLinecap="round"
-                      opacity={0.2}
-                    />
-                    {!seg.leftArrow && seg.min > DOMAIN_RANGE_BOUNDS.yMin && (
-                      <circle
-                        cx={axisXScreen}
-                        cy={y1}
-                        r={4.5}
-                        fill={seg.minClosed ? 'var(--math-tangent)' : 'var(--math-canvas-bg)'}
-                        stroke="var(--math-tangent)"
-                        strokeWidth={2}
-                        opacity={0.75}
-                      />
-                    )}
-                    {!seg.rightArrow && seg.max < DOMAIN_RANGE_BOUNDS.yMax && (
-                      <circle
-                        cx={axisXScreen}
-                        cy={y2}
-                        r={4.5}
-                        fill={seg.maxClosed ? 'var(--math-tangent)' : 'var(--math-canvas-bg)'}
-                        stroke="var(--math-tangent)"
-                        strokeWidth={2}
-                        opacity={0.75}
-                      />
-                    )}
-                  </g>
-                );
-              })}
-
-              {sweptSegments.map((seg, idx) => {
-                const y1 = transform.toScreenY(clamp(seg.min, DOMAIN_RANGE_BOUNDS.yMin, DOMAIN_RANGE_BOUNDS.yMax));
-                const y2 = transform.toScreenY(clamp(seg.max, DOMAIN_RANGE_BOUNDS.yMin, DOMAIN_RANGE_BOUNDS.yMax));
-                return (
-                  <line
-                    key={`swept-${idx}`}
-                    x1={axisXScreen}
-                    y1={y1}
-                    x2={axisXScreen}
-                    y2={y2}
-                    stroke="var(--math-tangent)"
-                    strokeWidth={5}
-                    strokeLinecap="round"
-                    opacity={0.85}
-                  />
-                );
-              })}
-            </g>
-
-            {/* Curve / Relation branches */}
-            {branchPaths.map((d, idx) => (
-              <path
-                key={`branch-${idx}`}
-                d={d}
-                fill="none"
-                stroke="var(--math-curve)"
-                strokeWidth="var(--math-curve-width)"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                style={{ filter: 'var(--math-glow)' }}
-              />
-            ))}
-
-            {/* Vertical test line at xProbe */}
-            <line
-              x1={probeSx}
-              y1={0}
-              x2={probeSx}
-              y2={SVG_HEIGHT}
-              stroke={probeStroke}
-              strokeWidth={2.2}
-              strokeDasharray={probe.status === 'outside-domain' ? '6 5' : undefined}
-              opacity={0.88}
-            />
-
-            {/* Horizontal projection rays + y-axis shadow dots + curve intersection dots */}
-            {probe.yValues.map((yVal, idx) => {
-              const py = transform.toScreenY(yVal);
-              const dotColor = probe.hitsMultiple ? 'var(--math-tangent)' : 'var(--math-area)';
-              const inView = py >= -30 && py <= SVG_HEIGHT + 30;
-              if (!inView) return null;
+            {/* Shadows already found stay on their axes */}
+            {AXES.map((axis) => {
+              if (!landed[axis]) return null;
+              const color = AXIS_COLOR[axis];
+              const count = relation.doubled[axis] ? '×2' : '×1';
               return (
-                <g key={`hit-${idx}`}>
-                  <line
-                    x1={probeSx}
-                    y1={py}
-                    x2={axisXScreen}
-                    y2={py}
-                    stroke={dotColor}
-                    strokeWidth={1.7}
-                    strokeDasharray="4 4"
-                    opacity={0.85}
-                  />
-                  {/* Shadow dot on y-axis */}
-                  <circle
-                    cx={axisXScreen}
-                    cy={py}
-                    r={5.5}
-                    fill="var(--math-tangent)"
-                    stroke="var(--math-handle-ring)"
-                    strokeWidth={2}
-                  />
-                  {/* Intersection dot on curve */}
-                  <circle
-                    cx={probeSx}
-                    cy={py}
-                    r={7.5}
-                    fill={dotColor}
-                    stroke="var(--math-handle-ring)"
-                    strokeWidth={2.4}
-                  />
+                <g key={axis}>
+                  <path d={pathAt(axis, 1)} fill="none" stroke={color} strokeWidth={5} opacity={0.75} />
+                  {relation.ends[axis].map((end) => {
+                    const p = place(end, axis, 1);
+                    return (
+                      <circle
+                        key={`${end.x},${end.y}`}
+                        cx={p.x}
+                        cy={p.y}
+                        r={5}
+                        fill={end.closed ? color : 'var(--math-canvas-bg)'}
+                        stroke={color}
+                        strokeWidth={2}
+                      />
+                    );
+                  })}
+                  {relation.continues
+                    .filter((c) => c.axis === axis)
+                    .map(({ sign }) => (
+                      <path
+                        key={sign}
+                        d="M0 0L-13 -8V8Z"
+                        fill={color}
+                        transform={
+                          axis === 'x'
+                            ? `translate(${sign > 0 ? width - 1 : 1} ${originY}) rotate(${sign > 0 ? 0 : 180})`
+                            : `translate(${originX} ${sign > 0 ? 1 : height - 1}) rotate(${sign > 0 ? -90 : 90})`
+                        }
+                      />
+                    ))}
+                  <text
+                    x={axis === 'x' ? sx(-0.5) : originX + 10}
+                    y={axis === 'x' ? originY + 22 : sy(0.5) + 6}
+                    textAnchor={axis === 'x' ? 'middle' : 'start'}
+                    {...label}
+                    fill={color}
+                  >
+                    {count}
+                  </text>
                 </g>
               );
             })}
 
-            {/* Draggable xProbe handle on x-axis */}
-            <g
-              role="slider"
-              aria-label="Drag x along the x-axis"
-              aria-valuenow={Number(xProbe.toFixed(2))}
-              style={{ cursor: isDragging ? 'grabbing' : 'grab' }}
-            >
-              <circle cx={probeSx} cy={axisYScreen} r={20} fill="transparent" />
-              <circle
-                cx={probeSx}
-                cy={axisYScreen}
-                r={8.5}
-                fill={probe.status === 'fails-vlt' ? 'var(--math-tangent)' : 'var(--math-handle-p)'}
-                stroke="var(--math-handle-ring)"
-                strokeWidth={2.5}
+            {amount < 1 && (
+              <path
+                d={pathAt(pressAxis, amount)}
+                fill="none"
+                stroke={`color-mix(in srgb, ${AXIS_COLOR[pressAxis]} ${amount * 100}%, var(--math-curve))`}
+                strokeWidth={3 + 2 * amount}
+                strokeLinejoin="round"
               />
-              <rect
-                x={clamp(probeSx - 34, 8, SVG_WIDTH - 76)}
-                y={axisYScreen + 14}
-                width={68}
-                height={21}
-                rx={5}
-                fill="var(--math-callout-bg)"
-                stroke="var(--math-callout-border)"
-                strokeWidth={1}
+            )}
+
+            {/* On the circle's edge, keep a line that does hit twice in view */}
+            {relation.doubled.x && outputs.length < 2 && press === 0 && (
+              <g stroke="var(--math-axis)" fill="none" opacity={0.7}>
+                <line x1={sx(1)} y1={0} x2={sx(1)} y2={height} strokeDasharray="3 5" />
+                {relation.outputs(1).map((y) => (
+                  <circle key={y} cx={sx(1)} cy={sy(y)} r={4} fill="var(--math-axis)" />
+                ))}
+                <text x={sx(1)} y={height - 12} textAnchor="middle" {...label} fill="var(--math-axis-label)">
+                  2 hits
+                </text>
+              </g>
+            )}
+
+            {/* One vertical line: the same reading, for one input. While the curve moves sideways it stops at the graph. */}
+            {press > 0 ? (
+              hits.map((hit) => (
+                <line
+                  key={hit.y}
+                  x1={sx(hit.x)}
+                  y1={originY}
+                  x2={sx(hit.x)}
+                  y2={sy(hit.y)}
+                  stroke="var(--math-parameter)"
+                  strokeWidth={2}
+                  strokeDasharray="4 4"
+                />
+              ))
+            ) : (
+              <line
+                x1={sx(probeX)}
+                y1={0}
+                x2={sx(probeX)}
+                y2={height}
+                stroke="var(--math-parameter)"
+                strokeWidth={2}
+                strokeDasharray={hits.length ? undefined : '6 5'}
               />
-              <text
-                x={clamp(probeSx, 42, SVG_WIDTH - 42)}
-                y={axisYScreen + 28}
-                textAnchor="middle"
-                fontSize="11.5"
-                fontWeight="700"
-                fill="var(--text-primary)"
-                fontFamily="var(--font-mono)"
-              >
-                x = {formatNum(xProbe)}
-              </text>
+            )}
+            {hits.map((hit, i) => {
+              const p = place(hit, pressAxis, amount);
+              const partner = showPartner ? { x: -hit.x, y: hit.y } : null;
+              const q = partner && place(partner, pressAxis, amount);
+              return (
+                <g key={i}>
+                  <line
+                    x1={sx(hit.x)}
+                    y1={sy(hit.y)}
+                    x2={partner ? sx(partner.x) : originX}
+                    y2={sy(hit.y)}
+                    stroke="var(--math-area)"
+                    strokeWidth={2}
+                    strokeDasharray="4 4"
+                  />
+                  {partner && (
+                    <line
+                      x1={sx(partner.x)}
+                      y1={originY}
+                      x2={sx(partner.x)}
+                      y2={sy(partner.y)}
+                      stroke="var(--math-secant)"
+                      strokeWidth={2}
+                      strokeDasharray="4 4"
+                    />
+                  )}
+                  {/* Where the points were read, on the graph */}
+                  {amount > 0 &&
+                    [hit, ...(partner ? [partner] : [])].map(({ x, y }) => (
+                      <circle
+                        key={x}
+                        cx={sx(x)}
+                        cy={sy(y)}
+                        r={4}
+                        fill={CURVE_TINT}
+                        stroke="var(--math-curve)"
+                        strokeWidth={1.8}
+                      />
+                    ))}
+                  {q && (
+                    <circle
+                      cx={q.x}
+                      cy={q.y}
+                      r={amount === 1 ? 4 : 5}
+                      fill={CURVE_TINT}
+                      stroke="var(--math-curve)"
+                      strokeWidth={1.8}
+                    />
+                  )}
+                  <circle
+                    cx={p.x}
+                    cy={p.y}
+                    r={amount === 1 ? 5 : 6.5}
+                    fill="var(--math-curve)"
+                    stroke="var(--math-handle-ring)"
+                    strokeWidth={2}
+                  />
+                </g>
+              );
+            })}
+            <g data-drag="probe" style={{ cursor: 'ew-resize' }}>
+              <rect x={sx(probeX) - 22} y={height - 44} width={44} height={44} fill="transparent" />
+              <path
+                d="M-13 0L-5 -7V7ZM13 0L5 -7V7Z"
+                transform={`translate(${sx(probeX)} ${height - 16})`}
+                fill="var(--math-parameter)"
+              />
             </g>
 
-            {/* Status callout on canvas */}
-            {probe.status === 'fails-vlt' && (
-              <g transform={`translate(${SVG_WIDTH - 270}, 18)`}>
-                <rect
-                  width={252}
-                  height={50}
-                  rx={8}
-                  fill="var(--math-callout-bg)"
-                  stroke="var(--math-tangent)"
-                  strokeWidth={1.6}
+            {/* The student's guess */}
+            {marks.map((mark, i) => (
+              <g
+                key={i}
+                data-drag={i}
+                role="slider"
+                tabIndex={0}
+                aria-label={`Guess ${i + 1} on the ${predict.axis}-axis`}
+                aria-orientation={predict.axis === 'x' ? 'horizontal' : 'vertical'}
+                aria-valuemin={-MARK_MAX[predict.axis]}
+                aria-valuemax={MARK_MAX[predict.axis]}
+                aria-valuenow={mark}
+                aria-valuetext={markText(predict.axis, mark)}
+                aria-disabled={marksLocked}
+                transform={
+                  predict.axis === 'x'
+                    ? `translate(${sx(mark)} ${originY + 10})`
+                    : `translate(${originX - 10} ${sy(mark)}) rotate(90)`
+                }
+                style={{ cursor: marksLocked ? 'default' : predict.axis === 'x' ? 'ew-resize' : 'ns-resize' }}
+                onKeyDown={(event) => {
+                  const by = { ArrowRight: 0.1, ArrowUp: 0.1, ArrowLeft: -0.1, ArrowDown: -0.1 }[event.key];
+                  if (!by) return;
+                  event.preventDefault();
+                  moveMark(i, mark + by);
+                }}
+              >
+                <rect x={-20} y={-6} width={40} height={40} fill="transparent" />
+                <path
+                  d="M0 0L9 15H-9Z"
+                  fill={marksLocked ? 'var(--math-canvas-bg)' : 'var(--math-axis)'}
+                  stroke="var(--math-axis)"
+                  strokeWidth={2}
+                  strokeLinejoin="round"
                 />
-                <text
-                  x={12}
-                  y={21}
-                  fontSize="12"
-                  fontWeight="700"
-                  fill="var(--math-tangent)"
-                >
-                  Fails Vertical Line Test!
-                </text>
-                <text
-                  x={12}
-                  y={38}
-                  fontSize="11"
-                  fill="var(--text-secondary)"
-                  fontFamily="var(--font-mono)"
-                >
-                  2 outputs: y = ±{formatNum(Math.abs(probe.yValues[0]))}
-                </text>
               </g>
-            )}
-
-            {probe.status === 'outside-domain' && (
-              <g transform={`translate(${SVG_WIDTH - 266}, 18)`}>
-                <rect
-                  width={248}
-                  height={50}
-                  rx={8}
-                  fill="var(--math-callout-bg)"
-                  stroke="var(--math-secant)"
-                  strokeWidth={1.6}
-                />
-                <text
-                  x={12}
-                  y={21}
-                  fontSize="12"
-                  fontWeight="700"
-                  fill="var(--math-secant)"
-                >
-                  Outside Domain (no output)
-                </text>
-                <text
-                  x={12}
-                  y={38}
-                  fontSize="11"
-                  fill="var(--text-secondary)"
-                  fontFamily="var(--font-mono)"
-                >
-                  {outsideReason}
-                </text>
-              </g>
-            )}
+            ))}
           </svg>
         </div>
 
         <div className="viz-legend">
           <span className="legend-item">
             <span className="legend-swatch" style={{ background: 'var(--math-curve)' }} />
-            <MathTex tex={presetMeta.formulaTex} />
+            <MathTex tex={relation.formulaTex} />
+          </span>
+          <span className="legend-item">
+            <span className="legend-swatch" style={{ background: 'var(--math-secant)' }} />
+            inputs, on the x-axis
           </span>
           <span className="legend-item">
             <span className="legend-swatch" style={{ background: 'var(--math-area)' }} />
-            Domain (x-axis)
+            outputs, on the y-axis
           </span>
-          <span className="legend-item">
-            <span className="legend-swatch" style={{ background: 'var(--math-tangent)' }} />
-            Range shadow (y-axis)
-          </span>
+          <span className="legend-item">▲ your guess</span>
         </div>
 
-        <div className="viz-controls-row" style={{ gridTemplateColumns: '1fr' }}>
-          <label className="control-field">
+        <div className="viz-controls-row" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', columnGap: '2rem' }}>
+          <div className="control-field">
             <div className="control-label-row">
-              <span>Vertical Test Line x</span>
-              <span className="mono-val">{formatNum(xProbe)}</span>
+              <span>Flatten the curve</span>
+              <span className="mono-val">{pressText}</span>
             </div>
             <input
+              aria-label="Flatten the curve"
               className="range-slider"
               type="range"
-              min={PROBE_MIN}
+              min={-1}
+              max={1}
+              step={0.05}
+              value={press}
+              aria-valuetext={pressText}
+              onChange={(e) => {
+                setGoal(null);
+                setPress(Number(e.target.value));
+              }}
+            />
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.35rem' }}>
+              <button type="button" className="btn btn-sm" onClick={() => flattenTo(-1)}>
+                Onto x-axis
+              </button>
+              <button type="button" className="btn btn-sm" onClick={() => flattenTo(0)}>
+                Graph
+              </button>
+              <button type="button" className="btn btn-sm" onClick={() => flattenTo(1)}>
+                Onto y-axis
+              </button>
+            </div>
+          </div>
+          <div className="control-field">
+            <div className="control-label-row">
+              <span>Vertical line at x (or drag it)</span>
+              <span className="mono-val" style={{ color: 'var(--math-parameter)' }}>
+                {num(probeX)}
+              </span>
+            </div>
+            <input
+              aria-label="Vertical line at x"
+              className="range-slider"
+              type="range"
+              min={-PROBE_MAX}
               max={PROBE_MAX}
               step={0.05}
-              value={xProbe}
-              onChange={(e) => updateProbe(Number(e.target.value))}
+              value={probeX}
+              onChange={(e) => setProbeX(Number(e.target.value))}
             />
-          </label>
+          </div>
         </div>
       </div>
 
       <aside className="surface-card viz-guide-panel">
-        <div>
-          <span className="eyebrow">Explore → Notice → Connect</span>
-          <h2 className="panel-heading">Inputs, Shadows &amp; the Vertical Line Test</h2>
+        <h2 className="panel-heading">Two shadows of one curve</h2>
+        <div className="insight-callout" aria-live="polite">
+          {lastAxis === predict.axis && marks !== predict.start && <div>You marked {markList}.</div>}
+          {lastAxis
+            ? relation.found[lastAxis]
+            : 'To read one point, you drop to the x-axis for its input and go across to the y-axis for its output. Flattening does this for every point at once. Try each axis.'}
         </div>
 
         <div className="math-readout-box">
+          {AXES.map((axis) => (
+            <div className="readout-row" key={axis}>
+              <span style={{ color: AXIS_COLOR[axis] }}>{SHADOW_NAME[axis]}</span>
+              {landed[axis] ? <MathTex tex={relation.setTex[axis]} /> : <span>flatten onto {axis}</span>}
+            </div>
+          ))}
           <div className="readout-row">
-            <span>Domain</span>
-            <MathTex tex={presetMeta.domainTex} />
-          </div>
-          <div className="readout-row">
-            <span>Range</span>
-            <MathTex tex={presetMeta.rangeTex} />
-          </div>
-          <div className="readout-row">
-            <span>Probe output(s)</span>
+            <span>Hits at this x</span>
             <span className="mono-val">
-              {probe.yValues.length === 0
-                ? 'undefined'
-                : probe.yValues.map((y) => formatNum(y)).join(', ')}
+              {hits.length}
+              {hits.length === 0 && landed.x && ', not in the domain'}
+              {hits.length > 0 && ` (y = ${outputs.map((y) => num(y)).join(', ')})`}
             </span>
           </div>
           <div className="readout-row">
-            <span>Function test</span>
-            <span className="mono-val">
-              {presetMeta.isFunction ? 'Passes (≤ 1 hit)' : 'Fails (2 hits)'}
+            <span>Whole curve</span>
+            <span>
+              {!landed.x
+                ? 'flatten onto x'
+                : relation.doubled.x
+                  ? 'doubled, not a function'
+                  : 'one layer, a function'}
             </span>
-          </div>
-        </div>
-
-        <div className="insight-callout">{intuitionMessage}</div>
-
-        <div>
-          <h3 className="panel-heading" style={{ fontSize: '1rem', marginBottom: '0.55rem' }}>
-            Try These Discoveries
-          </h3>
-          <div className="prompt-list">
-            {DISCOVERY_PROMPTS.map((prompt) => (
-              <button
-                key={prompt.id}
-                type="button"
-                className={`prompt-card ${activePromptId === prompt.id ? 'is-active' : ''}`}
-                onClick={() => applyPrompt(prompt)}
-              >
-                <span className="prompt-title">{prompt.title}</span>
-                <span className="prompt-desc">{prompt.description}</span>
-              </button>
-            ))}
           </div>
         </div>
       </aside>

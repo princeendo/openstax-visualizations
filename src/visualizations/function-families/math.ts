@@ -1,219 +1,98 @@
-import { formatNum, type ViewportBounds } from '../shared/plot';
+import type { PlotTransform } from '../shared/plot';
 
-export type FamiliesMode = 'roots' | 'growth';
-
-export type GrowthFamilyId =
-  | 'cubic'
-  | 'quadratic'
-  | 'linear'
-  | 'radical'
-  | 'rational';
+export type Roots = [number, number, number];
 
 export interface RootCluster {
   x: number;
-  multiplicity: 1 | 2 | 3;
-  indices: number[];
-  behavior: 'cross' | 'bounce' | 'inflect-cross';
+  multiplicity: number;
 }
 
-export interface GrowthFamilyMeta {
-  id: GrowthFamilyId;
-  label: string;
-  formulaTex: string;
-  strokeVar: string;
-  dashed?: boolean;
-}
+/** Half-width and half-height of the opening view. */
+export const HOME = { x: 3.8, y: 3.4 };
+export const ROOT_LIMIT = 3.2;
+/** Wide enough that three equal roots at the limit bring p/(cx³) within 10% of 1 at the edge. */
+const FAR = 100;
+const NEAR = 0.25;
 
-export interface GrowthProbeRow {
-  id: GrowthFamilyId;
-  label: string;
-  y: number;
-  absY: number;
-}
-
-export const FAMILIES_BOUNDS: ViewportBounds = {
-  xMin: -3.8,
-  xMax: 3.8,
-  yMin: -3.4,
-  yMax: 3.4,
-};
-
-export const GROWTH_FAMILIES: GrowthFamilyMeta[] = [
-  {
-    id: 'cubic',
-    label: 'x³',
-    formulaTex: String.raw`y = x^3`,
-    strokeVar: 'var(--math-curve)',
-  },
-  {
-    id: 'quadratic',
-    label: 'x²',
-    formulaTex: String.raw`y = x^2`,
-    strokeVar: 'var(--math-secant)',
-  },
-  {
-    id: 'linear',
-    label: 'x',
-    formulaTex: String.raw`y = x`,
-    strokeVar: 'var(--text-secondary)',
-    dashed: true,
-  },
-  {
-    id: 'radical',
-    label: '√|x|',
-    formulaTex: String.raw`y = \sqrt{|x|}`,
-    strokeVar: 'var(--math-area)',
-  },
-  {
-    id: 'rational',
-    label: '1/(1 + x²)',
-    formulaTex: String.raw`y = \frac{1}{1 + x^2}`,
-    strokeVar: 'var(--math-tangent)',
-  },
-];
-
-/** Evaluate p(x) = c * (x - r1) * (x - r2) * (x - r3). */
-export function evaluateCubicRoots(
-  roots: readonly [number, number, number],
-  c: number,
-  x: number,
-): number {
+/** p(x) = c (x − r₁)(x − r₂)(x − r₃). */
+export function evaluateCubic(roots: Roots, c: number, x: number): number {
   return c * (x - roots[0]) * (x - roots[1]) * (x - roots[2]);
 }
 
-/** Sample polynomial p(x) across bounds, inserting exact root points. */
-export function sampleCubicPolynomial(
-  roots: readonly [number, number, number],
-  c: number,
-  bounds: ViewportBounds = FAMILIES_BOUNDS,
-  steps = 180,
-): Array<{ x: number; y: number }> {
-  const xs: number[] = [];
-  for (let i = 0; i <= steps; i++) {
-    xs.push(bounds.xMin + ((bounds.xMax - bounds.xMin) * i) / steps);
+/** Distinct roots from left to right, with how many factors share each one. */
+export function clusterRoots(roots: Roots): RootCluster[] {
+  const clusters: RootCluster[] = [];
+  for (const x of [...roots].sort((a, b) => a - b)) {
+    const last = clusters.at(-1);
+    if (last && Math.abs(last.x - x) < 1e-6) last.multiplicity += 1;
+    else clusters.push({ x, multiplicity: 1 });
   }
-  for (const r of roots) {
-    if (r >= bounds.xMin && r <= bounds.xMax) {
-      xs.push(r);
-    }
-  }
-  xs.sort((a, b) => a - b);
-
-  return xs.map((x) => ({
-    x,
-    y: evaluateCubicRoots(roots, c, x),
-  }));
+  return clusters;
 }
 
-/** Group coinciding roots to classify cross (mult 1), bounce (mult 2), or inflect-cross (mult 3). */
-export function clusterRoots(
-  roots: readonly [number, number, number],
-  tolerance = 0.04,
-): RootCluster[] {
-  const entries = roots
-    .map((x, idx) => ({ x, idx }))
-    .sort((a, b) => a.x - b.x);
+/** Sign of p on each interval between distinct roots, left to right. */
+export function intervalSigns(roots: Roots, c: number): number[] {
+  const xs = clusterRoots(roots).map((r) => r.x);
+  return [xs[0] - 1, ...xs.map((x, i) => (i < xs.length - 1 ? (x + xs[i + 1]) / 2 : x + 1))]
+    .map((x) => Math.sign(evaluateCubic(roots, c, x)));
+}
 
-  const groups: Array<Array<{ x: number; idx: number }>> = [];
-  for (const entry of entries) {
-    const last = groups[groups.length - 1];
-    if (last && Math.abs(entry.x - last[0].x) <= tolerance) {
-      last.push(entry);
-    } else {
-      groups.push([entry]);
-    }
-  }
+/** The power function k(x − at)^power that p approaches in a view. */
+export interface PowerMatch {
+  at: number;
+  power: number;
+  k: number;
+}
 
-  return groups.map((group) => {
-    const mult = Math.min(3, group.length) as 1 | 2 | 3;
-    const avgX = group.reduce((sum, item) => sum + item.x, 0) / group.length;
-    const behavior =
-      mult === 2 ? 'bounce' : mult === 3 ? 'inflect-cross' : 'cross';
-    return {
-      x: avgX,
-      multiplicity: mult,
-      indices: group.map((g) => g.idx),
-      behavior,
-    };
+/**
+ * zoom runs from −1 (far out) through 0 (opening view) to 1 (close to the root at `focus`).
+ * The height follows the matching power function, so the curve settles on it instead of going flat.
+ */
+export function zoomView(roots: Roots, c: number, focus: RootCluster, zoom: number) {
+  const t = Math.abs(zoom);
+  const others = roots.filter((r) => Math.abs(r - focus.x) >= 1e-6);
+  const gap = Math.min(...others.map((r) => Math.abs(r - focus.x)));
+  const match: PowerMatch = zoom > 0
+    ? { at: focus.x, power: focus.multiplicity, k: others.reduce((k, r) => k * (focus.x - r), c) }
+    : { at: 0, power: 3, k: c };
+  const end = zoom > 0 ? Math.min(NEAR, gap * 0.12) : FAR;
+  const half = HOME.x * (end / HOME.x) ** t;
+  const center = zoom > 0 ? focus.x * (1 - (half / HOME.x) ** 2) : 0;
+  const yMax = HOME.y ** (1 - t) * (0.6 * Math.abs(match.k) * half ** match.power) ** t;
+  return {
+    match, half, center,
+    /** Every other factor is within about 16% of a constant. */
+    close: zoom > 0 && half <= gap * 0.16,
+    bounds: { xMin: center - half, xMax: center + half, yMin: -yMax, yMax },
+  };
+}
+
+/**
+ * Value at the edge of the strip for the factor x − r. Up to zoom 0 it is the same for every root,
+ * so the three lines are parallel. Zooming in moves it toward the largest value in view.
+ */
+export function stripReach(r: number, half: number, center: number, zoom: number): number {
+  const shared = half + Math.abs(center) + ROOT_LIMIT;
+  const fitted = half + Math.abs(center - r);
+  return shared * (fitted / shared) ** Math.max(0, zoom);
+}
+
+export function samplePath(f: (x: number) => number, view: PlotTransform, steps = 260): Array<{ x: number; y: number }> {
+  const { xMin, xMax, yMax } = view.bounds;
+  return Array.from({ length: steps + 1 }, (_, i) => {
+    const x = xMin + ((xMax - xMin) * i) / steps;
+    return { x, y: Math.max(-3 * yMax, Math.min(3 * yMax, f(x))) };
   });
 }
 
-function formatLinearFactor(root: number, power: number): string {
-  const isZero = Math.abs(root) < 0.005;
-  const base = isZero
-    ? 'x'
-    : root > 0
-      ? `(x - ${formatNum(root, 2)})`
-      : `(x + ${formatNum(Math.abs(root), 2)})`;
-  return power > 1 ? `${base}^${power}` : base;
-}
+/** Four significant digits, so a small constant never reads as 0. */
+export const trim = (value: number) => String(Number(value.toPrecision(4)));
 
-/** Build factored KaTeX equation p(x) = c(x - r1)(x - r2)(x - r3) grouping repeated roots. */
-export function buildFactoredCubicTex(
-  roots: readonly [number, number, number],
-  c: number,
-): string {
-  if (Math.abs(c) < 0.005) {
-    return 'p(x) = 0';
-  }
-  const clusters = clusterRoots(roots);
-  const cStr =
-    Math.abs(c - 1) < 0.005
-      ? ''
-      : Math.abs(c + 1) < 0.005
-        ? '-'
-        : `${formatNum(c, 2)}`;
-  const factors = clusters
-    .map((cl) => formatLinearFactor(cl.x, cl.multiplicity))
-    .join('');
-  return `p(x) = ${cStr}${factors}`;
-}
-
-/** Evaluate one of the 5 reference function families at x. */
-export function evaluateGrowthFamily(id: GrowthFamilyId, x: number): number {
-  switch (id) {
-    case 'cubic':
-      return x * x * x;
-    case 'quadratic':
-      return x * x;
-    case 'linear':
-      return x;
-    case 'radical':
-      return Math.sqrt(Math.abs(x));
-    case 'rational':
-      return 1 / (1 + x * x);
-  }
-}
-
-/** Sample points for one function family across the viewport. */
-export function sampleGrowthFamily(
-  id: GrowthFamilyId,
-  bounds: ViewportBounds = FAMILIES_BOUNDS,
-  steps = 180,
-): Array<{ x: number; y: number }> {
-  const xs: number[] = [];
-  for (let i = 0; i <= steps; i++) {
-    xs.push(bounds.xMin + ((bounds.xMax - bounds.xMin) * i) / steps);
-  }
-  if (id === 'radical' && bounds.xMin <= 0 && bounds.xMax >= 0) {
-    xs.push(0);
-    xs.sort((a, b) => a - b);
-  }
-  return xs.map((x) => ({
-    x,
-    y: evaluateGrowthFamily(id, x),
-  }));
-}
-
-/** Rank all 5 families at xProbe from largest to smallest |y|. */
-export function evaluateGrowthRace(xProbe: number): GrowthProbeRow[] {
-  return GROWTH_FAMILIES.map((fam) => {
-    const y = evaluateGrowthFamily(fam.id, xProbe);
-    return {
-      id: fam.id,
-      label: fam.label,
-      y,
-      absY: Math.abs(y),
-    };
-  }).sort((a, b) => b.absY - a.absY);
+/** k(x − at)^power as TeX, for example −0.98(x + 1)^2. */
+export function powerTex(k: number, factors: Array<{ at: number; power: number }>): string {
+  const scale = trim(k) === '1' ? '' : trim(k) === '-1' ? '-' : trim(k);
+  return scale + factors.map(({ at, power }) => {
+    const base = Math.abs(at) < 1e-6 ? 'x' : `(x ${at > 0 ? '-' : '+'} ${trim(Math.abs(at))})`;
+    return power > 1 ? `${base}^${power}` : base;
+  }).join('');
 }

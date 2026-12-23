@@ -1,228 +1,136 @@
-import type { ViewportBounds } from '../shared/plot';
+import { formatNum } from '../shared/plot';
 
-export type InversePresetId = 'cubic' | 'quadratic' | 'sqrt';
+export type InversePresetId = 'cubic' | 'quadratic' | 'sine';
+
+export interface Point {
+  x: number;
+  y: number;
+}
 
 export interface InversePreset {
   id: InversePresetId;
   label: string;
-  formulaTex: string;
-  restrictedFormulaTex?: string;
-  inverseTex: string;
-  restrictedInverseTex?: string;
-  supportsRestriction: boolean;
+  f: (x: number) => number;
+  /** All real x with f(x) = b. Only those inside the window matter. */
+  solve: (b: number) => number[];
+  /** The window shows inputs from −aMax to aMax. */
+  aMax: number;
+  bMin: number;
+  bMax: number;
+  /** Intervals on which f only rises or only falls, principal piece first. */
+  pieces: [number, number][];
+  /** f(a) */
+  tex: string;
+  /** The inverse with every input kept, if there is one, written in the variable v. */
+  inverse?: (v: string) => string;
+  /** Pieces the student may keep, and the inverse each one gives. */
+  keeps: { label: string; piece: number; tex: string; inverse: (v: string) => string }[];
 }
+
+const H = Math.PI / 2;
+const SINE_MAX = (13 * Math.PI) / 12;
+const CUBIC_MAX = 1.5;
+const QUADRATIC_MAX = 2.1;
 
 export const INVERSE_PRESETS: InversePreset[] = [
   {
     id: 'cubic',
-    label: 'Cubic (1-to-1)',
-    formulaTex: String.raw`f(x) = \tfrac{1}{2}x^3 + \tfrac{1}{2}x`,
-    inverseTex: String.raw`f^{-1}(x) \text{ (always 1-to-1)}`,
-    supportsRestriction: false,
+    label: 'a³',
+    f: (x) => x ** 3,
+    solve: (b) => [Math.cbrt(b)],
+    aMax: CUBIC_MAX,
+    bMin: -(CUBIC_MAX ** 3),
+    bMax: CUBIC_MAX ** 3,
+    pieces: [[-CUBIC_MAX, CUBIC_MAX]],
+    tex: 'a^3',
+    inverse: (v) => `\\sqrt[3]{${v}}`,
+    keeps: [],
   },
   {
     id: 'quadratic',
-    label: 'Parabola x² − 1',
-    formulaTex: String.raw`f(x) = x^2 - 1`,
-    restrictedFormulaTex: String.raw`f(x) = x^2 - 1,\; x \ge 0`,
-    inverseTex: String.raw`y = \pm\sqrt{x + 1}\text{ (not a function)}`,
-    restrictedInverseTex: String.raw`f^{-1}(x) = \sqrt{x + 1},\; x \ge -1`,
-    supportsRestriction: true,
+    label: 'a² − 1',
+    f: (x) => x * x - 1,
+    solve: (b) => {
+      if (b < -1) return [];
+      const root = Math.sqrt(b + 1);
+      return root === 0 ? [0] : [root, -root];
+    },
+    aMax: QUADRATIC_MAX,
+    bMin: -1,
+    bMax: QUADRATIC_MAX ** 2 - 1,
+    pieces: [
+      [0, QUADRATIC_MAX],
+      [-QUADRATIC_MAX, 0],
+    ],
+    tex: 'a^2 - 1',
+    keeps: [
+      { label: 'a ≥ 0', piece: 0, tex: String.raw`a \ge 0`, inverse: (v) => `\\sqrt{${v} + 1}` },
+      { label: 'a ≤ 0', piece: 1, tex: String.raw`a \le 0`, inverse: (v) => `-\\sqrt{${v} + 1}` },
+    ],
   },
   {
-    id: 'sqrt',
-    label: 'Square Root √(x + 2)',
-    formulaTex: String.raw`f(x) = \sqrt{x + 2},\; x \ge -2`,
-    inverseTex: String.raw`f^{-1}(x) = x^2 - 2,\; x \ge 0`,
-    supportsRestriction: false,
+    id: 'sine',
+    label: 'sin a',
+    f: Math.sin,
+    solve: (b) => {
+      if (Math.abs(b) > 1) return [];
+      const s = Math.asin(b);
+      const near = Math.abs(b) === 1 ? [s] : [s, Math.PI - s];
+      return [0, -2 * Math.PI, 2 * Math.PI].flatMap((turn) => near.map((x) => x + turn));
+    },
+    aMax: SINE_MAX,
+    bMin: -1,
+    bMax: 1,
+    pieces: [
+      [-H, H],
+      [H, SINE_MAX],
+      [-SINE_MAX, -H],
+    ],
+    tex: String.raw`\sin a`,
+    keeps: [
+      {
+        label: '−π/2 ≤ a ≤ π/2',
+        piece: 0,
+        tex: String.raw`-\tfrac{\pi}{2} \le a \le \tfrac{\pi}{2}`,
+        inverse: (v) => `\\arcsin ${v}`,
+      },
+    ],
   },
 ];
 
-// Exact 1:1 aspect ratio for an 800x550 SVG covering [-4, 4] x [-3.2, 3.2],
-// ensuring y = x sits at a true 45° angle and reflection segments look perpendicular.
-export const INVERSE_VIEWPORT: ViewportBounds = {
-  xMin: (-3.2 * 800) / 550,
-  xMax: (3.2 * 800) / 550,
-  yMin: -3.2,
-  yMax: 3.2,
-};
-
-export function getInversePreset(id: InversePresetId): InversePreset {
-  return INVERSE_PRESETS.find((p) => p.id === id) ?? INVERSE_PRESETS[0];
+/** The kept inputs, in the window, whose output is b. `piece` null keeps every input. */
+export function inputsFor(preset: InversePreset, b: number, piece: number | null): number[] {
+  const [lo, hi] = piece === null ? [-preset.aMax, preset.aMax] : preset.pieces[piece];
+  return preset.solve(b).filter((x) => x >= lo - 1e-6 && x <= hi + 1e-6);
 }
 
 /**
- * Solves 0.5 * y^3 + 0.5 * y = x uniquely on ℝ via bisection + Newton-Raphson.
+ * Two decimals, or more where two would hide how far b is from a whole number. The graphs
+ * are flat at 0 and ±1, so different inputs there would otherwise print the same output.
  */
-function solveCubicInverse(x: number): number {
-  let lo = -20;
-  let hi = 20;
-  while (0.5 * lo * lo * lo + 0.5 * lo > x) lo *= 2;
-  while (0.5 * hi * hi * hi + 0.5 * hi < x) hi *= 2;
-
-  for (let i = 0; i < 40; i += 1) {
-    const mid = 0.5 * (lo + hi);
-    const val = 0.5 * mid * mid * mid + 0.5 * mid;
-    if (val < x) {
-      lo = mid;
-    } else {
-      hi = mid;
-    }
-  }
-  let y = 0.5 * (lo + hi);
-  for (let i = 0; i < 6; i += 1) {
-    const f = 0.5 * y * y * y + 0.5 * y - x;
-    const df = 1.5 * y * y + 0.5;
-    y -= f / df;
-  }
-  return y;
+export function formatOutput(b: number): string {
+  const gap = Math.abs(b - Math.round(b));
+  const digits = gap < 1e-9 ? 2 : Math.max(2, 1 - Math.floor(Math.log10(gap)));
+  return formatNum(b, digits).replace(/(\.\d\d\d*?)0+$/, '$1').replace('-', '−');
 }
 
-export function evaluateFunction(
-  preset: InversePresetId,
-  x: number,
-  restrictDomain = false,
-): number | null {
-  switch (preset) {
-    case 'cubic':
-      return 0.5 * x * x * x + 0.5 * x;
-    case 'quadratic':
-      if (restrictDomain && x < -1e-9) return null;
-      return x * x - 1;
-    case 'sqrt':
-      if (x < -2 - 1e-9) return null;
-      return Math.sqrt(Math.max(0, x + 2));
-  }
+export function nearest(values: number[], target: number): number {
+  return values.reduce((best, v) => (Math.abs(v - target) < Math.abs(best - target) ? v : best));
 }
 
 /**
- * Returns all y values on the reflected relation x = f(y) (equivalently all x where f(x) = val).
+ * Turns the sheet about the line y = x and views it from straight ahead. The part of a
+ * point along the line stays; the part across it shrinks by cos(π·turn).
+ * turn = 0 is the front, 0.5 is edge-on, and 1 sends (x, y) to (y, x).
  */
-export function evaluateInverseBranches(
-  preset: InversePresetId,
-  x: number,
-  restrictDomain = false,
-): number[] {
-  switch (preset) {
-    case 'cubic':
-      return [solveCubicInverse(x)];
-    case 'quadratic': {
-      if (x < -1 - 1e-9) return [];
-      const root = Math.sqrt(Math.max(0, x + 1));
-      if (root < 1e-9) return [0];
-      return restrictDomain ? [root] : [root, -root];
-    }
-    case 'sqrt': {
-      if (x < -1e-9) return [];
-      const safeX = Math.max(0, x);
-      return [safeX * safeX - 2];
-    }
-  }
+export function turnPoint({ x, y }: Point, turn: number): Point {
+  const along = (x + y) / 2;
+  const across = ((x - y) / 2) * Math.cos(Math.PI * turn);
+  return { x: along + across, y: along - across };
 }
 
-export function horizontalLineIntersections(
-  preset: InversePresetId,
-  yLine: number,
-  restrictDomain = false,
-): number[] {
-  return evaluateInverseBranches(preset, yLine, restrictDomain);
-}
-
-export function isInverseAFunction(preset: InversePresetId, restrictDomain: boolean): boolean {
-  return !(preset === 'quadratic' && !restrictDomain);
-}
-
-export function clampAnchorX(
-  preset: InversePresetId,
-  a: number,
-  restrictDomain: boolean,
-  minX = -3.4,
-  maxX = 3.4,
-): number {
-  let lo = minX;
-  if (preset === 'quadratic' && restrictDomain) {
-    lo = Math.max(lo, 0);
-  } else if (preset === 'sqrt') {
-    lo = Math.max(lo, -2);
-  }
-  return Math.min(maxX, Math.max(lo, a));
-}
-
-export function sampleFunctionPoints(
-  preset: InversePresetId,
-  xMin: number,
-  xMax: number,
-  restrictDomain: boolean,
-  steps = 220,
-): Array<{ x: number; y: number }> {
-  let start = xMin;
-  if (preset === 'quadratic' && restrictDomain) {
-    start = Math.max(start, 0);
-  } else if (preset === 'sqrt') {
-    start = Math.max(start, -2);
-  }
-  if (start > xMax) return [];
-
-  const count = Math.max(16, steps);
-  const pts: Array<{ x: number; y: number }> = [];
-  for (let i = 0; i <= count; i += 1) {
-    const x = start + ((xMax - start) * i) / count;
-    const y = evaluateFunction(preset, x, restrictDomain);
-    if (y !== null) {
-      pts.push({ x, y });
-    }
-  }
-  return pts;
-}
-
-/**
- * Samples the reflected curve(s) of f across y = x over [xMin, xMax].
- * Uses parameter t near square-root vertices so the vertical tangent at the vertex renders smoothly.
- */
-export function sampleReflectedBranches(
-  preset: InversePresetId,
-  xMin: number,
-  xMax: number,
-  restrictDomain: boolean,
-  steps = 220,
-): Array<Array<{ x: number; y: number }>> {
-  const count = Math.max(24, steps);
-
-  if (preset === 'cubic') {
-    const pts: Array<{ x: number; y: number }> = [];
-    for (let i = 0; i <= count; i += 1) {
-      const x = xMin + ((xMax - xMin) * i) / count;
-      pts.push({ x, y: solveCubicInverse(x) });
-    }
-    return [pts];
-  }
-
-  if (preset === 'quadratic') {
-    const maxR = Math.sqrt(Math.max(0, xMax + 1));
-    if (maxR <= 0) return [];
-    const upper: Array<{ x: number; y: number }> = [];
-    const lower: Array<{ x: number; y: number }> = [];
-
-    for (let i = 0; i <= count; i += 1) {
-      const y = (maxR * i) / count;
-      const x = y * y - 1;
-      if (x >= xMin - 0.05 && x <= xMax + 0.05) {
-        upper.push({ x, y });
-        if (!restrictDomain) {
-          lower.push({ x, y: y === 0 ? 0 : -y });
-        }
-      }
-    }
-    return restrictDomain ? [upper] : [upper, lower];
-  }
-
-  // preset === 'sqrt' -> inverse is x^2 - 2 on x >= 0
-  const start = Math.max(0, xMin);
-  if (start > xMax) return [];
-  const pts: Array<{ x: number; y: number }> = [];
-  for (let i = 0; i <= count; i += 1) {
-    const x = start + ((xMax - start) * i) / count;
-    pts.push({ x, y: x * x - 2 });
-  }
-  return [pts];
+/** How far a pointer movement carries a mark along one axis of the turned sheet. */
+export function moveAlongAxis(move: Point, axis: Point, turn: number): number {
+  const e = turnPoint(axis, turn);
+  return (move.x * e.x + move.y * e.y) / (e.x * e.x + e.y * e.y);
 }
