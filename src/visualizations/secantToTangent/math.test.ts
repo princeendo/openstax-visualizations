@@ -1,61 +1,57 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  computeViewport,
-  evaluateCurve,
-  sampleCurvePoints,
-  secantSlope,
-} from './math';
+import { CURVES, isRight, lensScale, secantSlope, slopeDigits, tangentSlope } from './math';
+
+const { square, sine, corner } = CURVES;
 
 describe('secantToTangent math', () => {
-  test('evaluates smooth curves and derivatives accurately', () => {
-    const cubic = evaluateCurve('cubic', 2);
-    expect(cubic.y).toBeCloseTo(0.4, 8);
-    expect(cubic.derivative).toBeCloseTo(2.0, 8);
-
-    const parabola = evaluateCurve('parabola', -1.5);
-    expect(parabola.y).toBeCloseTo(0.525, 8);
-    expect(parabola.derivative).toBeCloseTo(-1.5, 8);
-
-    const sine = evaluateCurve('sine', 0);
-    expect(sine.y).toBeCloseTo(0, 8);
-    expect(sine.derivative).toBeCloseTo(1.35, 8);
+  test('the slope on x² is 2a + h, with no value at h = 0', () => {
+    expect(secantSlope(square, 1, 1)).toBeCloseTo(3, 9);
+    expect(secantSlope(square, 1, -0.5)).toBeCloseTo(1.5, 9);
+    expect(secantSlope(square, 1, 0)).toBeNull();
   });
 
-  test('secant slope converges toward analytic derivative as h shrinks', () => {
-    const x0 = 1.2;
-    const exact = evaluateCurve('cubic', x0).derivative!;
-    const coarse = secantSlope('cubic', x0, 0.5)!;
-    const fine = secantSlope('cubic', x0, 1e-4)!;
-
-    expect(Math.abs(fine - exact)).toBeLessThan(Math.abs(coarse - exact));
-    expect(Math.abs(fine - exact)).toBeLessThan(1e-3);
-    expect(secantSlope('cubic', x0, 0)).toBeNull();
+  test('secant slopes close on the stated value from each side', () => {
+    for (const curve of [square, sine, corner]) {
+      for (const a of [-1, -0.3, 0, 0.7]) {
+        const [left, right] = curve.sides(a);
+        expect(secantSlope(curve, a, -1e-6)).toBeCloseTo(left, 4);
+        expect(secantSlope(curve, a, 1e-6)).toBeCloseTo(right, 4);
+      }
+    }
+    expect(tangentSlope(corner, 0)).toBeNull();
   });
 
-  test('corner curve is non-differentiable at x = 0 and smooth elsewhere', () => {
-    const atOrigin = evaluateCurve('corner', 0);
-    expect(atOrigin.y).toBe(0);
-    expect(atOrigin.leftSlope).toBe(-1);
-    expect(atOrigin.rightSlope).toBe(1);
-    expect(atOrigin.derivative).toBeNull();
-
-    expect(evaluateCurve('corner', -0.5).derivative).toBe(-1);
-    expect(evaluateCurve('corner', 0.5).derivative).toBe(1);
-    expect(secantSlope('corner', 0, -0.4)).toBeCloseTo(-1, 8);
-    expect(secantSlope('corner', 0, 0.4)).toBeCloseTo(1, 8);
+  test('answers: 0 and "none" are wrong on x² at 1, and 0 is wrong at the corner', () => {
+    expect(isRight(square, 1, 2)).toBe(true);
+    expect(isRight(square, 1, 0)).toBe(false);
+    expect(isRight(square, 1, 'none')).toBe(false);
+    expect(isRight(corner, 0, 0)).toBe(false);
+    expect(isRight(corner, 0, 'none')).toBe(true);
+    expect(isRight(corner, 0.5, 1)).toBe(true);
   });
 
-  test('sampleCurvePoints includes exact vertex at x = 0 across sign changes', () => {
-    const pts = sampleCurvePoints('corner', -2, 2, 31);
-    expect(pts.some((p) => p.x === 0 && p.y === 0)).toBe(true);
+  test('a printed slope never equals its limit, and the printed division is true', () => {
+    for (const curve of [square, sine]) {
+      for (let p = -10; p <= 10; p++) {
+        for (let i = -100; i <= 100; i++) {
+          if (i === 0) continue;
+          const [a, h] = [p / 10, i / 100];
+          const digits = slopeDigits(curve, a, h);
+          const slope = secantSlope(curve, a, h)!;
+          const rise = Number((slope * h).toFixed(digits + 2));
+          expect(Math.abs(rise / h - Number(slope.toFixed(digits)))).toBeLessThan(1.01 * 10 ** -digits);
+          if (Math.abs(h) <= 0.1) expect(slope.toFixed(digits)).not.toBe(tangentSlope(curve, a)!.toFixed(digits));
+        }
+      }
+    }
   });
 
-  test('computeViewport centers tightly around anchor point at high zoom', () => {
-    const low = computeViewport(2.2, 1.1, 1);
-    const high = computeViewport(2.2, 1.1, 25);
-
-    expect(low.xMax - low.xMin).toBeGreaterThan(high.xMax - high.xMin);
-    expect((high.xMin + high.xMax) / 2).toBeCloseTo(2.2, 5);
-    expect((high.yMin + high.yMax) / 2).toBeCloseTo(1.1, 5);
+  test('the full lens makes the run 1 and the rise the slope', () => {
+    const h = 0.2;
+    const scale = lensScale(h, 1);
+    expect(h * scale).toBeCloseTo(1, 9);
+    expect((square.f(1 + h) - 1) * scale).toBeCloseTo(secantSlope(square, 1, h)!, 9);
+    expect(lensScale(-0.2, 1)).toBeCloseTo(5, 9);
+    expect(lensScale(h, 0)).toBe(1);
   });
 });

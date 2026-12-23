@@ -1,204 +1,117 @@
-import { clamp, type ViewportBounds } from '../shared/plot';
+import type { ViewportBounds } from '../shared/plot';
 
-export type RiemannPresetId = 'parabola' | 'cubic' | 'sine' | 'semicircle';
-export type RiemannMethod = 'left' | 'right' | 'midpoint' | 'trapezoid';
+export type PresetId = 'rising' | 'turning' | 'crossing';
+export type Rule = 'left' | 'right' | 'midpoint' | 'trapezoid';
+export type Total = Rule | 'lower' | 'upper';
 
-export interface RiemannPresetMeta {
-  id: RiemannPresetId;
+/** A stretch where the curve goes one way. Its light pieces stack into one tower, with one side at `edge`. */
+export interface Part {
+  from: number;
+  to: number;
+  edge: number;
+}
+
+export interface Preset {
+  id: PresetId;
   label: string;
   formulaTex: string;
-  defaultA: number;
-  defaultB: number;
+  f: (x: number) => number;
+  area: number;
+  a: number;
+  b: number;
+  parts: Part[];
+  minN: number;
+  /** 2 keeps a divider on the turning point, so every slice goes one way. */
+  stepN: number;
+  bounds: ViewportBounds;
 }
 
-export interface RiemannPartition {
+export interface Slice {
   x0: number;
   x1: number;
-  sampleX: number;
-  y0: number;
-  y1: number;
-  sampleY: number;
-  area: number;
+  left: number;
+  right: number;
+  part: Part;
 }
 
-export interface RiemannSummary {
-  partitions: RiemannPartition[];
-  approximation: number;
-  exact: number;
-  error: number;
-  dx: number;
-}
+export const MAX_N = 64;
 
-export interface Point2D {
-  x: number;
-  y: number;
-}
+const valley = (x: number) => 0.35 * x * x + 0.5;
+const valleyTex = 'f(x) = 0.35x^2 + 0.5';
 
-export const RIEMANN_VIEWPORT: ViewportBounds = {
-  xMin: -3.6,
-  xMax: 3.6,
-  yMin: -2.5,
-  yMax: 3.8,
-};
-
-export const RIEMANN_PRESETS: RiemannPresetMeta[] = [
+export const PRESETS: Preset[] = [
   {
-    id: 'parabola',
-    label: 'Parabola',
-    formulaTex: String.raw`f(x) = 0.35x^2 + 0.5`,
-    defaultA: 0,
-    defaultB: 2.5,
+    id: 'rising', label: 'Rising', formulaTex: valleyTex, f: valley,
+    area: (0.35 * 2.5 ** 3) / 3 + 1.25, a: 0, b: 2.5,
+    parts: [{ from: 0, to: 2.5, edge: 2.9 }],
+    minN: 2, stepN: 1, bounds: { xMin: -0.5, xMax: 4.7, yMin: -0.45, yMax: 3.15 },
   },
   {
-    id: 'cubic',
-    label: 'Cubic (Signed)',
-    formulaTex: String.raw`f(x) = 0.25x^3 - 1.1x + 0.3`,
-    defaultA: -2.3,
-    defaultB: 2.3,
+    id: 'turning', label: 'Down, then up', formulaTex: valleyTex, f: valley,
+    area: (0.7 * 2 ** 3) / 3 + 2, a: -2, b: 2,
+    parts: [{ from: -2, to: 0, edge: -2.3 }, { from: 0, to: 2, edge: 2.3 }],
+    minN: 4, stepN: 2, bounds: { xMin: -3.8, xMax: 3.8, yMin: -0.6, yMax: 2.6 },
   },
   {
-    id: 'sine',
-    label: 'Sine Wave',
-    formulaTex: String.raw`f(x) = 1.6\sin(x) + 0.4`,
-    defaultA: -2.8,
-    defaultB: 2.2,
-  },
-  {
-    id: 'semicircle',
-    label: 'Semicircle',
-    formulaTex: String.raw`f(x) = \sqrt{9 - x^2}`,
-    defaultA: -3,
-    defaultB: 3,
+    id: 'crossing', label: 'Falling below zero', formulaTex: 'f(x) = 2 - 0.35x^2', f: (x) => 2 - 0.35 * x * x,
+    area: 6 - (0.35 * 3 ** 3) / 3, a: 0, b: 3,
+    parts: [{ from: 0, to: 3, edge: -0.3 }],
+    minN: 4, stepN: 1, bounds: { xMin: -2, xMax: 3.6, yMin: -1.7, yMax: 2.45 },
   },
 ];
 
-export const RIEMANN_METHODS: Array<{ id: RiemannMethod; label: string }> = [
-  { id: 'left', label: 'Left' },
-  { id: 'right', label: 'Right' },
-  { id: 'midpoint', label: 'Midpoint' },
-  { id: 'trapezoid', label: 'Trapezoid' },
-];
-
-export function getRiemannPreset(id: RiemannPresetId): RiemannPresetMeta {
-  return RIEMANN_PRESETS.find((p) => p.id === id) ?? RIEMANN_PRESETS[0];
-}
-
-/**
- * Evaluates f(x) for the chosen preset.
- */
-export function evaluateRiemannFunction(preset: RiemannPresetId, x: number): number {
-  switch (preset) {
-    case 'parabola':
-      return 0.35 * x * x + 0.5;
-    case 'cubic':
-      return 0.25 * x * x * x - 1.1 * x + 0.3;
-    case 'sine':
-      return 1.6 * Math.sin(x) + 0.4;
-    case 'semicircle':
-      return Math.sqrt(Math.max(0, 9 - x * x));
-  }
-}
-
-/**
- * Evaluates an exact antiderivative F(x) so ∫_a^b f(x) dx = F(b) - F(a).
- */
-export function evaluateAntiderivative(preset: RiemannPresetId, x: number): number {
-  switch (preset) {
-    case 'parabola':
-      return (0.35 / 3) * x * x * x + 0.5 * x;
-    case 'cubic':
-      return (0.25 / 4) * Math.pow(x, 4) - 0.55 * x * x + 0.3 * x;
-    case 'sine':
-      return -1.6 * Math.cos(x) + 0.4 * x;
-    case 'semicircle': {
-      const clamped = clamp(x, -3, 3);
-      return 0.5 * (clamped * Math.sqrt(Math.max(0, 9 - clamped * clamped)) + 9 * Math.asin(clamped / 3));
-    }
-  }
-}
-
-/**
- * Computes exact signed definite integral ∫_a^b f(x) dx.
- */
-export function exactIntegral(preset: RiemannPresetId, a: number, b: number): number {
-  return evaluateAntiderivative(preset, b) - evaluateAntiderivative(preset, a);
-}
-
-/**
- * Computes Riemann partitions, approximation, exact integral, and absolute error.
- */
-export function computeRiemannSum(
-  preset: RiemannPresetId,
-  a: number,
-  b: number,
-  n: number,
-  method: RiemannMethod,
-): RiemannSummary {
-  const safeN = Math.max(1, Math.round(n));
-  const dx = (b - a) / safeN;
-  const partitions: RiemannPartition[] = [];
-  let approximation = 0;
-
-  for (let i = 0; i < safeN; i += 1) {
+export function slices({ f, a, b, parts }: Preset, n: number): Slice[] {
+  const dx = (b - a) / n;
+  return Array.from({ length: n }, (_, i) => {
     const x0 = a + i * dx;
-    const x1 = a + (i + 1) * dx;
-    const y0 = evaluateRiemannFunction(preset, x0);
-    const y1 = evaluateRiemannFunction(preset, x1);
-
-    let sampleX = x0;
-    let sampleY = y0;
-    let area = 0;
-
-    switch (method) {
-      case 'left':
-        sampleX = x0;
-        sampleY = y0;
-        area = y0 * dx;
-        break;
-      case 'right':
-        sampleX = x1;
-        sampleY = y1;
-        area = y1 * dx;
-        break;
-      case 'midpoint':
-        sampleX = 0.5 * (x0 + x1);
-        sampleY = evaluateRiemannFunction(preset, sampleX);
-        area = sampleY * dx;
-        break;
-      case 'trapezoid':
-        sampleX = 0.5 * (x0 + x1);
-        sampleY = 0.5 * (y0 + y1);
-        area = sampleY * dx;
-        break;
-    }
-
-    approximation += area;
-    partitions.push({ x0, x1, sampleX, y0, y1, sampleY, area });
-  }
-
-  const exact = exactIntegral(preset, a, b);
-  return {
-    partitions,
-    approximation,
-    exact,
-    error: Math.abs(approximation - exact),
-    dx,
-  };
+    const middle = x0 + dx / 2;
+    return { x0, x1: x0 + dx, left: f(x0), right: f(x0 + dx), part: parts.find((p) => middle < p.to)! };
+  });
 }
 
-/**
- * Samples points along f(x) across [xMin, xMax].
- */
-export function sampleRiemannCurve(
-  preset: RiemannPresetId,
-  xMin: number,
-  xMax: number,
-  steps = 220,
-): Point2D[] {
-  const pts: Point2D[] = [];
-  for (let i = 0; i <= steps; i += 1) {
-    const x = xMin + (i / steps) * (xMax - xMin);
-    pts.push({ x, y: evaluateRiemannFunction(preset, x) });
+/** Height of one slice's rectangle. A trapezoid counts at its mean height. */
+export function heightOf(preset: Preset, slice: Slice, total: Total): number {
+  const { left, right, x0, x1 } = slice;
+  switch (total) {
+    case 'left': return left;
+    case 'right': return right;
+    case 'midpoint': return preset.f((x0 + x1) / 2);
+    case 'trapezoid': return (left + right) / 2;
+    case 'lower': return Math.min(left, right);
+    case 'upper': return Math.max(left, right);
   }
-  return pts;
+}
+
+export function sum(preset: Preset, n: number, total: Total): number {
+  const dx = (preset.b - preset.a) / n;
+  return slices(preset, n).reduce((acc, slice) => acc + heightOf(preset, slice, total) * dx, 0);
+}
+
+/** The part of a slice that both rectangles cover, as a signed height from the axis. */
+export function sharedHeight({ left, right }: Slice): number {
+  if (left * right <= 0) return 0;
+  return left > 0 ? Math.min(left, right) : Math.max(left, right);
+}
+
+/** The lower total split by sign: `above` − `below`. `belowShared` is the part of `below` that both rectangles cover. */
+export function signedParts(preset: Preset, n: number) {
+  const dx = (preset.b - preset.a) / n;
+  const parts = { above: 0, below: 0, belowShared: 0 };
+  for (const slice of slices(preset, n)) {
+    const low = heightOf(preset, slice, 'lower');
+    parts.above += Math.max(low, 0) * dx;
+    parts.below += Math.max(-low, 0) * dx;
+    parts.belowShared += Math.max(-sharedHeight(slice), 0) * dx;
+  }
+  return parts;
+}
+
+export function towerHeight({ f }: Preset, { from, to }: Part): number {
+  return Math.abs(f(to) - f(from));
+}
+
+/** The slice count whose first divider is nearest to x. */
+export function sliceCountAt({ a, b, minN, stepN }: Preset, x: number): number {
+  const n = (b - a) / Math.max(x - a, 1e-6);
+  return Math.min(MAX_N, Math.max(minN, Math.round(n / stepN) * stepN));
 }

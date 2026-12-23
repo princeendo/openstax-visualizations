@@ -46,37 +46,37 @@ export const VISUALIZATION_REGISTRY: Record<string, VisualizationMeta> = {
   },
   'secant-to-tangent': {
     id: 'secant-to-tangent',
-    title: 'Secant → Tangent & Local Linearity',
+    title: 'Secant to Tangent: Slope as a Height',
     subtitle:
-      'Drag Q toward P to turn an average rate of change into an instantaneous slope, then zoom in to see smooth curves flatten into lines.',
+      'Slide Q toward P until the triangle between them disappears. A wall one unit from P turns its slope into a height, so you can see where that height is heading.',
     component: lazy(() => import('./secantToTangent/SecantToTangentViz')),
   },
   'limit-explorer': {
     id: 'limit-explorer',
-    title: 'Two-Sided Approach & Discontinuity Lab',
+    title: 'Shrink the Window, Close the Shadow',
     subtitle:
-      'Approach x = a from left and right simultaneously—and move the dot f(a) to see why the limit does not care where the dot sits.',
+      'Narrow a window around x = 1 and watch the shadow of the graph on the y-axis. A limit is the one height that both sides close on.',
     component: lazy(() => import('./limit-explorer')),
   },
   'squeeze-theorem': {
     id: 'squeeze-theorem',
-    title: 'Squeeze Theorem Envelope',
+    title: 'Limit Laws and the Squeeze Theorem',
     subtitle:
-      'Zoom in as x → 0 on x² sin(1/x) pinched between −x² and +x², and compare with an unsqueezed wave.',
+      'Multiply two factors and see where the product goes as x → 0, even when one factor never settles.',
     component: lazy(() => import('./squeeze-theorem')),
   },
   'continuity-ivt': {
     id: 'continuity-ivt',
-    title: 'Continuity & Intermediate Value Theorem',
+    title: 'Continuity and the Shadow of a Graph',
     subtitle:
-      'Drag target height L between f(a) and f(b) to hunt for c—then break continuity to watch c vanish.',
+      'Four graphs share the same two ends. Compare the shadows they cast on the y-axis, and find the heights that a graph skips.',
     component: lazy(() => import('./continuity-ivt')),
   },
   'epsilon-delta-game': {
     id: 'epsilon-delta-game',
-    title: 'The ε–δ Corridor Challenge',
+    title: 'They Name ε, You Answer with δ',
     subtitle:
-      'Shrink the horizontal ε target band around L and tighten δ around a until every point in the δ-window stays inside the ε-corridor.',
+      'Another player sets a band around L. Choose a window around a so that every output lands in the band, then see how the curve gives you δ.',
     component: lazy(() => import('./epsilon-delta-game')),
   },
   'derivative-grapher': {
@@ -137,9 +137,8 @@ export const VISUALIZATION_REGISTRY: Record<string, VisualizationMeta> = {
   },
   'riemann-sums': {
     id: 'riemann-sums',
-    title: 'Riemann Sums & Signed Area',
-    subtitle:
-      'Drag integration bounds a and b, switch Left/Right/Midpoint/Trapezoid rules, and watch chunky bars converge to the true integral.',
+    title: 'Riemann Sums: Where Does the Error Go?',
+    subtitle: 'Trap an area between two sets of rectangles, then slide everything they disagree on into one stack.',
     component: lazy(() => import('./riemann-sums')),
   },
   'related-rates': {

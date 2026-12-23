@@ -1,55 +1,59 @@
 import { describe, expect, test } from 'bun:test';
-import { computeRiemannSum, evaluateRiemannFunction, exactIntegral } from './math';
+import { PRESETS, sharedHeight, signedParts, sliceCountAt, slices, sum, towerHeight } from './math';
+
+const [rising, turning, crossing] = PRESETS;
 
 describe('riemann-sums math', () => {
-  test('semicircle exact integral on [-3, 3] equals 9π/2', () => {
-    const area = exactIntegral('semicircle', -3, 3);
-    expect(area).toBeCloseTo((9 * Math.PI) / 2, 10);
-
-    // Extending bounds beyond [-3, 3] adds zero area
-    expect(exactIntegral('semicircle', -3.5, 3.5)).toBeCloseTo((9 * Math.PI) / 2, 10);
+  test('the light pieces fill towers of width Δx and fixed height, on every curve', () => {
+    for (const preset of PRESETS) {
+      const height = preset.parts.reduce((acc, part) => acc + towerHeight(preset, part), 0);
+      for (const n of [4, 10, 64]) {
+        const gap = sum(preset, n, 'upper') - sum(preset, n, 'lower');
+        expect(gap).toBeCloseTo((height * (preset.b - preset.a)) / n, 10);
+      }
+    }
   });
 
-  test('left underestimates and right overestimates on increasing parabola [0, 2.5]', () => {
-    const left = computeRiemannSum('parabola', 0, 2.5, 8, 'left');
-    const right = computeRiemannSum('parabola', 0, 2.5, 8, 'right');
-    const trap = computeRiemannSum('parabola', 0, 2.5, 8, 'trapezoid');
-    const mid = computeRiemannSum('parabola', 0, 2.5, 8, 'midpoint');
-
-    expect(left.approximation).toBeLessThan(left.exact);
-    expect(right.approximation).toBeGreaterThan(right.exact);
-    expect(trap.approximation).toBeCloseTo(0.5 * (left.approximation + right.approximation), 10);
-    // Midpoint outperforms Left and Right on convex quadratic
-    expect(mid.error).toBeLessThan(left.error);
-    expect(mid.error).toBeLessThan(right.error);
+  test('the area is between the lower and upper totals, and they close in on it', () => {
+    for (const preset of PRESETS) {
+      expect(sum(preset, 8, 'lower')).toBeLessThan(preset.area);
+      expect(sum(preset, 8, 'upper')).toBeGreaterThan(preset.area);
+      expect(sum(preset, 2000, 'midpoint')).toBeCloseTo(preset.area, 5);
+    }
   });
 
-  test('error shrinks cleanly as subintervals n increases', () => {
-    const coarse = computeRiemannSum('sine', -2.5, 2.1, 6, 'left');
-    const fine = computeRiemannSum('sine', -2.5, 2.1, 60, 'left');
-    expect(fine.error).toBeLessThan(coarse.error * 0.2);
+  test('left and right swap roles when the curve falls', () => {
+    expect(sum(rising, 6, 'left')).toBeCloseTo(sum(rising, 6, 'lower'), 10);
+    expect(sum(crossing, 6, 'left')).toBeCloseTo(sum(crossing, 6, 'upper'), 10);
   });
 
-  test('signed area produces negative partitions below the x-axis', () => {
-    const summary = computeRiemannSum('cubic', -2.2, 2.2, 12, 'midpoint');
-    const hasNegative = summary.partitions.some((p) => p.area < 0);
-    const hasPositive = summary.partitions.some((p) => p.area > 0);
-    expect(hasNegative).toBe(true);
-    expect(hasPositive).toBe(true);
-    // Odd terms 0.25x^3 - 1.1x cancel on [-2.2, 2.2], leaving integral of 0.3
-    expect(summary.exact).toBeCloseTo(0.3 * 4.4, 10);
+  test('left and right agree on the turning curve and are both wrong', () => {
+    expect(sum(turning, 4, 'left')).toBeCloseTo(4.1, 10);
+    expect(sum(turning, 4, 'right')).toBeCloseTo(4.1, 10);
+    expect(turning.area).toBeCloseTo(3.8667, 4);
   });
 
-  test('equal bounds produce zero integral and zero partitions area', () => {
-    const summary = computeRiemannSum('parabola', 1.2, 1.2, 10, 'midpoint');
-    expect(summary.exact).toBeCloseTo(0, 10);
-    expect(summary.approximation).toBeCloseTo(0, 10);
-    expect(summary.error).toBeCloseTo(0, 10);
+  test('the slice that crosses the axis has no shared part', () => {
+    const shared = slices(crossing, 4).map(sharedHeight);
+    expect(shared[0]).toBeGreaterThan(0);
+    expect(shared[3]).toBe(0);
+    expect(sharedHeight(slices(crossing, 8)[7])).toBeLessThan(0);
   });
 
-  test('semicircle evaluates to 0 outside [-3, 3]', () => {
-    expect(evaluateRiemannFunction('semicircle', -3.4)).toBe(0);
-    expect(evaluateRiemannFunction('semicircle', 3.4)).toBe(0);
-    expect(evaluateRiemannFunction('semicircle', 0)).toBe(3);
+  test('the signed parts of the lower total subtract to give it', () => {
+    const four = signedParts(crossing, 4);
+    expect(four.above).toBeCloseTo(2.4328, 4);
+    expect(four.below).toBeCloseTo(0.8625, 4);
+    expect(four.belowShared).toBe(0);
+    const eight = signedParts(crossing, 8);
+    expect(eight.above - eight.below).toBeCloseTo(sum(crossing, 8, 'lower'), 10);
+    expect(eight.belowShared).toBeGreaterThan(0);
+  });
+
+  test('the divider picks a slice count and keeps the turning point on a divider', () => {
+    expect(sliceCountAt(rising, 0.625)).toBe(4);
+    expect(sliceCountAt(rising, 9)).toBe(2);
+    expect(sliceCountAt(rising, -1)).toBe(64);
+    expect(sliceCountAt(turning, -2 + 4 / 7) % 2).toBe(0);
   });
 });

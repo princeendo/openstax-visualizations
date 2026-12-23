@@ -1,53 +1,65 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  CORRIDOR_A,
-  CORRIDOR_L,
-  evaluateCorridorFunction,
-  findMaxValidDelta,
-  validateDeltaCorridor,
-} from './math';
+import { A, CURVES, DELTA, EPSILON, escapingInput, L_START, largestDelta, reach, SIDES, wins } from './math';
+
+const [line, quadratic, jump] = CURVES;
 
 describe('epsilon-delta-game math', () => {
-  test('all smooth presets satisfy f(1.5) = 2.0', () => {
-    expect(evaluateCorridorFunction('linear', CORRIDOR_A)).toBeCloseTo(CORRIDOR_L, 8);
-    expect(evaluateCorridorFunction('curved', CORRIDOR_A)).toBeCloseTo(CORRIDOR_L, 8);
-    expect(evaluateCorridorFunction('steep', CORRIDOR_A)).toBeCloseTo(CORRIDOR_L, 8);
+  test('wins agrees with the definition at sampled inputs', () => {
+    for (const curve of CURVES) {
+      for (const L of curve === jump ? [1.4, 1.75, L_START, 2.6] : [L_START]) {
+        for (let epsilon = EPSILON.min; epsilon <= EPSILON.max; epsilon += 0.0137) {
+          for (let delta = DELTA.min; delta <= DELTA.max; delta += 0.0213) {
+            const holds = SIDES.every((side) =>
+              Array.from({ length: 200 }, (_, i) => A + (side * delta * (i + 0.999)) / 200).every(
+                (x) => Math.abs(curve.f(x, side) - L) < epsilon,
+              ),
+            );
+            const best = largestDelta(curve, L, epsilon);
+            // Sampling cannot settle a δ that is within one sample of the threshold.
+            if (best !== null && Math.abs(best - delta) < 1e-4) continue;
+            expect(wins(curve, L, epsilon, delta)).toBe(holds);
+          }
+        }
+      }
+    }
   });
 
-  test('linear preset enforces exact delta = epsilon / 1.6 threshold', () => {
-    const maxDelta = findMaxValidDelta('linear', 0.64);
-    expect(maxDelta).toBeCloseTo(0.4, 6);
-
-    expect(validateDeltaCorridor('linear', 0.64, 0.39).isValid).toBe(true);
-    expect(validateDeltaCorridor('linear', 0.64, 0.4).isValid).toBe(true);
-    expect(validateDeltaCorridor('linear', 0.64, 0.43).isValid).toBe(false);
+  test('halving ε on the line halves the largest δ, and that δ itself wins', () => {
+    expect(largestDelta(line, 2, 0.64)).toBeCloseTo(0.4, 9);
+    expect(largestDelta(line, 2, 0.32)).toBeCloseTo(0.2, 9);
+    expect(wins(line, 2, 0.64, 0.4)).toBe(true);
+    expect(wins(line, 2, 0.32, 0.4)).toBe(false);
   });
 
-  test('quadratic preset shows asymmetric tightness (right escapes before left)', () => {
-    // At epsilon = 0.50, right margin is ~0.335 while left margin is ~0.415
-    const check = validateDeltaCorridor('curved', 0.5, 0.37);
-    expect(check.isValid).toBe(false);
-    expect(check.leftEscapes).toBe(false);
-    expect(check.rightEscapes).toBe(true);
-    expect(check.escapingSegments.length).toBeGreaterThan(0);
-
-    const maxDelta = findMaxValidDelta('curved', 0.5);
-    expect(maxDelta).not.toBeNull();
-    expect(validateDeltaCorridor('curved', 0.5, maxDelta! * 0.96).isValid).toBe(true);
+  test('the bending curve allows less room on its steeper side', () => {
+    expect(reach(quadratic, 2, 0.5, -1)).toBeCloseTo(0.433, 3);
+    expect(reach(quadratic, 2, 0.5, 1)).toBeCloseTo(0.333, 3);
   });
 
-  test('jump preset has no valid delta when epsilon <= 0.60', () => {
-    expect(findMaxValidDelta('jump', 0.35)).toBeNull();
-    expect(findMaxValidDelta('jump', 0.6)).toBeNull();
+  test('no L rescues the jump at ε = 0.6, but ε = 0.8 has an answer at L = 2', () => {
+    for (let L = 1.4; L <= 2.6; L += 0.05) expect(largestDelta(jump, L, 0.6)).toBeNull();
+    expect(largestDelta(jump, 2, 0.8)).toBeCloseTo(0.4, 9);
+  });
 
-    const failSmall = validateDeltaCorridor('jump', 0.35, 0.04);
-    expect(failSmall.isValid).toBe(false);
-    expect(failSmall.leftEscapes).toBe(true);
-    expect(failSmall.rightEscapes).toBe(true);
-
-    // For epsilon > 0.60, a tiny delta can fit inside the oversized band
-    const maxBig = findMaxValidDelta('jump', 0.8);
-    expect(maxBig).toBeCloseTo(0.4, 5);
-    expect(validateDeltaCorridor('jump', 0.8, 0.35).isValid).toBe(true);
+  test('the printed escaping input is in the window and its output is outside the band', () => {
+    expect(escapingInput(line, 2, 0.64, 0.41, 1)).toEqual({ x: 1.905, y: 2.648 });
+    expect(escapingInput(quadratic, 2, 0.5, 0.34, 1)).toEqual({ x: 1.837, y: 2.506 });
+    for (const curve of CURVES) {
+      for (const L of curve === jump ? [1.4, 1.75, L_START, 2.6] : [L_START]) {
+        for (let start = 16; start <= 180; start++) {
+          for (let epsilon = start / 200; epsilon >= EPSILON.min; epsilon /= 2) {
+            for (let step = 1; step <= 100; step++) {
+              const delta = step / 100;
+              for (const side of SIDES) {
+                if (delta <= reach(curve, L, epsilon, side) + 1e-9) continue;
+                const { x, y } = escapingInput(curve, L, epsilon, delta, side);
+                const ok = side * (x - A) > 0 && side * (x - A) < delta - 1e-10 && Math.abs(y - L) > epsilon + 1e-10;
+                if (!ok || String(x).length > 9) throw new Error(`${curve.id} L=${L} ε=${epsilon} δ=${delta}: f(${x}) = ${y}`);
+              }
+            }
+          }
+        }
+      }
+    }
   });
 });

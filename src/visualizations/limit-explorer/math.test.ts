@@ -1,64 +1,56 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  ANCHOR_X,
-  evaluateLimitFunction,
-  getLimitSummary,
-  sampleLimitBranches,
-} from './math';
+import { CASES, MAX_REACH, MIN_REACH, edge, roundReach, shadow, twoSidedLimit, type Side } from './math';
+
+const SIDES: Side[] = [0, 1];
 
 describe('limit-explorer math', () => {
-  test('removable hole evaluates x + 1 off-anchor and dotY at x = 1', () => {
-    expect(evaluateLimitFunction('hole', 0.99, 3.5)).toBeCloseTo(1.99, 8);
-    expect(evaluateLimitFunction('hole', 1.01, 3.5)).toBeCloseTo(2.01, 8);
-    expect(evaluateLimitFunction('hole', ANCHOR_X, 3.5)).toBe(3.5);
-
-    const summaryAway = getLimitSummary('hole', 3.5);
-    expect(summaryAway.limitExists).toBe(true);
-    expect(summaryAway.limitValue).toBe(2);
-    expect(summaryAway.isContinuousAtAnchor).toBe(false);
-
-    const summaryPlugged = getLimitSummary('hole', 2);
-    expect(summaryPlugged.isContinuousAtAnchor).toBe(true);
+  test('every sampled output in the window lies in its shadow', () => {
+    for (const item of CASES)
+      for (const side of SIDES)
+        for (const reach of [MAX_REACH, 0.3, MIN_REACH]) {
+          const [lo, hi] = shadow(item, side, reach);
+          for (let i = 1; i <= 500; i += 1) {
+            const y = item.f(edge(side, (reach * i) / 500));
+            expect(y).toBeGreaterThanOrEqual(lo - 1e-9);
+            expect(y).toBeLessThanOrEqual(hi + 1e-9);
+          }
+        }
   });
 
-  test('jump discontinuity has distinct one-sided limits and no two-sided limit', () => {
-    expect(evaluateLimitFunction('jump', 0.999, 2.0)).toBeCloseTo(0.8 * 0.999 + 0.5, 6);
-    expect(evaluateLimitFunction('jump', 1.001, 2.0)).toBeCloseTo(0.4 * 1.001 + 2.4, 6);
-    expect(evaluateLimitFunction('jump', ANCHOR_X, 4.0)).toBe(4.0);
-
-    const summary = getLimitSummary('jump', 2.0);
-    expect(summary.leftLimit).toBeCloseTo(1.3, 6);
-    expect(summary.rightLimit).toBeCloseTo(2.8, 6);
-    expect(summary.limitExists).toBe(false);
-    expect(summary.limitValue).toBeNull();
-    expect(summary.openCircles).toEqual([1.3, 2.8]);
+  test('finite one-sided limits are what the narrow window closes on', () => {
+    for (const item of CASES.slice(0, 2))
+      for (const side of SIDES) {
+        const [lo, hi] = shadow(item, side, MIN_REACH);
+        expect(hi - lo).toBeLessThan(MIN_REACH * 1.01);
+        expect(item.f(edge(side, 1e-6))).toBeCloseTo(item.limits![side], 4);
+      }
   });
 
-  test('vertical asymptote diverges negatively on left and positively on right', () => {
-    expect(evaluateLimitFunction('asymptote', ANCHOR_X)).toBeNull();
-    expect(evaluateLimitFunction('asymptote', 0.99)!).toBeLessThan(-50);
-    expect(evaluateLimitFunction('asymptote', 1.01)!).toBeGreaterThan(50);
-
-    const summary = getLimitSummary('asymptote', 2);
-    expect(summary.leftLimit).toBe('-inf');
-    expect(summary.rightLimit).toBe('+inf');
-    expect(summary.limitExists).toBe(false);
+  test('the wave reaches both ends of its shadow however narrow the window', () => {
+    const wave = CASES[3];
+    for (const side of SIDES)
+      for (const peak of [1, -1]) {
+        const u = (side ? 1 : -1) * (400.5 * Math.PI);
+        const near = [0, Math.PI].map((d) => wave.f(1 + 1 / (u + (side ? d : -d))));
+        expect(near.some((y) => Math.abs(y - peak) < 1e-6)).toBe(true);
+      }
   });
 
-  test('continuous comparison preset matches value and limit at x = 1', () => {
-    expect(evaluateLimitFunction('oscillate', ANCHOR_X, 99)).toBeCloseTo(2, 8);
-    const summary = getLimitSummary('oscillate', 99);
-    expect(summary.limitExists).toBe(true);
-    expect(summary.limitValue).toBe(2);
-    expect(summary.isContinuousAtAnchor).toBe(true);
-    expect(summary.hasDraggableDot).toBe(false);
+  test('the shown edge and output are a true pair', () => {
+    for (const item of CASES)
+      for (const side of SIDES)
+        for (const raw of [0.0512, 0.0687, 0.2049, 0.7951]) {
+          const x = edge(side, roundReach(raw));
+          expect(item.f(Number(x.toFixed(2)))).toBeCloseTo(item.f(x), 8);
+        }
   });
 
-  test('branch sampling keeps left and right sides strictly separated across x = 1', () => {
-    const { leftPoints, rightPoints } = sampleLimitBranches('asymptote');
-    expect(leftPoints.length).toBeGreaterThan(20);
-    expect(rightPoints.length).toBeGreaterThan(20);
-    expect(leftPoints.every((p) => p.x < ANCHOR_X && Number.isFinite(p.y))).toBe(true);
-    expect(rightPoints.every((p) => p.x > ANCHOR_X && Number.isFinite(p.y))).toBe(true);
+  test('the narrowest window pushes both runaway shadows past every height in the frame', () => {
+    expect(shadow(CASES[2], 0, MIN_REACH)[1]).toBeCloseTo(-11, 8);
+    expect(shadow(CASES[2], 1, MIN_REACH)[0]).toBeCloseTo(13, 8);
+  });
+
+  test('only the hole has a two-sided limit', () => {
+    expect(CASES.map(twoSidedLimit)).toEqual([2, null, null, null]);
   });
 });

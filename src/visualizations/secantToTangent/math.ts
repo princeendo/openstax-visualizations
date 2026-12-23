@@ -1,153 +1,44 @@
-export type CurvePresetId = 'cubic' | 'parabola' | 'sine' | 'corner';
+export type CurveId = 'square' | 'sine' | 'corner';
 
-export interface CurvePreset {
-  id: CurvePresetId;
+export interface Curve {
+  id: CurveId;
   label: string;
-  formulaTex: string;
-  note: string;
+  f: (x: number) => number;
+  /** What the slope graph closes on from the left and from the right of h = 0. */
+  sides: (a: number) => [number, number];
 }
 
-export interface CurveEvaluation {
-  y: number;
-  leftSlope: number;
-  rightSlope: number;
-  derivative: number | null;
+export const CURVES: Record<CurveId, Curve> = {
+  square: { id: 'square', label: 'x²', f: (x) => x * x, sides: (a) => [2 * a, 2 * a] },
+  sine: { id: 'sine', label: 'sin x', f: Math.sin, sides: (a) => [Math.cos(a), Math.cos(a)] },
+  corner: { id: 'corner', label: '|x|', f: Math.abs, sides: (a) => (a === 0 ? [-1, 1] : [Math.sign(a), Math.sign(a)]) },
+};
+
+/** Rise ÷ run from P = (a, f(a)) to Q = (a + h, f(a + h)). There is no slope at h = 0. */
+export function secantSlope({ f }: Curve, a: number, h: number): number | null {
+  return h === 0 ? null : (f(a + h) - f(a)) / h;
 }
 
-export interface ViewportBounds {
-  xMin: number;
-  xMax: number;
-  yMin: number;
-  yMax: number;
+/** The slope of the tangent at a, or null when the two sides disagree. */
+export function tangentSlope(curve: Curve, a: number): number | null {
+  const [left, right] = curve.sides(a);
+  return left === right ? left : null;
 }
 
-export const CURVE_PRESETS: CurvePreset[] = [
-  {
-    id: 'cubic',
-    label: 'Cubic Wave',
-    formulaTex: String.raw`f(x) = \tfrac{1}{4}x^3 - x + 0.4`,
-    note: 'Smooth curve with peaks, a valley, and an inflection point.',
-  },
-  {
-    id: 'parabola',
-    label: 'Parabola',
-    formulaTex: String.raw`f(x) = \tfrac{1}{2}x^2 - 0.6`,
-    note: 'Slope increases steadily at f\'(x) = x.',
-  },
-  {
-    id: 'sine',
-    label: 'Sine Wave',
-    formulaTex: String.raw`f(x) = 1.35\sin(x)`,
-    note: 'Smooth oscillation—zoom in anywhere to watch the wave turn linear.',
-  },
-  {
-    id: 'corner',
-    label: 'Sharp Corner |x|',
-    formulaTex: String.raw`f(x) = |x|`,
-    note: 'Continuous everywhere, yet zooming in at x = 0 never flattens the corner.',
-  },
-];
-
-const CORNER_EPSILON = 1e-6;
-const H_ZERO_EPSILON = 1e-7;
-const BASE_HALF_WIDTH = 3.4;
-const BASE_HALF_HEIGHT = 2.3375; // Matches 800x550 SVG aspect ratio
-const BASE_CENTER_Y = 0.25;
-
-export function getCurvePreset(id: CurvePresetId): CurvePreset {
-  return CURVE_PRESETS.find((p) => p.id === id) ?? CURVE_PRESETS[0];
+/** An answer is a slope, or 'none' for "no single slope". */
+export function isRight(curve: Curve, a: number, answer: number | 'none'): boolean {
+  const slope = tangentSlope(curve, a);
+  if (slope === null || answer === 'none') return slope === null && answer === 'none';
+  return Math.abs(answer - slope) < 0.06;
 }
 
-export function evaluateCurve(preset: CurvePresetId, x: number): CurveEvaluation {
-  switch (preset) {
-    case 'cubic': {
-      const y = 0.25 * x * x * x - x + 0.4;
-      const slope = 0.75 * x * x - 1;
-      return { y, leftSlope: slope, rightSlope: slope, derivative: slope };
-    }
-    case 'parabola': {
-      const y = 0.5 * x * x - 0.6;
-      const slope = x;
-      return { y, leftSlope: slope, rightSlope: slope, derivative: slope };
-    }
-    case 'sine': {
-      const y = 1.35 * Math.sin(x);
-      const slope = 1.35 * Math.cos(x);
-      return { y, leftSlope: slope, rightSlope: slope, derivative: slope };
-    }
-    case 'corner': {
-      const y = Math.abs(x);
-      if (Math.abs(x) < CORNER_EPSILON) {
-        return { y: 0, leftSlope: -1, rightSlope: 1, derivative: null };
-      }
-      const slope = x > 0 ? 1 : -1;
-      return { y, leftSlope: slope, rightSlope: slope, derivative: slope };
-    }
-  }
+/** Decimals that keep a slope near h = 0 from printing as its limit. On the 0.01 grid of h, x² is exact with 2, and so is |x| unless Q and P are on opposite sides of the corner. */
+export function slopeDigits({ id }: Curve, a: number, h: number): number {
+  if (id !== 'sine') return 2;
+  return a === 0 && Math.abs(h) < 0.015 ? 5 : 4;
 }
 
-export function secantSlope(preset: CurvePresetId, x0: number, h: number): number | null {
-  if (Math.abs(h) < H_ZERO_EPSILON) {
-    return null;
-  }
-  const p = evaluateCurve(preset, x0);
-  const q = evaluateCurve(preset, x0 + h);
-  return (q.y - p.y) / h;
-}
-
-export function computeViewport(centerX: number, centerY: number, zoom: number): ViewportBounds {
-  const safeZoom = Math.max(1, Math.min(40, zoom));
-  const blend = Math.min(1, (safeZoom - 1) / 1.5);
-  const cx = centerX * blend;
-  const cy = BASE_CENTER_Y + (centerY - BASE_CENTER_Y) * blend;
-  const halfW = BASE_HALF_WIDTH / safeZoom;
-  const halfH = BASE_HALF_HEIGHT / safeZoom;
-
-  return {
-    xMin: cx - halfW,
-    xMax: cx + halfW,
-    yMin: cy - halfH,
-    yMax: cy + halfH,
-  };
-}
-
-export function sampleCurvePoints(
-  preset: CurvePresetId,
-  xMin: number,
-  xMax: number,
-  steps = 180,
-): Array<{ x: number; y: number }> {
-  const points: Array<{ x: number; y: number }> = [];
-  const count = Math.max(16, steps);
-  let insertedZero = false;
-
-  for (let i = 0; i <= count; i += 1) {
-    const x = xMin + ((xMax - xMin) * i) / count;
-    if (!insertedZero && xMin < 0 && xMax > 0 && x >= 0) {
-      if (x > 1e-9) {
-        points.push({ x: 0, y: evaluateCurve(preset, 0).y });
-      }
-      insertedZero = true;
-    }
-    points.push({ x, y: evaluateCurve(preset, x).y });
-  }
-
-  return points;
-}
-
-export function chooseGridStep(span: number): number {
-  const raw = span / 7;
-  const magnitude = Math.pow(10, Math.floor(Math.log10(raw)));
-  const norm = raw / magnitude;
-  if (norm < 1.5) return magnitude;
-  if (norm < 3.5) return 2 * magnitude;
-  if (norm < 7.5) return 5 * magnitude;
-  return 10 * magnitude;
-}
-
-export function formatTick(value: number, step: number): string {
-  if (Math.abs(value) < step * 1e-4) return '0';
-  const decimals = step < 0.05 ? 2 : step < 0.5 ? 1 : 0;
-  const fixed = value.toFixed(decimals);
-  return fixed === '-0' || fixed === '-0.0' || fixed === '-0.00' ? '0' : fixed;
+/** Magnification around P. `amount` 0 leaves the piece alone; 1 stretches its run |h| to exactly 1. */
+export function lensScale(h: number, amount: number): number {
+  return h === 0 ? 1 : Math.abs(h) ** -amount;
 }

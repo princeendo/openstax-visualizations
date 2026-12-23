@@ -128,3 +128,14 @@ Each chapter has its own color grammar and directions. Required changes per roun
 | `unit-circle-trig` | 4+5, 0+1, 0+0, 0+0 | complete |
 | `inverse-reflection` | 4+2, 0+1, 0+1, 0+0, 0+0 | complete |
 | `exp-log-duality` | 3+3, 0+1, 0+0, 0+0 | complete |
+
+### [Calculus Volume 1, Chapter 2: Limits](insight-review/v1-ch2.md)
+
+| Exhibit | Rounds | Result |
+| --- | --- | --- |
+| `secant-to-tangent` | 3+1, 0+2, 0+0, 0+0 | complete |
+| `riemann-sums` | 3+3, 0+1, 0+0, 0+0 | complete |
+| `limit-explorer` | 3+3, 0+0, 0+0 | complete |
+| `squeeze-theorem` | 2+3, 0+0, 0+0 | complete |
+| `continuity-ivt` | 3+3, 0+0, 0+0 | complete |
+| `epsilon-delta-game` | 2+3, 0+1, 0+0, 0+0 | complete |

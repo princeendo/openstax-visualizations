@@ -1,160 +1,58 @@
-import type { ViewportBounds } from '../shared/plot';
+export type AId = 'line' | 'corner' | 'square';
+export type BId = 'line' | 'wave';
 
-export type SqueezePresetId = 'quadratic-squeeze' | 'linear-squeeze' | 'unsqueezed';
-
-export interface SqueezePresetMeta {
-  id: SqueezePresetId;
+interface Factor {
   label: string;
-  fTex: string;
-  gTex: string;
-  hTex: string;
-  pinchesToZero: boolean;
-  description: string;
+  f: (x: number) => number;
+  /** Limit at 0, or null when there is none. */
+  limit: number | null;
 }
 
-export interface SqueezeEvaluation {
-  x: number;
-  g: number;
-  f: number | null;
-  h: number;
-  sandwiched: boolean;
+// 0.5 differs from 0 and 1, so the product's limit is neither 0 nor B's own limit.
+// 3 and 10 make the other factors about 1 tall at the edge of the view, so all three strips can share one vertical scale.
+export const A: Record<AId, Factor> = {
+  line: { label: '0.5 + x', f: (x) => 0.5 + x, limit: 0.5 },
+  corner: { label: '3|x|', f: (x) => 3 * Math.abs(x), limit: 0 },
+  // The interface font turns 0x² into 0×². A hair space stops that.
+  square: { label: '10\u200ax²', f: (x) => 10 * x * x, limit: 0 },
+};
+
+export const B: Record<BId, Factor> = {
+  line: { label: '2 + x', f: (x) => 2 + x, limit: 2 },
+  wave: { label: 'sin(1/x)', f: (x) => Math.sin(1 / x), limit: null },
+};
+
+/** Lowest and highest output for 0 < |x| ≤ r. */
+export function shadow(f: (x: number) => number, r: number): [number, number] {
+  let [low, high] = [Infinity, -Infinity];
+  const n = 400;
+  for (let i = 0; i <= n; i += 1) {
+    // One full cycle of sin(1/x) from the edge inward holds the wave's largest swings. The even steps cover the smooth factors.
+    for (const t of [1 / (1 / r + (2 * Math.PI * i) / n), (r * (i + 1)) / (n + 1)]) {
+      for (const y of [f(t), f(-t)]) {
+        low = Math.min(low, y);
+        high = Math.max(high, y);
+      }
+    }
+  }
+  return [low, high];
 }
 
-export interface SqueezeSampleSet {
-  leftF: Array<{ x: number; y: number }>;
-  rightF: Array<{ x: number; y: number }>;
-  lowerG: Array<{ x: number; y: number }>;
-  upperH: Array<{ x: number; y: number }>;
+/** Inputs from `from` down to `to`, evenly spaced along the cycles of sin(1/x). */
+export function waveInputs(from: number, to: number, perCycle = 48): number[] {
+  const step = (2 * Math.PI) / perCycle;
+  const count = Math.ceil((1 / to - 1 / from) / step);
+  return Array.from({ length: count + 1 }, (_, i) => 1 / Math.min(1 / to, 1 / from + i * step));
 }
 
-export const SQUEEZE_PRESETS: SqueezePresetMeta[] = [
-  {
-    id: 'quadratic-squeeze',
-    label: 'x² sin(1/x)',
-    fTex: String.raw`f(x) = x^2\sin\!\left(\tfrac{1}{x}\right)`,
-    gTex: String.raw`g(x) = -x^2`,
-    hTex: String.raw`h(x) = +x^2`,
-    pinchesToZero: true,
-    description: 'Both envelopes ±x² squeeze tightly to 0 at the origin, forcing f(x) → 0.',
-  },
-  {
-    id: 'linear-squeeze',
-    label: '|x| sin(1/x)',
-    fTex: String.raw`f(x) = |x|\sin\!\left(\tfrac{1}{x}\right)`,
-    gTex: String.raw`g(x) = -|x|`,
-    hTex: String.raw`h(x) = +|x|`,
-    pinchesToZero: true,
-    description: 'Linear V-shaped envelopes ±|x| pinch at (0, 0), so the oscillation still dampens to 0.',
-  },
-  {
-    id: 'unsqueezed',
-    label: 'sin(1/x) (Unsqueezed)',
-    fTex: String.raw`f(x) = \sin\!\left(\tfrac{1}{x}\right)`,
-    gTex: String.raw`g(x) = -1`,
-    hTex: String.raw`h(x) = +1`,
-    pinchesToZero: false,
-    description: 'Envelopes −1 and +1 never meet at x = 0, leaving room for endless full-height oscillation.',
-  },
-];
-
-const BASE_HALF_X = 1.6;
-const BASE_HALF_Y = 1.15;
-const ZERO_TOL = 1e-9;
-
-export function getSqueezePreset(id: SqueezePresetId): SqueezePresetMeta {
-  return SQUEEZE_PRESETS.find((preset) => preset.id === id) ?? SQUEEZE_PRESETS[0];
-}
-
-/** Computes viewport centered on (0, 0) for zoom in [1, 25]. */
-export function computeSqueezeViewport(
-  preset: SqueezePresetId,
-  zoom: number,
-): ViewportBounds {
-  const safeZoom = Math.min(25, Math.max(1, zoom));
-  const halfX = BASE_HALF_X / safeZoom;
-  // Keep ±1 envelopes visible on unsqueezed while zooming horizontally into x = 0
-  const halfY = preset === 'unsqueezed' ? 1.25 : BASE_HALF_Y / safeZoom;
-
+/** Heights on the unit circle after enlarging by 1/θ. k = 0 is the true size and k = 1 is fully divided by θ. */
+export function sineHeights(theta: number, k: number) {
+  const scale = 1 - k + k / theta;
   return {
-    xMin: -halfX,
-    xMax: halfX,
-    yMin: -halfY,
-    yMax: halfY,
+    scale,
+    low: theta * Math.cos(theta) * scale,
+    sine: Math.sin(theta) * scale,
+    arc: theta * scale,
+    tan: Math.tan(theta) * scale,
   };
-}
-
-/** Evaluates g(x) <= f(x) <= h(x) at a given x. */
-export function evaluateSqueeze(preset: SqueezePresetId, x: number): SqueezeEvaluation {
-  const atZero = Math.abs(x) < ZERO_TOL;
-
-  switch (preset) {
-    case 'quadratic-squeeze': {
-      const env = x * x;
-      const g = env === 0 ? 0 : -env;
-      const h = env;
-      const f = atZero ? null : env * Math.sin(1 / x);
-      const sandwiched = f === null ? true : g - 1e-12 <= f && f <= h + 1e-12;
-      return { x, g, f, h, sandwiched };
-    }
-    case 'linear-squeeze': {
-      const env = Math.abs(x);
-      const g = env === 0 ? 0 : -env;
-      const h = env;
-      const f = atZero ? null : env * Math.sin(1 / x);
-      const sandwiched = f === null ? true : g - 1e-12 <= f && f <= h + 1e-12;
-      return { x, g, f, h, sandwiched };
-    }
-    case 'unsqueezed': {
-      const g = -1;
-      const h = 1;
-      const f = atZero ? null : Math.sin(1 / x);
-      const sandwiched = f === null ? true : g - 1e-12 <= f && f <= h + 1e-12;
-      return { x, g, f, h, sandwiched };
-    }
-  }
-}
-
-/**
- * Generates adaptive samples denser near x = 0 (default 600 points for f(x))
- * plus smooth envelope samples for g(x) and h(x).
- */
-export function sampleSqueezePoints(
-  preset: SqueezePresetId,
-  bounds: ViewportBounds,
-  fSampleCount = 600,
-  envelopeCount = 160,
-): SqueezeSampleSet {
-  const halfSamples = Math.max(40, Math.floor(fSampleCount / 2));
-  const power = 2.2;
-  const minFrac = 1e-3;
-
-  const leftF: Array<{ x: number; y: number }> = [];
-  const rightF: Array<{ x: number; y: number }> = [];
-
-  for (let i = halfSamples; i >= 1; i -= 1) {
-    const u = i / halfSamples;
-    const x = bounds.xMin * Math.max(minFrac, Math.pow(u, power));
-    const ev = evaluateSqueeze(preset, x);
-    if (ev.f !== null) leftF.push({ x, y: ev.f });
-  }
-
-  for (let i = 1; i <= halfSamples; i += 1) {
-    const u = i / halfSamples;
-    const x = bounds.xMax * Math.max(minFrac, Math.pow(u, power));
-    const ev = evaluateSqueeze(preset, x);
-    if (ev.f !== null) rightF.push({ x, y: ev.f });
-  }
-
-  const lowerG: Array<{ x: number; y: number }> = [];
-  const upperH: Array<{ x: number; y: number }> = [];
-  const envSteps = Math.max(32, envelopeCount);
-
-  for (let i = 0; i <= envSteps; i += 1) {
-    const x = bounds.xMin + ((bounds.xMax - bounds.xMin) * i) / envSteps;
-    const ev = evaluateSqueeze(preset, x);
-    lowerG.push({ x, y: ev.g });
-    upperH.push({ x, y: ev.h });
-  }
-
-  return { leftF, rightF, lowerG, upperH };
 }

@@ -1,61 +1,49 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  computeSqueezeViewport,
-  evaluateSqueeze,
-  sampleSqueezePoints,
-} from './math';
+import { A, B, shadow, sineHeights, waveInputs } from './math';
+
+const product = (a: keyof typeof A, b: keyof typeof B) => (x: number) => A[a].f(x) * B[b].f(x);
 
 describe('squeeze-theorem math', () => {
-  test('sandwich inequality g(x) <= f(x) <= h(x) holds across all presets', () => {
-    const xs = [-1.2, -0.5, -0.07, -0.002, 0.002, 0.07, 0.5, 1.2];
-    const presets = ['quadratic-squeeze', 'linear-squeeze', 'unsqueezed'] as const;
-
-    for (const preset of presets) {
-      for (const x of xs) {
-        const ev = evaluateSqueeze(preset, x);
-        expect(ev.f).not.toBeNull();
-        expect(ev.sandwiched).toBe(true);
-        expect(ev.g).toBeLessThanOrEqual(ev.f! + 1e-12);
-        expect(ev.f!).toBeLessThanOrEqual(ev.h + 1e-12);
-      }
+  test('the wave casts a full shadow for every window', () => {
+    for (const r of [0.3, 0.05, 0.0006]) {
+      const [low, high] = shadow(B.wave.f, r);
+      expect(low).toBeCloseTo(-1, 3);
+      expect(high).toBeCloseTo(1, 3);
     }
   });
 
-  test('envelopes pinch together at x = 0 for squeezed presets but not for unsqueezed', () => {
-    const quad0 = evaluateSqueeze('quadratic-squeeze', 0);
-    expect(quad0.g).toBe(0);
-    expect(quad0.h).toBe(0);
-    expect(quad0.f).toBeNull();
-
-    const lin0 = evaluateSqueeze('linear-squeeze', 0);
-    expect(lin0.g).toBe(0);
-    expect(lin0.h).toBe(0);
-
-    const unsq0 = evaluateSqueeze('unsqueezed', 0);
-    expect(unsq0.g).toBe(-1);
-    expect(unsq0.h).toBe(1);
-    expect(unsq0.h - unsq0.g).toBe(2);
+  test('a product shadow closes when the factors settle or when A closes on 0', () => {
+    const r = 0.0006;
+    for (const [a, b, limit] of [['line', 'line', 1], ['corner', 'line', 0], ['corner', 'wave', 0], ['square', 'wave', 0]] as const) {
+      const [low, high] = shadow(product(a, b), r);
+      expect(low).toBeCloseTo(limit, 2);
+      expect(high).toBeCloseTo(limit, 2);
+    }
+    const [low, high] = shadow(product('line', 'wave'), r);
+    expect(high - low).toBeCloseTo(1, 2);
   });
 
-  test('viewport stays centered on (0, 0) and scales inversely with zoom', () => {
-    const v1 = computeSqueezeViewport('quadratic-squeeze', 1);
-    const v15 = computeSqueezeViewport('quadratic-squeeze', 15);
-    expect(v1.xMin + v1.xMax).toBeCloseTo(0, 10);
-    expect(v1.yMin + v1.yMax).toBeCloseTo(0, 10);
-    expect(v15.xMax).toBeCloseTo(v1.xMax / 15, 8);
-    expect(v15.yMax).toBeCloseTo(v1.yMax / 15, 8);
-
-    const vUnsq = computeSqueezeViewport('unsqueezed', 20);
-    expect(vUnsq.xMax).toBeCloseTo(v1.xMax / 20, 8);
-    expect(vUnsq.yMax).toBeGreaterThanOrEqual(1.2);
+  test('shadow finds a swing inside the window, not only at its edge', () => {
+    // |x sin(1/x)| peaks near x = 0.2225, not at the window edge 0.3.
+    expect(shadow(product('corner', 'wave'), 0.3)[1]).toBeCloseTo(3 * 0.2172, 2);
   });
 
-  test('adaptive sampling produces 600 f(x) points denser near x = 0', () => {
-    const bounds = computeSqueezeViewport('quadratic-squeeze', 1);
-    const samples = sampleSqueezePoints('quadratic-squeeze', bounds, 600);
-    expect(samples.leftF.length + samples.rightF.length).toBe(600);
+  test('wave inputs run from one end to the other', () => {
+    const xs = waveInputs(0.3, 0.01);
+    expect(xs[0]).toBeCloseTo(0.3, 10);
+    expect(xs.at(-1)).toBeCloseTo(0.01, 10);
+  });
 
-    const nearZeroCount = samples.rightF.filter((p) => p.x < bounds.xMax * 0.25).length;
-    expect(nearZeroCount).toBeGreaterThan(samples.rightF.length * 0.45);
+  test('the sine height stays between its bounds, and division moves the meeting place from 0 to 1', () => {
+    for (const k of [0, 0.4, 1]) {
+      for (const theta of [0.04, 0.5, 1]) {
+        const h = sineHeights(theta, k);
+        expect(h.low).toBeLessThan(h.sine);
+        expect(h.sine).toBeLessThan(h.arc);
+        expect(h.arc).toBeLessThan(h.tan);
+      }
+    }
+    expect(sineHeights(0.01, 0).sine).toBeCloseTo(0, 1);
+    expect(sineHeights(0.01, 1).low).toBeCloseTo(1, 3);
   });
 });
