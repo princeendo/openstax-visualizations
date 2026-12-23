@@ -1,69 +1,79 @@
 import { describe, expect, test } from 'bun:test';
-import { createPlotTransform } from '../shared/plot';
-import {
-  ANTIDERIVATIVE_BOUNDS,
-  ANTIDERIVATIVE_PRESETS,
-  buildSlopeFieldSegments,
-  computeConstantC,
-  evalAntiderivative,
-  evalBaseAntiderivative,
-  evalDerivative,
-  sampleAntiderivativeCurve,
-} from './math';
+import { CURVES, constantFor, heightAt, liftRange, trail } from './math';
+
+const curves = Object.values(CURVES);
 
 describe('antiderivatives-family math', () => {
-  test('numerical derivative of F_base(x) + C matches f(x) identically for every preset and C', () => {
-    const h = 1e-6;
-    const xs = [-1.8, -0.4, 0, 0.7, 1.9];
-    const constants = [-2.5, 0, 1.75];
-
-    for (const preset of ANTIDERIVATIVE_PRESETS) {
-      for (const x of xs) {
-        const expectedSlope = evalDerivative(preset.id, x);
-        for (const c of constants) {
-          const numDeriv =
-            (evalAntiderivative(preset.id, x + h, c) - evalAntiderivative(preset.id, x - h, c)) /
-            (2 * h);
-          expect(numDeriv).toBeCloseTo(expectedSlope, 5);
-        }
+  test('the slope of every base curve is f', () => {
+    const h = 1e-5;
+    for (const { f, base } of curves) {
+      for (const x of [-1.8, -0.4, 0, 0.7, 1.9]) {
+        expect((base(x + h) - base(x - h)) / (2 * h)).toBeCloseTo(f(x), 6);
       }
     }
   });
 
-  test('computeConstantC pins F(x0) = y0 exactly, including non-zero F_base(0) for exp', () => {
-    for (const preset of ANTIDERIVATIVE_PRESETS) {
-      const x0 = 0.8;
-      const y0 = -1.1;
-      const c = computeConstantC(preset.id, x0, y0);
-      expect(evalAntiderivative(preset.id, x0, c)).toBeCloseTo(y0, 10);
-    }
-
-    // For exp preset, F_base(0) = 1.4, so F(0) = 1 requires C = -0.4
-    const cExp = computeConstantC('exp', 0, 1);
-    expect(evalBaseAntiderivative('exp', 0)).toBeCloseTo(1.4, 10);
-    expect(cExp).toBeCloseTo(-0.4, 10);
-    expect(evalAntiderivative('exp', 0, cExp)).toBeCloseTo(1, 10);
+  test('a pin at (0, 1) needs C = -0.4 for 0.7e^(0.5x)', () => {
+    expect(constantFor(CURVES.exponential, { x: 0, y: 1 })).toBeCloseTo(-0.4, 10);
   });
 
-  test('slope field ticks in the same vertical column share the exact same slope', () => {
-    const transform = createPlotTransform(ANTIDERIVATIVE_BOUNDS, 800, 550);
-    const segments = buildSlopeFieldSegments('cubic', transform, 15, 13, 10);
-    expect(segments).toHaveLength(15 * 13);
-
-    // First 13 segments belong to column c = 0
-    const col0Slope = segments[0].slope;
-    for (let r = 0; r < 13; r++) {
-      expect(segments[r].wx).toBeCloseTo(segments[0].wx, 10);
-      expect(segments[r].slope).toBeCloseTo(col0Slope, 10);
-      const len = Math.hypot(segments[r].x2 - segments[r].x1, segments[r].y2 - segments[r].y1);
-      expect(len).toBeCloseTo(20, 6);
-    }
+  test('each step uses the slope at its start', () => {
+    const { points, zero } = trail(CURVES.line, { x: 0, y: 1 }, 1);
+    expect(zero).toBe(2);
+    expect(points).toEqual([
+      { x: -2, y: 2 },
+      { x: -1, y: 1 },
+      { x: 0, y: 1 },
+      { x: 1, y: 1 },
+      { x: 2, y: 2 },
+    ]);
   });
 
-  test('curve sampler returns ordered points across bounds', () => {
-    const pts = sampleAntiderivativeCurve('sine', 1.25, -3.4, 3.4, 100);
-    expect(pts).toHaveLength(101);
-    expect(pts[0].x).toBeCloseTo(-3.4, 8);
-    expect(pts[100].x).toBeCloseTo(3.4, 8);
+  test('coarse steps on cos x peak after π/2 and still climb there', () => {
+    const { points } = trail(CURVES.cosine, CURVES.cosine.pin, 0.5);
+    const top = points.reduce((a, b) => (b.y > a.y ? b : a));
+    expect(top.x).toBeCloseTo(2, 9);
+    expect(heightAt(points, 1.75)).toBeCloseTo((heightAt(points, 1.5) + top.y) / 2, 9);
+    expect(heightAt(points, Math.PI / 2)).toBeLessThan(top.y);
+  });
+
+  test('smaller steps end closer to the true curve', () => {
+    const { pin, base } = CURVES.line;
+    const miss = (dx: number) => {
+      const end = trail(CURVES.line, pin, dx).points.at(-1)!;
+      expect(end.x).toBeCloseTo(2, 9);
+      return Math.abs(end.y - base(2) - constantFor(CURVES.line, pin));
+    };
+    expect(miss(0.5)).toBeCloseTo(1, 9);
+    expect(miss(0.1)).toBeCloseTo(0.2, 9);
+  });
+
+  test('a pin inside its range keeps the whole curve in the picture', () => {
+    for (const curve of curves) {
+      const [low, high] = liftRange(curve, curve.base(curve.pin.x));
+      expect(curve.pin.y).toBeGreaterThanOrEqual(low);
+      expect(curve.pin.y).toBeLessThanOrEqual(high);
+      for (const y of [low, high]) {
+        const c = constantFor(curve, { x: curve.pin.x, y });
+        for (let x = -curve.reach; x <= curve.reach; x += 0.05) {
+          expect(curve.base(x) + c).toBeGreaterThan(curve.heights[0] - 0.01);
+          expect(curve.base(x) + c).toBeLessThan(curve.heights[1] + 0.01);
+        }
+      }
+    }
+    expect(liftRange(CURVES.line, 0)).toEqual([-2, 1]);
+  });
+
+  test('a walk stays in the picture for every pin', () => {
+    for (const curve of curves) {
+      for (let x = -curve.reach; x <= curve.reach; x += 0.5) {
+        for (const y of liftRange(curve, curve.base(x))) {
+          for (const point of trail(curve, { x, y }, 0.1).points) {
+            expect(point.y).toBeGreaterThanOrEqual(curve.heights[0]);
+            expect(point.y).toBeLessThanOrEqual(curve.heights[1]);
+          }
+        }
+      }
+    }
   });
 });

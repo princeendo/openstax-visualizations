@@ -144,71 +144,70 @@ export const VISUALIZATION_REGISTRY: Record<string, VisualizationMeta> = {
   'related-rates': {
     id: 'related-rates',
     title: 'Related Rates: Sliding Ladder & Conical Tank',
-    subtitle:
-      'Drag the base of a leaning ladder or the water height in a cone and watch coupled rates diverge nonlinearly.',
+    subtitle: 'Pull a ladder’s foot at a steady speed and see why its top does not fall at a steady speed.',
     component: lazy(() => import('./related-rates')),
   },
   'linear-approximation': {
     id: 'linear-approximation',
     title: 'Linear Approximation & Differentials',
     subtitle:
-      "Compare exact curve rise Δy against tangent-line differential dy = f'(a)·dx, and watch error shrink quadratically.",
+      'Grow a square by dx. Which part of the growth does the tangent miss, and how big is it?',
     component: lazy(() => import('./linear-approximation')),
   },
   'maxima-minima': {
     id: 'maxima-minima',
-    title: 'Critical Points & Extreme Value Theorem',
+    title: 'Lower a Ceiling onto the Graph',
     subtitle:
-      'Drag closed endpoints [a, b] to watch absolute extrema jump between critical points and endpoints—or open the interval to break EVT.',
+      'Lower a ceiling and raise a floor until they touch the graph, and find the only kinds of places where a maximum or minimum can be.',
     component: lazy(() => import('./maxima-minima')),
   },
   'mean-value-theorem': {
     id: 'mean-value-theorem',
-    title: 'Mean Value Theorem: Parallel Tangent Hunter',
+    title: 'Mean Value Theorem: Slide the Chord',
     subtitle:
-      'Drag endpoints a and b to tilt the average-rate chord, then slide a tangent probe until it turns parallel—or break it with a corner.',
+      'Slide a chord without turning it until it is about to leave the graph. At a smooth last touch it is a tangent.',
     component: lazy(() => import('./mean-value-theorem')),
   },
   'graph-shape-concavity': {
     id: 'graph-shape-concavity',
-    title: 'First & Second Derivative Shape Lab',
+    title: 'Four Quarters of a Circle',
     subtitle:
-      'Color-code a curve by slope sign and concavity, and watch the tangent line sit below concave-up bowls and above concave-down arches.',
+      'Move a point along a graph and watch its partner on a circle. The signs of f′ and f″ choose one of four quarters, and every graph is built from them.',
     component: lazy(() => import('./graph-shape-concavity')),
   },
   'limits-infinity-asymptotes': {
     id: 'limits-infinity-asymptotes',
     title: 'Limits at Infinity & Asymptotes',
     subtitle:
-      'Zoom out horizontally from x = ±6 to ±60 to watch noisy low-degree terms fade away and the end-behavior lock onto its asymptote.',
+      'Drag x off the edge of its graph and follow the same point on a second graph, drawn against 1/x.',
     component: lazy(() => import('./limits-infinity-asymptotes')),
   },
   'applied-optimization': {
     id: 'applied-optimization',
-    title: 'Applied Optimization Workshop',
+    title: 'The Best Shape: Gain Against Loss',
     subtitle:
-      "Reshape a physical box, river fence, or inscribed rectangle on the left while riding the objective curve to its flat peak f'(x) = 0 on the right.",
+      'Guess the best pasture or box and set a flag. Then compare what one more small step gains with what it loses.',
     component: lazy(() => import('./applied-optimization')),
   },
   'lhopitals-rule': {
     id: 'lhopitals-rule',
-    title: 'L’Hôpital’s Rule: Local Ratio Zoom',
+    title: 'L’Hôpital’s Rule: The Direction of Arrival',
     subtitle:
-      "Zoom 1× to 30× into a 0/0 point to watch numerator f(x) and denominator g(x) straighten into tangent lines with ratio f'(a)/g'(a).",
+      'Two bars, f and g, shrink to 0 together. Make them the legs of a triangle and watch which way the line points as they vanish.',
     component: lazy(() => import('./lhopitals-rule')),
   },
   'newtons-method': {
     id: 'newtons-method',
-    title: 'Newton’s Method Tangent Cobweb',
+    title: 'Newton’s Method: Solve the Tangent',
     subtitle:
-      'Drag starting guess x₀ along the x-axis and step down tangent slides toward a root—or land near a flat peak to watch it fly away.',
+      'Follow the tangent down to the axis to get the next guess. Enlarge the picture and see why each miss is so much smaller than the last.',
     component: lazy(() => import('./newtons-method')),
   },
   'antiderivatives-family': {
     id: 'antiderivatives-family',
-    title: 'Antiderivative Family (+C) & Slope Field',
+    title: 'Draw a Curve from Its Slopes',
     subtitle:
-      'Drag initial point (x₀, y₀) through the slope field of f(x) to select one unique antiderivative curve F(x) + C out of the parallel family.',
+      'The graph of f gives F a slope at every x. Follow the slopes from a pin to draw F, then lift the pin to see what f leaves open: the height, C.',
     component: lazy(() => import('./antiderivatives-family')),
   },
   'definite-integral-signed': {

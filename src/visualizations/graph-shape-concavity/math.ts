@@ -1,240 +1,151 @@
-import type { ViewportBounds } from '../shared/plot';
+export type CurveId = 'cubic' | 'quartic' | 'flat' | 'fourth' | 'bell';
+/** 1 is up or rising, −1 is down or falling. */
+export type Sign = 1 | -1;
 
-export type ShapePresetId = 'cubic' | 'quartic' | 'sine' | 'bell';
-export type ShapeColorMode = 'slope' | 'concavity';
-
-export interface ShapePresetMeta {
-  id: ShapePresetId;
+export interface Curve {
+  id: CurveId;
   label: string;
   tex: string;
-  firstDerivTex: string;
-  secondDerivTex: string;
+  heights: [number, number];
+  f: (x: number) => number;
+  slope: (x: number) => number;
+  second: (x: number) => number;
+  /** Where f′ = 0 and where f″ = 0. */
+  levels: number[];
+  flats: number[];
 }
 
-export const SHAPE_VIEWPORT: ViewportBounds = {
-  xMin: -3.4,
-  xMax: 3.4,
-  yMin: -2.6,
-  yMax: 3.0,
-};
+export const REACH = 2.5;
 
-export const SHAPE_PRESETS: ShapePresetMeta[] = [
-  {
+const TURN = Math.sqrt(1.2);
+const VALLEY = Math.sqrt(1.7 / 0.56);
+const SHOULDER = Math.sqrt(1.7 / 1.68);
+const BELL_SHOULDER = Math.sqrt(1.2 / 1.44);
+
+export const CURVES: Record<CurveId, Curve> = {
+  cubic: {
     id: 'cubic',
     label: 'Cubic',
-    tex: String.raw`f(x) = 0.25x^3 - 0.9x + 0.4`,
-    firstDerivTex: String.raw`f'(x) = 0.75x^2 - 0.9`,
-    secondDerivTex: String.raw`f''(x) = 1.5x`,
+    tex: '0.25x^3 - 0.9x + 0.4',
+    heights: [-1.4, 2.2],
+    f: (x) => 0.25 * x ** 3 - 0.9 * x + 0.4,
+    slope: (x) => 0.75 * x * x - 0.9,
+    second: (x) => 1.5 * x,
+    levels: [-TURN, TURN],
+    flats: [0],
   },
-  {
+  quartic: {
     id: 'quartic',
-    label: 'Quartic W',
-    tex: String.raw`f(x) = 0.14x^4 - 0.85x^2 + 0.8`,
-    firstDerivTex: String.raw`f'(x) = 0.56x^3 - 1.7x`,
-    secondDerivTex: String.raw`f''(x) = 1.68x^2 - 1.7`,
+    label: 'Quartic',
+    tex: '0.14x^4 - 0.85x^2 + 0.8',
+    heights: [-1.2, 1.8],
+    f: (x) => 0.14 * x ** 4 - 0.85 * x * x + 0.8,
+    slope: (x) => 0.56 * x ** 3 - 1.7 * x,
+    second: (x) => 1.68 * x * x - 1.7,
+    levels: [-VALLEY, 0, VALLEY],
+    flats: [-SHOULDER, SHOULDER],
   },
-  {
-    id: 'sine',
-    label: 'Sine Wave',
-    tex: String.raw`f(x) = 1.4\sin(x)`,
-    firstDerivTex: String.raw`f'(x) = 1.4\cos(x)`,
-    secondDerivTex: String.raw`f''(x) = -1.4\sin(x)`,
+  flat: {
+    id: 'flat',
+    label: '0.15x³',
+    tex: '0.15x^3',
+    heights: [-2.4, 2.4],
+    f: (x) => 0.15 * x ** 3,
+    slope: (x) => 0.45 * x * x,
+    second: (x) => 0.9 * x,
+    levels: [0],
+    flats: [0],
   },
-  {
+  fourth: {
+    id: 'fourth',
+    label: '0.06x⁴',
+    tex: '0.06x^4',
+    heights: [-0.8, 2.4],
+    f: (x) => 0.06 * x ** 4,
+    slope: (x) => 0.24 * x ** 3,
+    second: (x) => 0.72 * x * x,
+    levels: [0],
+    flats: [0],
+  },
+  bell: {
     id: 'bell',
-    label: 'Bell Curve',
-    tex: String.raw`f(x) = 2.2e^{-0.6x^2}`,
-    firstDerivTex: String.raw`f'(x) = -2.64xe^{-0.6x^2}`,
-    secondDerivTex: String.raw`f''(x) = 2.2(1.44x^2 - 1.2)e^{-0.6x^2}`,
+    label: 'Bell',
+    tex: '2.2e^{-0.6x^2}',
+    heights: [-0.6, 2.6],
+    f: (x) => 2.2 * Math.exp(-0.6 * x * x),
+    slope: (x) => -2.64 * x * Math.exp(-0.6 * x * x),
+    second: (x) => 2.2 * (1.44 * x * x - 1.2) * Math.exp(-0.6 * x * x),
+    levels: [0],
+    flats: [-BELL_SHOULDER, BELL_SHOULDER],
   },
-];
+};
 
-export function getShapePreset(id: ShapePresetId): ShapePresetMeta {
-  return SHAPE_PRESETS.find((item) => item.id === id) ?? SHAPE_PRESETS[0];
+export interface Piece {
+  from: number;
+  to: number;
+  rise: Sign;
+  bend: Sign;
 }
 
-export interface ShapeEvaluation {
-  x: number;
-  f: number;
-  df: number;
-  ddf: number;
+/** Cut the graph wherever f′ or f″ is 0. Each piece is one stretched quarter of a circle. */
+export function pieces({ levels, flats, slope, second }: Curve): Piece[] {
+  const cuts = [...new Set([-REACH, ...levels, ...flats, REACH])].sort((a, b) => a - b);
+  return cuts.slice(1).map((to, i) => {
+    const from = cuts[i];
+    const mid = (from + to) / 2;
+    return { from, to, rise: slope(mid) > 0 ? 1 : -1, bend: second(mid) > 0 ? 1 : -1 };
+  });
 }
 
-export function evaluateShape(preset: ShapePresetId, x: number): ShapeEvaluation {
-  switch (preset) {
-    case 'cubic':
-      return {
-        x,
-        f: 0.25 * x * x * x - 0.9 * x + 0.4,
-        df: 0.75 * x * x - 0.9,
-        ddf: 1.5 * x,
-      };
-    case 'quartic':
-      return {
-        x,
-        f: 0.14 * x * x * x * x - 0.85 * x * x + 0.8,
-        df: 0.56 * x * x * x - 1.7 * x,
-        ddf: 1.68 * x * x - 1.7,
-      };
-    case 'sine':
-      return {
-        x,
-        f: 1.4 * Math.sin(x),
-        df: 1.4 * Math.cos(x),
-        ddf: -1.4 * Math.sin(x),
-      };
-    case 'bell': {
-      const e = Math.exp(-0.6 * x * x);
-      return {
-        x,
-        f: 2.2 * e,
-        df: -2.64 * x * e,
-        ddf: 2.2 * (1.44 * x * x - 1.2) * e,
-      };
+/** The bend just left and just right of x. They differ only at an inflection. */
+export function bendsAt(parts: Piece[], x: number): Sign[] {
+  return [...new Set(parts.filter((p) => p.from <= x && x <= p.to).map((p) => p.bend))];
+}
+
+/** The place on the unit circle with this tangent slope: top arc for bending down, bottom arc for bending up. */
+export function onCircle(slope: number, bend: Sign): [number, number] {
+  const length = Math.hypot(1, slope);
+  return [(bend * slope) / length, -bend / length];
+}
+
+/** The input whose slope and bend best match the direction (u, v) from the circle's center. Prefers one near `near`. */
+export function matchInput(curve: Curve, parts: Piece[], u: number, v: number, near: number): number {
+  const bend: Sign = v > 0 ? -1 : 1;
+  const tilt = Math.atan2(bend * u, Math.abs(v));
+  let best = near;
+  let least = Infinity;
+  for (const part of parts) {
+    if (part.bend !== bend) continue;
+    const steps = Math.ceil((part.to - part.from) / 0.005);
+    for (let i = 0; i <= steps; i += 1) {
+      const x = part.from + ((part.to - part.from) * i) / steps;
+      const cost = Math.abs(Math.atan(curve.slope(x)) - tilt) + 0.01 * Math.abs(x - near);
+      if (cost < least) [least, best] = [cost, x];
     }
   }
+  return best;
 }
 
-export interface ShapePoint {
-  x: number;
-  y: number;
-  kind: 'max' | 'min' | 'inflection';
+export function snap({ levels, flats }: Curve, x: number, within: number): number {
+  return [...levels, ...flats].find((at) => Math.abs(at - x) <= within) ?? x;
 }
 
-export function findExtremaPoints(
-  preset: ShapePresetId,
-  viewport: ViewportBounds = SHAPE_VIEWPORT,
-): ShapePoint[] {
-  let xs: number[] = [];
-  switch (preset) {
-    case 'cubic': {
-      const r = Math.sqrt(1.2);
-      xs = [-r, r];
-      break;
-    }
-    case 'quartic': {
-      const r = Math.sqrt(1.7 / 0.56);
-      xs = [-r, 0, r];
-      break;
-    }
-    case 'sine':
-      xs = [-Math.PI / 2, Math.PI / 2];
-      break;
-    case 'bell':
-      xs = [0];
-      break;
-  }
-
-  return xs
-    .filter((x) => x > viewport.xMin + 1e-4 && x < viewport.xMax - 1e-4)
-    .map((x) => {
-      const ev = evaluateShape(preset, x);
-      return {
-        x,
-        y: ev.f,
-        kind: ev.ddf < 0 ? ('max' as const) : ('min' as const),
-      };
-    });
+/** Joint heights of pieces laid end to end from `start`, squeezed only if they would leave the frame. */
+export function chain(rises: number[], start: number, [low, high]: [number, number]): number[] {
+  const joints = rises.reduce((all, rise) => [...all, all[all.length - 1] + rise], [start]);
+  const [min, max] = [Math.min(...joints), Math.max(...joints)];
+  const scale = Math.min(1, (high - low) / (max - min || 1));
+  const shift = Math.max(low, Math.min(min, high - (max - min) * scale));
+  return joints.map((y) => shift + (y - min) * scale);
 }
 
-export function findInflectionPoints(
-  preset: ShapePresetId,
-  viewport: ViewportBounds = SHAPE_VIEWPORT,
-): ShapePoint[] {
-  let xs: number[] = [];
-  switch (preset) {
-    case 'cubic':
-      xs = [0];
-      break;
-    case 'quartic': {
-      const r = Math.sqrt(1.7 / 1.68);
-      xs = [-r, r];
-      break;
-    }
-    case 'sine':
-      xs = [-Math.PI, 0, Math.PI];
-      break;
-    case 'bell': {
-      const r = Math.sqrt(1.2 / 1.44);
-      xs = [-r, r];
-      break;
-    }
-  }
-
-  return xs
-    .filter((x) => x > viewport.xMin + 1e-4 && x < viewport.xMax - 1e-4)
-    .map((x) => ({
-      x,
-      y: evaluateShape(preset, x).f,
-      kind: 'inflection' as const,
-    }));
-}
-
-export interface ColoredCurveSegment {
-  xStart: number;
-  xEnd: number;
-  sign: 'pos' | 'neg';
-  points: Array<{ x: number; y: number }>;
-}
-
-export function buildColoredSegments(
-  preset: ShapePresetId,
-  mode: ShapeColorMode,
-  viewport: ViewportBounds = SHAPE_VIEWPORT,
-  totalSteps = 280,
-): ColoredCurveSegment[] {
-  const splitPoints =
-    mode === 'slope'
-      ? findExtremaPoints(preset, viewport).map((p) => p.x)
-      : findInflectionPoints(preset, viewport).map((p) => p.x);
-
-  const boundaries = [viewport.xMin, ...splitPoints, viewport.xMax].sort((a, b) => a - b);
-  const fullSpan = Math.max(1e-6, viewport.xMax - viewport.xMin);
-  const segments: ColoredCurveSegment[] = [];
-
-  for (let i = 0; i < boundaries.length - 1; i += 1) {
-    const xStart = boundaries[i];
-    const xEnd = boundaries[i + 1];
-    if (xEnd - xStart < 1e-5) continue;
-
-    const mid = 0.5 * (xStart + xEnd);
-    const midEval = evaluateShape(preset, mid);
-    const val = mode === 'slope' ? midEval.df : midEval.ddf;
-    const sign: 'pos' | 'neg' = val >= 0 ? 'pos' : 'neg';
-
-    const subSteps = Math.max(12, Math.round(((xEnd - xStart) / fullSpan) * totalSteps));
-    const points: Array<{ x: number; y: number }> = [];
-    for (let s = 0; s <= subSteps; s += 1) {
-      const x = xStart + (s / subSteps) * (xEnd - xStart);
-      points.push({ x, y: evaluateShape(preset, x).f });
-    }
-    segments.push({ xStart, xEnd, sign, points });
-  }
-
-  return segments;
-}
-
-export function sampleOsculatingArc(
-  preset: ShapePresetId,
-  x0: number,
-  halfSpan = 0.72,
-  steps = 32,
-): {
-  tangentPoints: Array<{ x: number; y: number }>;
-  parabolaPoints: Array<{ x: number; y: number }>;
-} {
-  const ev = evaluateShape(preset, x0);
-  const tangentPoints: Array<{ x: number; y: number }> = [];
-  const parabolaPoints: Array<{ x: number; y: number }> = [];
-
-  for (let i = 0; i <= steps; i += 1) {
-    const dx = -halfSpan + (i / steps) * (2 * halfSpan);
-    const x = x0 + dx;
-    const t1 = ev.f + ev.df * dx;
-    const t2 = t1 + 0.5 * ev.ddf * dx * dx;
-    tangentPoints.push({ x, y: t1 });
-    parabolaPoints.push({ x, y: t2 });
-  }
-
-  return { tangentPoints, parabolaPoints };
+/**
+ * How much of its quarter a placed piece uses, in radians from the level end. The other end gets a finite slope,
+ * the same for both neighbors, so correct pieces meet at an inflection without a corner.
+ */
+export function share({ f }: Curve, parts: Piece[], i: number, { rise, bend }: Pick<Piece, 'rise' | 'bend'>): number {
+  const mean = (p?: Piece) => (p ? Math.abs(f(p.to) - f(p.from)) / (p.to - p.from) : 0);
+  const steep = 2.2 * Math.max(mean(parts[i]), mean(parts[i + rise * bend]));
+  // An arc of this angle, stretched to the piece, ends with slope mean · (1 + 1 / cos angle).
+  return Math.acos(1 / (steep / mean(parts[i]) - 1));
 }

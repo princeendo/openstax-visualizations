@@ -1,274 +1,307 @@
-import { useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type PointerEvent } from 'react';
 import { MathTex } from '../../components/MathTex';
-import { PlotGrid } from '../shared/PlotGrid';
-import { buildPolylinePath, clamp, createPlotTransform, formatNum } from '../shared/plot';
-import {
-  OPTIMIZATION_PRESETS,
-  evaluateOptimization,
-  getOptimizationPreset,
-  sampleObjectiveCurve,
-  sampleParabolaForInscribed,
-  type OptimizationPresetId,
-} from './math';
+import { clamp, formatNum } from '../shared/plot';
+import { SCENES, settle, type Scene, type SceneId } from './math';
 
-const SVG_WIDTH = 800;
-const SVG_HEIGHT = 500;
+const INPUT = 'var(--math-secant)';
+const AREA = 'var(--math-area)';
+const CURVE = 'var(--math-curve)';
+const SLOPE = 'var(--math-tangent)';
+const GUESS = 'var(--math-axis)';
+const LABEL = 'var(--math-axis-label)';
+const HALO = { paintOrder: 'stroke', stroke: 'var(--math-canvas-bg)', strokeWidth: 4, strokeLinejoin: 'round' } as const;
 
-const LEFT_X = 16;
-const LEFT_Y = 16;
-const LEFT_W = 376;
-const LEFT_H = 468;
-
-const RIGHT_X = 412;
-const RIGHT_Y = 16;
-const RIGHT_W = 372;
-const RIGHT_H = 468;
-
-const INSCRIBED_PAD_X = 18;
-const INSCRIBED_PAD_TOP = 44;
-const INSCRIBED_PLOT_W = LEFT_W - INSCRIBED_PAD_X * 2;
-const INSCRIBED_PLOT_H = LEFT_H - INSCRIBED_PAD_TOP - 22;
-
-interface DiscoveryPrompt {
-  id: string;
-  title: string;
-  description: string;
-  preset: OptimizationPresetId;
+interface View {
+  scene: SceneId;
   x: number;
+  dx: number;
+  /** The student's guess. The bars and the graph stay hidden until it is set. */
+  flag: number | null;
 }
 
-const DISCOVERY_PROMPTS: DiscoveryPrompt[] = [
+const open = (scene: SceneId, view: Partial<View> = {}): View => ({ scene, x: SCENES[scene].start, dx: SCENES[scene].dx.start, flag: null, ...view });
+
+const PROMPTS: { title: string; description: string; view: View }[] = [
   {
-    id: 'box-tradeoff',
-    title: '1. Crush box height vs. base area',
-    description:
-      'Start with a shallow cutout x = 0.45 in (big base, tiny walls), then drag past x* ≈ 1.47 in toward x = 3.35 in (tall chimney, tiny base). Volume peaks where the gains and losses balance.',
-    preset: 'open-box',
-    x: 0.45,
+    title: 'Which pasture holds the most?',
+    description: 'You have 120 m of fence, and the river side needs none. Drag P to the shape you think has the largest area. Then set your flag.',
+    view: open('river'),
   },
   {
-    id: 'inscribed-peak',
-    title: '2. Inscribed rectangle flat peak at x = 2/√3',
-    description:
-      'At x* = 2/√3 ≈ 1.155, the tangent line on A(x) goes completely flat (A′(x*) = 0). Drag slightly left or right to watch A′(x) flip sign across the peak.',
-    preset: 'inscribed-rect',
-    x: 2 / Math.sqrt(3),
+    title: 'Is a square best?',
+    description: 'Here is the square. Would a slightly deeper pasture hold more, or a shallower one? Decide, then set your flag and check with the two bars. Drag P until they match, and visit both ends.',
+    view: open('river', { x: 40 }),
   },
   {
-    id: 'river-ratio',
-    title: '3. River fence 2:1 aspect ratio',
-    description:
-      'With 120 m of fencing along three sides, the maximum pasture occurs at x = 30 m and w = 60 m—meaning half the fence runs parallel to the river (2:1 shape).',
-    preset: 'river-fence',
-    x: 30,
+    title: 'How deep should the cut be?',
+    description: 'Cut a square from each corner of a 10 by 8 inch sheet and fold up the sides. Which cut gives the largest volume? Flag your guess. Then compare the floor with the four walls.',
+    view: open('box'),
+  },
+  {
+    title: 'What if 20 m is the deepest allowed?',
+    description: 'Now the pasture may be at most 20 m deep. Predict the best allowed depth, and set your flag. Will the two bars match there?',
+    view: open('limit'),
   },
 ];
 
+const num = (value: number, digits = 1) => String(Number(formatNum(value, digits))).replace('-', '−');
+
+function explain(scene: Scene, x: number, flag: number | null): string {
+  const isBox = scene.id === 'box';
+  if (flag === null) {
+    return isBox
+      ? 'A small cut gives a wide, shallow box. A large cut gives a tall, narrow one. Drag P to the cut you think is best, then set your flag.'
+      : 'More depth uses fence at both ends, so less is left for the width. Drag P to the shape you think is best, then set your flag.';
+  }
+  const gain = num(scene.gain(x));
+  const loss = num(scene.loss(x));
+  const unit = isBox ? 'in³' : 'm²';
+  const value = num(scene.value(x));
+  const compare = flag === x ? '' : ` Your flag gives ${num(scene.value(flag))} ${unit}.`;
+  if (x === 0) return isBox ? 'With no cut there are no walls, so the box holds nothing. The first thin layer would be as large as the whole sheet.' : 'With no depth there is no land. The first step would gain a strip 120 m long and lose almost nothing.';
+  if (x === scene.xEnd) return isBox ? 'The cuts meet in the middle. The floor is gone, so the box holds nothing.' : 'The two ends use all the fence. The width is 0, so there is no land.';
+  if (x === scene.best) {
+    if (scene.id === 'limit') return `The gain is ${gain} and the loss is only ${loss}, so the area is still growing. The limit stops you here. The largest allowed area is ${value} m², at the end of the interval, where the slope is ${num(scene.gain(x) - scene.loss(x))} and not 0.${compare}`;
+    return isBox
+      ? `The floor and the four walls have the same area, ${gain} in². A small step gains as much as it loses, so the graph is level. This is the largest volume, ${value} in³.${compare}`
+      : `The bars match. A small step gains as much as it loses, so the graph is level. This is the largest area, ${value} m². It is twice as wide as it is deep, so the far side takes half the fence.${compare}`;
+  }
+  const deeper = scene.gain(x) > scene.loss(x);
+  const change = isBox
+    ? `A deeper cut adds a layer as large as the floor, ${gain} in². It shaves a layer from the four walls, ${loss} in².`
+    : `One step deeper gains a strip ${gain} m long. It loses a strip at each end, ${loss} m in total. All three strips are dx thick, so only their lengths matter.`;
+  return `${change} The ${deeper ? 'gain is larger, so the graph rises' : 'loss is larger, so the graph falls'}.${flag === x ? ` Is your ${isBox ? 'cut' : 'pasture'} too deep, or not deep enough?` : ''}`;
+}
+
 export function AppliedOptimizationViz() {
-  const uid = useId().replace(/:/g, '');
-  const leftClipId = `ao-left-${uid}`;
-  const rightClipId = `ao-right-${uid}`;
+  const [view, setView] = useState<View>(PROMPTS[0].view);
+  const [active, setActive] = useState<number | null>(0);
+  const [width, setWidth] = useState(680);
+  const svgRef = useRef<SVGSVGElement>(null);
+  const dragging = useRef<string | null>(null);
+  const uid = useId();
+  const hatch = `url(#${uid}-loss)`;
 
-  const [presetId, setPresetId] = useState<OptimizationPresetId>('open-box');
-  const [x, setX] = useState<number>(getOptimizationPreset('open-box').defaultX);
-  const [draggingPane, setDraggingPane] = useState<'left' | 'right' | null>(null);
-  const [activePromptId, setActivePromptId] = useState<string>('');
+  useEffect(() => {
+    const observer = new ResizeObserver(([entry]) => setWidth(Math.max(240, entry.contentRect.width)));
+    observer.observe(svgRef.current!);
+    return () => observer.disconnect();
+  }, []);
 
-  const svgRef = useRef<SVGSVGElement | null>(null);
-  const meta = getOptimizationPreset(presetId);
-  const clampedX = clamp(x, meta.dragMin, meta.dragMax);
-  const evaluation = useMemo(() => evaluateOptimization(presetId, clampedX), [presetId, clampedX]);
+  const { x, flag } = view;
+  const scene = SCENES[view.scene];
+  const isBox = scene.id === 'box';
+  const shown = flag !== null;
+  const gain = scene.gain(x);
+  const loss = scene.loss(x);
+  const slope = gain - loss;
+  const value = scene.value(x);
+  // A step cannot go past the shape that vanishes.
+  const dx = Math.min(view.dx, scene.xEnd - x);
+  const balanced = x === scene.best && scene.id !== 'limit';
+  const unitName = isBox ? 'in' : 'm';
+  const valueUnit = isBox ? 'in³' : 'm²';
 
-  const rightTransform = useMemo(
-    () => createPlotTransform(meta.plotBounds, RIGHT_W, RIGHT_H),
-    [meta.plotBounds],
-  );
+  // The shape stands over its two bars. The graph is beside them, or below them on a phone.
+  const wide = width >= 560;
+  const font = wide ? 13 : 11;
+  const left = 16;
+  const room = (wide ? width * 0.56 : width - 16) - left;
+  const top = isBox ? 46 : 62;
+  const unit = isBox ? Math.min(room / 13, 19) : room / 120;
+  const sx = (metres: number) => left + metres * unit;
+  const sy = (metres: number) => top + metres * unit;
+  const foldY = sy(8) + 6.2 * unit;
+  const barsTop = isBox ? foldY + 26 : sy(60) + 26;
+  const barUnit = isBox ? room / 80 : unit;
+  const barsEnd = barsTop + 104;
 
-  const inscribedTransform = useMemo(
-    () =>
-      createPlotTransform(
-        { xMin: -2.35, xMax: 2.35, yMin: -0.55, yMax: 4.55 },
-        INSCRIBED_PLOT_W,
-        INSCRIBED_PLOT_H,
-      ),
-    [],
-  );
+  const graphLeft = wide ? left + room + 58 : 42;
+  const graphRight = width - 26;
+  const graphTop = wide ? 46 : barsEnd + 52;
+  const graphFloor = wide ? barsEnd - 18 : graphTop + 220;
+  const height = graphFloor + 38;
+  const xSpan = scene.xEnd * 1.08;
+  const ySpan = isBox ? 78 : 2350;
+  const gx = (t: number) => graphLeft + (t / xSpan) * (graphRight - graphLeft);
+  const gy = (t: number) => graphFloor - (t / ySpan) * (graphFloor - graphTop);
+  const curve = (from: number, to: number) =>
+    Array.from({ length: 81 }, (_, i) => {
+      const t = from + ((to - from) * i) / 80;
+      return `${i ? 'L' : 'M'}${gx(t).toFixed(2)} ${gy(scene.value(t)).toFixed(2)}`;
+    }).join('');
+  const reach = scene.xEnd * 0.2;
+  const lane = wide ? 9 : 7;
+  const climb = gy(value + gain * dx);
+  const landing = gy(value + slope * dx);
+  const arrival = gy(scene.value(x + dx));
 
-  const objectivePath = useMemo(() => {
-    const pts = sampleObjectiveCurve(presetId, 160);
-    return buildPolylinePath(pts, rightTransform);
-  }, [presetId, rightTransform]);
-
-  const parabolaPath = useMemo(() => {
-    const pts = sampleParabolaForInscribed(120);
-    return buildPolylinePath(pts, inscribedTransform);
-  }, [inscribedTransform]);
-
-  // Open-box physical layout geometry
-  const sheetCx = LEFT_X + LEFT_W / 2;
-  const sheetCy = LEFT_Y + 186;
-  const sheetScale = 28; // 10 * 28 = 280px, 8 * 28 = 224px
-  const sheetW = 10 * sheetScale;
-  const sheetH = 8 * sheetScale;
-  const sheetLeft = sheetCx - sheetW / 2;
-  const sheetTop = sheetCy - sheetH / 2;
-
-  // River-fence physical layout geometry
-  const riverBankY = LEFT_Y + 114;
-  const riverCx = LEFT_X + LEFT_W / 2;
-  const riverScale = 2.65; // 120 * 2.65 = 318px max width, 60 * 2.65 = 159px max depth
-
-  const clientToSvg = (clientX: number, clientY: number) => {
-    const svg = svgRef.current;
-    if (!svg) return { sx: 0, sy: 0 };
-    const rect = svg.getBoundingClientRect();
-    return {
-      sx: ((clientX - rect.left) / rect.width) * SVG_WIDTH,
-      sy: ((clientY - rect.top) / rect.height) * SVG_HEIGHT,
-    };
+  const change = (next: Partial<View>) => {
+    setView((prev) => ({ ...prev, ...next }));
+    setActive(null);
   };
+  const moveX = (next: number) => setView((prev) => ({ ...prev, x: settle(scene, next) }));
 
-  const updateFromLeftPane = (sx: number, sy: number) => {
-    if (presetId === 'open-box') {
-      const dxLeft = Math.abs(sx - sheetLeft);
-      const dxRight = Math.abs(sheetLeft + sheetW - sx);
-      const dyTop = Math.abs(sy - sheetTop);
-      const dyBot = Math.abs(sheetTop + sheetH - sy);
-      const distX = Math.min(dxLeft, dxRight);
-      const distY = Math.min(dyTop, dyBot);
-      const cutPx = Math.max(distX, distY);
-      setX(clamp(cutPx / sheetScale, meta.dragMin, meta.dragMax));
-    } else if (presetId === 'inscribed-rect') {
-      const localX = clamp(sx - (LEFT_X + INSCRIBED_PAD_X), 0, INSCRIBED_PLOT_W);
-      const wx = Math.abs(inscribedTransform.toWorldX(localX));
-      setX(clamp(wx, meta.dragMin, meta.dragMax));
-    } else {
-      const depthPx = clamp(sy - riverBankY, 0, 60 * riverScale);
-      setX(clamp(depthPx / riverScale, meta.dragMin, meta.dragMax));
-    }
+  const drag = (event: PointerEvent<SVGSVGElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const px = event.clientX - rect.left;
+    if (dragging.current === 'graph') return moveX(((px - graphLeft) / (graphRight - graphLeft)) * xSpan);
+    const across = (px - left) / unit;
+    const down = (event.clientY - rect.top - top) / unit;
+    // The nearest point on the path that the corner can follow.
+    moveX(isBox ? (10 - across + 8 - down) / 2 : (120 - across + down) / 2);
   };
-
-  const updateFromRightPane = (sx: number) => {
-    const localX = clamp(sx - RIGHT_X, 0, RIGHT_W);
-    const wx = rightTransform.toWorldX(localX);
-    setX(clamp(wx, meta.dragMin, meta.dragMax));
-  };
-
-  const handleSvgPointerDown = (event: React.PointerEvent<SVGSVGElement>) => {
-    const { sx, sy } = clientToSvg(event.clientX, event.clientY);
+  const handlePointerDown = (event: PointerEvent<SVGSVGElement>) => {
+    const target = (event.target as Element).closest('[data-drag]')?.getAttribute('data-drag');
+    if (!target) return;
     event.currentTarget.setPointerCapture(event.pointerId);
-    setActivePromptId('');
-    if (sx >= RIGHT_X) {
-      setDraggingPane('right');
-      updateFromRightPane(sx);
-    } else {
-      setDraggingPane('left');
-      updateFromLeftPane(sx, sy);
-    }
+    dragging.current = target;
+    drag(event);
   };
 
-  const handleSvgPointerMove = (event: React.PointerEvent<SVGSVGElement>) => {
-    if (!draggingPane) return;
-    const { sx, sy } = clientToSvg(event.clientX, event.clientY);
-    if (draggingPane === 'right') {
-      updateFromRightPane(sx);
-    } else {
-      updateFromLeftPane(sx, sy);
-    }
-  };
+  const handle = (where: string, cx: number, cy: number) => (
+    <g data-drag={where} style={{ cursor: where === 'graph' ? 'ew-resize' : 'move', touchAction: 'none' }}>
+      <circle cx={cx} cy={cy} r={20} fill="transparent" />
+      <circle cx={cx} cy={cy} r={10} fill={CURVE} stroke="var(--math-handle-ring)" strokeWidth={2} />
+      <text x={cx} y={cy + 4} textAnchor="middle" fontSize={11} fontWeight={700} fill="var(--math-handle-label)">P</text>
+    </g>
+  );
+  const lost = (rect: { x: number; y: number; width: number; height: number }) => (
+    <rect {...rect} fill={hatch} stroke={AREA} strokeWidth={1.2} />
+  );
 
-  const handleSvgPointerUp = (event: React.PointerEvent<SVGSVGElement>) => {
-    if (draggingPane) {
-      try {
-        event.currentTarget.releasePointerCapture(event.pointerId);
-      } catch {
-        // Ignore if already released
-      }
-    }
-    setDraggingPane(null);
-  };
+  // Both ends move in as x grows, so the middle of the pasture stays put.
+  const w = 120 - 2 * x;
+  const near = sx(x);
+  const far = sx(120 - x);
+  const roomy = w * unit > 190;
+  const inside = w * unit > 110;
+  const labelX = inside ? sx(60) : far + 14;
+  const labelAnchor = inside ? 'middle' : 'start';
+  const pasture = (
+    <>
+      <rect x={left - 8} y={top - 26} width={room + 16} height={24} fill="var(--bg-accent-soft)" />
+      <text x={left + room / 2} y={top - 10} textAnchor="middle" fill={LABEL}>river, no fence needed</text>
+      {scene.xMax < scene.xEnd && (
+        <>
+          <rect x={left - 8} y={sy(scene.xMax)} width={room + 16} height={(scene.xEnd - scene.xMax) * unit} fill={GUESS} fillOpacity={0.12} />
+          <line x1={left - 8} x2={sx(120) + 8} y1={sy(scene.xMax)} y2={sy(scene.xMax)} stroke={GUESS} strokeWidth={2} />
+          <text x={sx(14)} y={sy(scene.xEnd) - 8} fill={LABEL}>deeper than 20 m: not allowed</text>
+        </>
+      )}
+      <rect x={near} y={sy(0)} width={w * unit} height={x * unit} fill={AREA} fillOpacity={0.14} />
+      {shown && dx > 0 && (
+        <>
+          <rect x={near} y={sy(x)} width={w * unit} height={dx * unit} fill={AREA} fillOpacity={0.12} stroke={AREA} strokeDasharray="3 3" />
+          <rect x={sx(x + dx)} y={sy(x)} width={(w - 2 * dx) * unit} height={dx * unit} fill={AREA} fillOpacity={0.6} />
+          {[x, 120 - x - dx].map((from) => <g key={from}>{lost({ x: sx(from), y: sy(0), width: dx * unit, height: x * unit })}</g>)}
+        </>
+      )}
+      {shown && flag !== x && (
+        <path d={`M${sx(flag)} ${sy(0)}V${sy(flag)}H${sx(120 - flag)}V${sy(0)}`} fill="none" stroke={GUESS} strokeWidth={1.6} strokeDasharray="5 4" />
+      )}
+      <path d={`M${near} ${sy(0)}V${sy(x)}H${far}V${sy(0)}`} fill="none" stroke="var(--text-primary)" strokeWidth={3} strokeLinejoin="round" />
+      <g fontWeight={700} {...HALO}>
+        <text x={roomy ? sx(shown ? x + dx : x) + 8 : labelX} y={sy(x / 2) + (roomy ? (x < 8 ? 2 : 5) : -5)} textAnchor={roomy ? 'start' : labelAnchor} fill={INPUT}>{x > 3 && `x = ${num(x)} m`}</text>
+        <text x={roomy ? sx(60) + 18 : labelX} y={roomy ? sy(x) - 7 : sy(x / 2) + 13} textAnchor={labelAnchor} fill={AREA}>{x > 5 && `w = ${num(w)} m`}</text>
+      </g>
+    </>
+  );
 
-  const handleSelectPreset = (nextId: OptimizationPresetId) => {
-    const nextMeta = getOptimizationPreset(nextId);
-    setPresetId(nextId);
-    setX(nextMeta.defaultX);
-    setActivePromptId('');
-  };
+  const a = 10 - 2 * x;
+  const b = 8 - 2 * x;
+  const cuts = [[0, 0], [10 - x, 0], [0, 8 - x], [10 - x, 8 - x]];
+  // The folded box in an oblique view: right, back and up.
+  const foldX = left + 0.4 * unit;
+  const slab = shown ? dx : 0;
+  const corners = (points: number[][]) => points.map(([r, back, up]) => `${foldX + (r + 0.45 * back) * unit},${foldY - (up + slab + 0.3 * back) * unit}`).join(' ');
+  const wallFill = shown ? hatch : 'none';
+  const box = (
+    <>
+      <text x={left} y={top - 10} fill={LABEL}>10 × 8 in sheet</text>
+      <rect x={sx(0)} y={sy(0)} width={10 * unit} height={8 * unit} fill="none" stroke={GUESS} strokeDasharray="4 3" />
+      <rect x={sx(x)} y={sy(x)} width={a * unit} height={b * unit} fill={AREA} fillOpacity={shown ? 0.55 : 0.16} />
+      {[[x, 0, a, x], [x, 8 - x, a, x], [0, x, x, b], [10 - x, x, x, b]].map(([r, d, across, down], i) => (
+        <rect key={i} x={sx(r)} y={sy(d)} width={across * unit} height={down * unit} fill={wallFill} stroke={AREA} strokeWidth={1.2} />
+      ))}
+      {cuts.map(([r, d], i) => <rect key={i} x={sx(r)} y={sy(d)} width={x * unit} height={x * unit} fill={GUESS} fillOpacity={0.08} />)}
+      {shown && flag !== x && <rect x={sx(flag)} y={sy(flag)} width={(10 - 2 * flag) * unit} height={(8 - 2 * flag) * unit} fill="none" stroke={GUESS} strokeWidth={1.6} strokeDasharray="5 4" />}
+      <line x1={sx(10 - x)} x2={sx(10)} y1={sy(0)} y2={sy(0)} stroke={INPUT} strokeWidth={4} />
+      <g fontWeight={700} {...HALO}>
+        <text x={sx(10) + 8} y={sy(0) + 5} fill={INPUT}>x = {num(x, 2)}</text>
+        {b * unit > 24 && a * unit > 40 && <text x={sx(5)} y={sy(4) + 5} textAnchor="middle" fill={AREA}>floor</text>}
+      </g>
+      {x > 0 && (
+        <g stroke={AREA} strokeWidth={1.2} strokeLinejoin="round">
+          <polygon points={corners([[0, b, 0], [a, b, 0], [a, b, x], [0, b, x]])} fill={wallFill} />
+          <polygon points={corners([[0, 0, 0], [0, b, 0], [0, b, x], [0, 0, x]])} fill={wallFill} />
+          <polygon points={corners([[0, 0, 0], [a, 0, 0], [a, b, 0], [0, b, 0]])} fill={AREA} fillOpacity={shown ? 0.55 : 0.16} />
+          {shown && (
+            <>
+              <polygon points={corners([[0, 0, -dx], [a, 0, -dx], [a, 0, 0], [0, 0, 0]])} fill={AREA} fillOpacity={0.7} />
+              <polygon points={corners([[a, 0, -dx], [a, b, -dx], [a, b, 0], [a, 0, 0]])} fill={AREA} fillOpacity={0.7} />
+            </>
+          )}
+          <polygon points={corners([[0, 0, 0], [a, 0, 0], [a, 0, x], [0, 0, x]])} fill={wallFill} />
+          <polygon points={corners([[a, 0, 0], [a, b, 0], [a, b, x], [a, 0, x]])} fill={wallFill} />
+        </g>
+      )}
+    </>
+  );
 
-  const applyPrompt = (prompt: DiscoveryPrompt) => {
-    setPresetId(prompt.preset);
-    setX(prompt.x);
-    setActivePromptId(prompt.id);
-  };
+  const losses = isBox ? [a * x, a * x, b * x, b * x] : [x, x];
+  const low = left + Math.min(gain, loss) * barUnit;
+  const high = left + Math.max(gain, loss) * barUnit;
+  const bars = shown ? (
+    <>
+      {/* The far side slides down to become the gain bar. */}
+      {!isBox && <path d={`M${near} ${sy(x + dx)}L${left} ${barsTop + 18}M${far} ${sy(x + dx)}L${left + gain * barUnit} ${barsTop + 18}`} stroke={AREA} strokeDasharray="2 4" />}
+      <g stroke={SLOPE} strokeDasharray="2 3">
+        <line x1={left + gain * barUnit} x2={left + gain * barUnit} y1={barsTop + 32} y2={barsTop + 80} />
+        <line x1={left + loss * barUnit} x2={left + loss * barUnit} y1={barsTop + 68} y2={barsTop + 80} />
+      </g>
+      <rect x={left} y={barsTop + 18} width={gain * barUnit} height={14} fill={AREA} fillOpacity={0.6} stroke={AREA} />
+      {losses.map((length, i) => (
+        <g key={i}>{lost({ x: left + losses.slice(0, i).reduce((sum, part) => sum + part, 0) * barUnit, y: barsTop + 54, width: length * barUnit, height: 14 })}</g>
+      ))}
+      <line x1={low} x2={high} y1={barsTop + 80} y2={barsTop + 80} stroke={SLOPE} strokeWidth={4} />
+      <g fontWeight={700} {...HALO}>
+        <text x={left} y={barsTop + 12} fill={AREA}>+ gain: {isBox ? `floor, ${num(gain)} in²` : `far side, w = ${num(gain)}`}</text>
+        <text x={left} y={barsTop + 48} fill={AREA}>− loss: {isBox ? `four walls, ${num(loss)} in²` : `two ends, x + x = ${num(loss)}`}</text>
+        <text x={left} y={barsTop + 98} fill={SLOPE}>{balanced ? 'gain − loss = 0: they match' : `gain − loss = ${num(slope)}, the slope at P`}</text>
+      </g>
+    </>
+  ) : (
+    <text x={left} y={barsTop + 48} fill={LABEL}>
+      <tspan x={left}>Set your flag to compare what</tspan>
+      <tspan x={left} dy={font * 1.4}>one more step gains and loses.</tspan>
+    </text>
+  );
 
-  // Right pane coordinates
-  const optSx = rightTransform.toScreenX(meta.xOpt);
-  const optSy = rightTransform.toScreenY(meta.optValue);
-  const curSx = rightTransform.toScreenX(evaluation.x);
-  const curSy = rightTransform.toScreenY(evaluation.value);
-  const zeroYScreen = rightTransform.toScreenY(0);
-
-  // Tangent line segment in right pane
-  const tanHalfSpan = (meta.xMax - meta.xMin) * 0.25;
-  const tanX1 = evaluation.x - tanHalfSpan;
-  const tanY1 = evaluation.value + evaluation.derivative * (tanX1 - evaluation.x);
-  const tanX2 = evaluation.x + tanHalfSpan;
-  const tanY2 = evaluation.value + evaluation.derivative * (tanX2 - evaluation.x);
-
-  // Open-box dimensions & isometric preview
-  const boxCutPx = evaluation.x * sheetScale;
-  const boxBaseW = Math.max(0, evaluation.primaryDim);
-  const boxBaseD = Math.max(0, evaluation.secondaryDim);
-  const boxH = evaluation.x;
-  const isoScale = 12.5;
-  const isoOriginX = sheetCx - 10;
-  const isoOriginY = LEFT_Y + LEFT_H - 36;
-  const isoWx = boxBaseW * isoScale;
-  const isoDx = boxBaseD * isoScale * 0.45;
-  const isoDy = boxBaseD * isoScale * 0.3;
-  const isoHz = boxH * isoScale * 1.15;
-
-  // River-fence dimensions
-  const pastureW = evaluation.primaryDim;
-  const pastureD = evaluation.secondaryDim;
-  const pastureWPx = pastureW * riverScale;
-  const pastureDPx = pastureD * riverScale;
-  const pastureLeft = riverCx - pastureWPx / 2;
-  const pastureRight = riverCx + pastureWPx / 2;
-  const pastureBot = riverBankY + pastureDPx;
-
-  // Inscribed rectangle dimensions
-  const rectLeftSx = inscribedTransform.toScreenX(-evaluation.x);
-  const rectRightSx = inscribedTransform.toScreenX(evaluation.x);
-  const rectTopSy = inscribedTransform.toScreenY(evaluation.secondaryDim);
-  const rectBotSy = inscribedTransform.toScreenY(0);
+  const stepText = dx > 0 ? ` On the graph, one step dx climbs by gain · dx, then drops by loss · dx, and lands on the tangent. ${isBox ? 'The pale gap to the curve comes from the edges, where the layers meet. Shrink dx to close it.' : 'The curve ends a little lower. That pale gap is the two pale corners of the pasture. Shrink dx to melt them.'}` : '';
+  const xTicks = isBox ? [0, 1, 2, 3, 4] : [0, 10, 20, 30, 40, 50, 60];
+  const yTicks = isBox ? [0, 20, 40, 60] : [0, 500, 1000, 1500, 2000];
 
   return (
-    <div className="viz-workspace">
+    // The font draws "2x" as "2×" unless its contextual alternates are off.
+    <div className="viz-workspace" style={{ fontFeatureSettings: '"calt" 0' }}>
       <div className="surface-card viz-stage-card">
         <div className="viz-toolbar">
-          <div className="preset-pills" role="group" aria-label="Optimization scenario presets">
-            {OPTIMIZATION_PRESETS.map((p) => (
+          <div className="preset-pills" role="group" aria-label="Problem">
+            {Object.values(SCENES).map((item) => (
               <button
-                key={p.id}
+                key={item.id}
                 type="button"
-                className={`btn btn-sm ${presetId === p.id ? 'is-selected' : ''}`}
-                onClick={() => handleSelectPreset(p.id)}
+                className={`btn btn-sm ${item.id === scene.id ? 'is-selected' : ''}`}
+                aria-pressed={item.id === scene.id}
+                onClick={() => change(open(item.id))}
               >
-                {p.label}
+                {item.label}
               </button>
             ))}
           </div>
-
-          <button
-            type="button"
-            className="btn btn-sm btn-primary"
-            onClick={() => {
-              setX(meta.xOpt);
-              setActivePromptId('');
-            }}
-          >
-            Snap to Optimum
+          <button type="button" className={`btn btn-sm ${shown ? '' : 'btn-primary'}`} onClick={() => setView((prev) => ({ ...prev, flag: shown ? null : x }))}>
+            {shown ? 'Hide and guess again' : 'Set my flag here'}
           </button>
         </div>
 
@@ -276,820 +309,151 @@ export function AppliedOptimizationViz() {
           <svg
             ref={svgRef}
             className="viz-svg"
-            style={{ aspectRatio: '800 / 500' }}
-            viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
+            viewBox={`0 0 ${width} ${height}`}
+            style={{ aspectRatio: `${width} / ${height}`, touchAction: 'pan-y' }}
+            fontSize={font}
+            fontFamily="var(--font-sans)"
+            onPointerDown={handlePointerDown}
+            onPointerMove={(event) => dragging.current && drag(event)}
+            onPointerUp={() => (dragging.current = null)}
+            onPointerCancel={() => (dragging.current = null)}
             role="img"
-            aria-label="Synchronized physical geometry and objective curve for applied optimization"
-            onPointerDown={handleSvgPointerDown}
-            onPointerMove={handleSvgPointerMove}
-            onPointerUp={handleSvgPointerUp}
-            onPointerCancel={handleSvgPointerUp}
+            aria-label={`${isBox ? `A box with a cut of ${num(x, 2)} in, a floor of ${num(a, 2)} by ${num(b, 2)} in` : `A pasture ${num(x)} m deep and ${num(w)} m wide`}. ${shown ? `The gain is ${num(gain)} and the loss is ${num(loss)}, so the ${isBox ? 'volume' : 'area'} graph has slope ${num(slope)} at height ${num(value)}.` : 'The bars and the graph are hidden until you set a flag.'}`}
           >
             <defs>
-              <clipPath id={leftClipId}>
-                <rect x={0} y={0} width={LEFT_W} height={LEFT_H} rx={8} />
-              </clipPath>
-              <clipPath id={rightClipId}>
-                <rect x={0} y={0} width={RIGHT_W} height={RIGHT_H} rx={8} />
+              <pattern id={`${uid}-loss`} width={6} height={6} patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                <line x1={0} x2={0} y1={0} y2={6} stroke={AREA} strokeWidth={2.2} />
+              </pattern>
+              <clipPath id={`${uid}-graph`}>
+                <rect x={graphLeft} y={graphTop - 10} width={graphRight - graphLeft} height={graphFloor - graphTop + 24} />
               </clipPath>
             </defs>
 
-            {/* Pane frames */}
-            <rect
-              x={LEFT_X}
-              y={LEFT_Y}
-              width={LEFT_W}
-              height={LEFT_H}
-              rx={10}
-              fill="var(--math-canvas-bg)"
-              stroke="var(--math-grid-major)"
-              strokeWidth={1.2}
-            />
-            <rect
-              x={RIGHT_X}
-              y={RIGHT_Y}
-              width={RIGHT_W}
-              height={RIGHT_H}
-              rx={10}
-              fill="var(--math-canvas-bg)"
-              stroke="var(--math-grid-major)"
-              strokeWidth={1.2}
-            />
+            <g fontWeight={600} fill="var(--text-primary)">
+              <text x={left} y={20}>{isBox ? 'The sheet, and the box it makes' : 'The pasture, seen from above'}</text>
+              <text x={graphLeft - 26} y={wide ? 20 : graphTop - 24}>{isBox ? 'Volume V' : 'Area A'} = {shown ? `${num(value)} ${valueUnit}` : '?'}</text>
+            </g>
 
-            {/* LEFT PANE: Physical model */}
-            <g transform={`translate(${LEFT_X}, ${LEFT_Y})`} clipPath={`url(#${leftClipId})`}>
-              {/* Header badge */}
-              <rect
-                x={12}
-                y={10}
-                width={176}
-                height={24}
-                rx={6}
-                fill="var(--math-callout-bg)"
-                stroke="var(--math-callout-border)"
-              />
-              <text
-                x={22}
-                y={26}
-                fill="var(--text-secondary)"
-                fontSize="12"
-                fontWeight="700"
-                fontFamily="var(--font-sans)"
-              >
-                PHYSICAL SETUP (DRAG)
-              </text>
+            {isBox ? box : pasture}
+            {bars}
+            {handle('shape', isBox ? sx(10 - x) : far, isBox ? sy(8 - x) : sy(x))}
 
-              {presetId === 'open-box' && (
-                <g transform={`translate(${-LEFT_X}, ${-LEFT_Y})`}>
-                  {/* Full 10x8 sheet */}
-                  <rect
-                    x={sheetLeft}
-                    y={sheetTop}
-                    width={sheetW}
-                    height={sheetH}
-                    fill="var(--bg-subtle)"
-                    stroke="var(--math-axis)"
-                    strokeWidth={1.5}
-                  />
-
-                  {/* Folded base area */}
-                  <rect
-                    x={sheetLeft + boxCutPx}
-                    y={sheetTop + boxCutPx}
-                    width={Math.max(0, sheetW - 2 * boxCutPx)}
-                    height={Math.max(0, sheetH - 2 * boxCutPx)}
-                    fill="var(--math-area)"
-                    fillOpacity={0.22}
-                    stroke="var(--math-area)"
-                    strokeWidth={1.6}
-                    strokeDasharray="5 4"
-                  />
-
-                  {/* Four corner cutouts */}
-                  {[
-                    [sheetLeft, sheetTop],
-                    [sheetLeft + sheetW - boxCutPx, sheetTop],
-                    [sheetLeft, sheetTop + sheetH - boxCutPx],
-                    [sheetLeft + sheetW - boxCutPx, sheetTop + sheetH - boxCutPx],
-                  ].map(([cx, cy], idx) => (
-                    <rect
-                      key={idx}
-                      x={cx}
-                      y={cy}
-                      width={boxCutPx}
-                      height={boxCutPx}
-                      fill="var(--math-delta-fill)"
-                      stroke="var(--math-delta-stroke)"
-                      strokeWidth={1.4}
-                      strokeDasharray="4 3"
-                    />
-                  ))}
-
-                  {/* Fold lines extending across flaps */}
-                  <line
-                    x1={sheetLeft + boxCutPx}
-                    y1={sheetTop}
-                    x2={sheetLeft + boxCutPx}
-                    y2={sheetTop + sheetH}
-                    stroke="var(--math-area)"
-                    strokeWidth={1}
-                    strokeDasharray="4 4"
-                    opacity={0.65}
-                  />
-                  <line
-                    x1={sheetLeft + sheetW - boxCutPx}
-                    y1={sheetTop}
-                    x2={sheetLeft + sheetW - boxCutPx}
-                    y2={sheetTop + sheetH}
-                    stroke="var(--math-area)"
-                    strokeWidth={1}
-                    strokeDasharray="4 4"
-                    opacity={0.65}
-                  />
-                  <line
-                    x1={sheetLeft}
-                    y1={sheetTop + boxCutPx}
-                    x2={sheetLeft + sheetW}
-                    y2={sheetTop + boxCutPx}
-                    stroke="var(--math-area)"
-                    strokeWidth={1}
-                    strokeDasharray="4 4"
-                    opacity={0.65}
-                  />
-                  <line
-                    x1={sheetLeft}
-                    y1={sheetTop + sheetH - boxCutPx}
-                    x2={sheetLeft + sheetW}
-                    y2={sheetTop + sheetH - boxCutPx}
-                    stroke="var(--math-area)"
-                    strokeWidth={1}
-                    strokeDasharray="4 4"
-                    opacity={0.65}
-                  />
-
-                  {/* Top sheet width label: 10 in */}
-                  <rect
-                    x={sheetCx - 48}
-                    y={sheetTop - 26}
-                    width={96}
-                    height={20}
-                    rx={5}
-                    fill="var(--math-callout-bg)"
-                    stroke="var(--math-callout-border)"
-                  />
-                  <text
-                    x={sheetCx}
-                    y={sheetTop - 12}
-                    textAnchor="middle"
-                    fill="var(--text-primary)"
-                    fontSize="11"
-                    fontWeight="600"
-                    fontFamily="var(--font-mono)"
-                  >
-                    10 in sheet
-                  </text>
-
-                  {/* Base dimensions inside box */}
-                  <rect
-                    x={sheetCx - 72}
-                    y={sheetCy - 12}
-                    width={144}
-                    height={24}
-                    rx={5}
-                    fill="var(--math-callout-bg)"
-                    stroke="var(--math-callout-border)"
-                  />
-                  <text
-                    x={sheetCx}
-                    y={sheetCy + 4}
-                    textAnchor="middle"
-                    fill="var(--math-area)"
-                    fontSize="11.5"
-                    fontWeight="700"
-                    fontFamily="var(--font-mono)"
-                  >
-                    {`${formatNum(boxBaseW, 2)} × ${formatNum(boxBaseD, 2)}`}
-                  </text>
-
-                  {/* Cutout x pill */}
-                  <rect
-                    x={sheetLeft + boxCutPx + 10}
-                    y={sheetTop + boxCutPx + 8}
-                    width={94}
-                    height={22}
-                    rx={6}
-                    fill="var(--math-callout-bg)"
-                    stroke="var(--math-handle-p)"
-                  />
-                  <text
-                    x={sheetLeft + boxCutPx + 57}
-                    y={sheetTop + boxCutPx + 23}
-                    textAnchor="middle"
-                    fill="var(--math-handle-p)"
-                    fontSize="11.5"
-                    fontWeight="700"
-                    fontFamily="var(--font-mono)"
-                  >
-                    {`x = ${formatNum(evaluation.x, 2)}`}
-                  </text>
-
-                  {/* Draggable corner cutout handle */}
-                  <circle
-                    cx={sheetLeft + boxCutPx}
-                    cy={sheetTop + boxCutPx}
-                    r={9}
-                    fill="var(--math-handle-p)"
-                    stroke="var(--math-handle-ring)"
-                    strokeWidth={2.5}
-                    style={{ cursor: 'grab' }}
-                  />
-
-                  {/* Mini 3D isometric folded box preview */}
-                  <g>
-                    <rect
-                      x={LEFT_X + 16}
-                      y={LEFT_Y + 344}
-                      width={LEFT_W - 32}
-                      height={112}
-                      rx={8}
-                      fill="var(--bg-subtle)"
-                      stroke="var(--border-color)"
-                    />
-                    <text
-                      x={LEFT_X + 28}
-                      y={LEFT_Y + 365}
-                      fill="var(--text-secondary)"
-                      fontSize="11"
-                      fontWeight="700"
-                      fontFamily="var(--font-sans)"
-                    >
-                      FOLDED 3D PREVIEW
-                    </text>
-                    <text
-                      x={LEFT_X + 28}
-                      y={LEFT_Y + 384}
-                      fill="var(--math-area)"
-                      fontSize="12"
-                      fontWeight="700"
-                      fontFamily="var(--font-mono)"
-                    >
-                      {`V = ${formatNum(evaluation.value, 2)} in³`}
-                    </text>
-                    <text
-                      x={LEFT_X + 28}
-                      y={LEFT_Y + 402}
-                      fill="var(--text-muted)"
-                      fontSize="11"
-                      fontFamily="var(--font-mono)"
-                    >
-                      {`h = ${formatNum(boxH, 2)} in`}
-                    </text>
-
-                    {/* Isometric open-top box */}
-                    {(() => {
-                      const bx = isoOriginX - isoWx * 0.25 + 48;
-                      const by = isoOriginY;
-                      const p0 = `${bx},${by}`;
-                      const p1 = `${bx + isoWx},${by}`;
-                      const p2 = `${bx + isoWx + isoDx},${by - isoDy}`;
-                      const p3 = `${bx + isoDx},${by - isoDy}`;
-                      const q0 = `${bx},${by - isoHz}`;
-                      const q1 = `${bx + isoWx},${by - isoHz}`;
-                      const q2 = `${bx + isoWx + isoDx},${by - isoDy - isoHz}`;
-                      const q3 = `${bx + isoDx},${by - isoDy - isoHz}`;
-                      return (
-                        <g>
-                          {/* Back interior */}
-                          <polygon
-                            points={`${p3} ${p2} ${q2} ${q3}`}
-                            fill="var(--math-area)"
-                            fillOpacity={0.14}
-                            stroke="var(--math-area)"
-                            strokeWidth={1.2}
-                          />
-                          {/* Left interior */}
-                          <polygon
-                            points={`${p0} ${p3} ${q3} ${q0}`}
-                            fill="var(--math-area)"
-                            fillOpacity={0.2}
-                            stroke="var(--math-area)"
-                            strokeWidth={1.2}
-                          />
-                          {/* Front face */}
-                          <polygon
-                            points={`${p0} ${p1} ${q1} ${q0}`}
-                            fill="var(--math-area)"
-                            fillOpacity={0.32}
-                            stroke="var(--math-curve)"
-                            strokeWidth={1.5}
-                          />
-                          {/* Right face */}
-                          <polygon
-                            points={`${p1} ${p2} ${q2} ${q1}`}
-                            fill="var(--math-area)"
-                            fillOpacity={0.25}
-                            stroke="var(--math-curve)"
-                            strokeWidth={1.5}
-                          />
-                        </g>
-                      );
-                    })()}
-                  </g>
-                </g>
-              )}
-
-              {presetId === 'inscribed-rect' && (
-                <g transform={`translate(${INSCRIBED_PAD_X}, ${INSCRIBED_PAD_TOP})`}>
-                  <PlotGrid transform={inscribedTransform} xLabel="x" yLabel="y" />
-                  {/* Inscribed rectangle */}
-                  <rect
-                    x={rectLeftSx}
-                    y={rectTopSy}
-                    width={Math.max(0, rectRightSx - rectLeftSx)}
-                    height={Math.max(0, rectBotSy - rectTopSy)}
-                    fill="var(--math-area)"
-                    fillOpacity={0.24}
-                    stroke="var(--math-area)"
-                    strokeWidth={2}
-                  />
-                  {/* Parabola y = 4 - x^2 */}
-                  <path
-                    d={parabolaPath}
-                    fill="none"
-                    stroke="var(--math-curve)"
-                    strokeWidth="var(--math-curve-width)"
-                    style={{ filter: 'var(--math-glow)' }}
-                  />
-                  {/* Mirror vertex (-x, 4 - x^2) */}
-                  <circle
-                    cx={rectLeftSx}
-                    cy={rectTopSy}
-                    r={5.5}
-                    fill="var(--math-area)"
-                    stroke="var(--math-handle-ring)"
-                    strokeWidth={2}
-                  />
-                  {/* Draggable vertex (x, 4 - x^2) */}
-                  <circle
-                    cx={rectRightSx}
-                    cy={rectTopSy}
-                    r={9}
-                    fill="var(--math-handle-p)"
-                    stroke="var(--math-handle-ring)"
-                    strokeWidth={2.5}
-                    style={{ cursor: 'grab' }}
-                  />
-
-                  {/* Corner pill */}
-                  <rect
-                    x={clamp(rectRightSx - 54, 6, INSCRIBED_PLOT_W - 128)}
-                    y={clamp(rectTopSy - 34, 6, INSCRIBED_PLOT_H - 30)}
-                    width={122}
-                    height={22}
-                    rx={6}
-                    fill="var(--math-callout-bg)"
-                    stroke="var(--math-handle-p)"
-                  />
-                  <text
-                    x={clamp(rectRightSx - 54, 6, INSCRIBED_PLOT_W - 128) + 61}
-                    y={clamp(rectTopSy - 34, 6, INSCRIBED_PLOT_H - 30) + 15}
-                    textAnchor="middle"
-                    fill="var(--math-handle-p)"
-                    fontSize="11"
-                    fontWeight="700"
-                    fontFamily="var(--font-mono)"
-                  >
-                    {`(${formatNum(evaluation.x, 2)}, ${formatNum(evaluation.secondaryDim, 2)})`}
-                  </text>
-
-                  {/* Dimensions summary pill at bottom */}
-                  <rect
-                    x={12}
-                    y={INSCRIBED_PLOT_H - 36}
-                    width={216}
-                    height={24}
-                    rx={6}
-                    fill="var(--math-callout-bg)"
-                    stroke="var(--math-callout-border)"
-                  />
-                  <text
-                    x={22}
-                    y={INSCRIBED_PLOT_H - 20}
-                    fill="var(--math-area)"
-                    fontSize="11.5"
-                    fontWeight="700"
-                    fontFamily="var(--font-mono)"
-                  >
-                    {`w = ${formatNum(evaluation.primaryDim, 2)}, h = ${formatNum(evaluation.secondaryDim, 2)}`}
-                  </text>
-                </g>
-              )}
-
-              {presetId === 'river-fence' && (
-                <g transform={`translate(${-LEFT_X}, ${-LEFT_Y})`}>
-                  {/* River water band */}
-                  <rect
-                    x={LEFT_X + 16}
-                    y={LEFT_Y + 50}
-                    width={LEFT_W - 32}
-                    height={64}
-                    rx={8}
-                    fill="var(--math-curve)"
-                    fillOpacity={0.14}
-                    stroke="var(--math-curve)"
-                    strokeOpacity={0.35}
-                    strokeWidth={1}
-                  />
-                  <path
-                    d={`M ${LEFT_X + 28} ${LEFT_Y + 76} Q ${LEFT_X + 90} ${LEFT_Y + 66}, ${LEFT_X + 150} ${LEFT_Y + 76} T ${LEFT_X + 270} ${LEFT_Y + 76} T ${LEFT_X + 354} ${LEFT_Y + 76}`}
-                    fill="none"
-                    stroke="var(--math-curve)"
-                    strokeWidth={1.6}
-                    strokeOpacity={0.6}
-                  />
-                  <path
-                    d={`M ${LEFT_X + 42} ${LEFT_Y + 94} Q ${LEFT_X + 104} ${LEFT_Y + 85}, ${LEFT_X + 164} ${LEFT_Y + 94} T ${LEFT_X + 284} ${LEFT_Y + 94} T ${LEFT_X + 350} ${LEFT_Y + 94}`}
-                    fill="none"
-                    stroke="var(--math-curve)"
-                    strokeWidth={1.4}
-                    strokeOpacity={0.45}
-                  />
-                  <rect
-                    x={riverCx - 54}
-                    y={LEFT_Y + 56}
-                    width={108}
-                    height={20}
-                    rx={5}
-                    fill="var(--math-callout-bg)"
-                    stroke="var(--math-callout-border)"
-                  />
-                  <text
-                    x={riverCx}
-                    y={LEFT_Y + 70}
-                    textAnchor="middle"
-                    fill="var(--math-curve)"
-                    fontSize="11"
-                    fontWeight="700"
-                    fontFamily="var(--font-sans)"
-                  >
-                    RIVER (NO FENCE)
-                  </text>
-
-                  {/* Pasture area */}
-                  <rect
-                    x={pastureLeft}
-                    y={riverBankY}
-                    width={pastureWPx}
-                    height={pastureDPx}
-                    fill="var(--math-area)"
-                    fillOpacity={0.24}
-                  />
-
-                  {/* 3 fenced sides */}
-                  <polyline
-                    points={`${pastureLeft},${riverBankY} ${pastureLeft},${pastureBot} ${pastureRight},${pastureBot} ${pastureRight},${riverBankY}`}
-                    fill="none"
-                    stroke="var(--math-secant)"
-                    strokeWidth={3.5}
-                    strokeLinejoin="round"
-                  />
-
-                  {/* Pasture area center label */}
-                  {pastureWPx > 96 && pastureDPx > 34 && (
-                    <g>
-                      <rect
-                        x={riverCx - 66}
-                        y={riverBankY + pastureDPx / 2 - 12}
-                        width={132}
-                        height={24}
-                        rx={6}
-                        fill="var(--math-callout-bg)"
-                        stroke="var(--math-callout-border)"
-                      />
-                      <text
-                        x={riverCx}
-                        y={riverBankY + pastureDPx / 2 + 4}
-                        textAnchor="middle"
-                        fill="var(--math-area)"
-                        fontSize="12"
-                        fontWeight="700"
-                        fontFamily="var(--font-mono)"
-                      >
-                        {`A = ${formatNum(evaluation.value, 0)} m²`}
-                      </text>
-                    </g>
+            {/* The graph */}
+            {scene.xMax < scene.xEnd && <rect x={gx(scene.xMax)} y={graphTop} width={graphRight - gx(scene.xMax)} height={graphFloor - graphTop} fill={GUESS} fillOpacity={0.12} />}
+            <g stroke="var(--math-grid-major)">
+              {xTicks.map((t) => <line key={t} x1={gx(t)} x2={gx(t)} y1={graphTop} y2={graphFloor} stroke={t === 0 ? GUESS : undefined} />)}
+              {yTicks.map((t) => <line key={t} x1={graphLeft} x2={graphRight} y1={gy(t)} y2={gy(t)} stroke={t === 0 ? GUESS : undefined} />)}
+            </g>
+            <g fill={LABEL} fontSize={font - 1}>
+              {xTicks.map((t) => <text key={t} x={gx(t)} y={graphFloor + 17} textAnchor="middle">{t}</text>)}
+              {yTicks.slice(1).map((t) => <text key={t} x={graphLeft - 5} y={gy(t) + 4} textAnchor="end">{t}</text>)}
+              <text x={(graphLeft + graphRight) / 2} y={graphFloor + 33} textAnchor="middle">{isBox ? 'cut x (in)' : 'depth x (m)'}</text>
+            </g>
+            <line x1={gx(x)} x2={gx(x)} y1={shown ? gy(value) : graphTop} y2={graphFloor} stroke={INPUT} strokeWidth={1.6} strokeDasharray="4 4" />
+            {shown ? (
+              <>
+                <g clipPath={`url(#${uid}-graph)`}>
+                  {dx > 0 && (
+                    <>
+                      <line x1={gx(x)} x2={gx(x + dx)} y1={gy(value)} y2={gy(value)} stroke={INPUT} strokeWidth={3} />
+                      <rect x={gx(x + dx) - lane} y={climb} width={lane} height={gy(value) - climb} fill={AREA} fillOpacity={0.6} stroke={AREA} />
+                      {lost({ x: gx(x + dx), y: climb, width: lane, height: landing - climb })}
+                      {/* What the tangent misses: on the pasture, the two corners. */}
+                      <rect x={gx(x + dx)} y={Math.min(landing, arrival)} width={lane} height={Math.abs(landing - arrival)} fill={AREA} fillOpacity={0.12} stroke={AREA} strokeDasharray="3 3" />
+                    </>
                   )}
-
-                  {/* Side depth label x */}
-                  <rect
-                    x={clamp(pastureRight + 8, LEFT_X + 20, LEFT_X + LEFT_W - 102)}
-                    y={riverBankY + pastureDPx / 2 - 11}
-                    width={86}
-                    height={22}
-                    rx={5}
-                    fill="var(--math-callout-bg)"
-                    stroke="var(--math-handle-p)"
-                  />
-                  <text
-                    x={clamp(pastureRight + 8, LEFT_X + 20, LEFT_X + LEFT_W - 102) + 43}
-                    y={riverBankY + pastureDPx / 2 + 4}
-                    textAnchor="middle"
-                    fill="var(--math-handle-p)"
-                    fontSize="11.5"
-                    fontWeight="700"
-                    fontFamily="var(--font-mono)"
-                  >
-                    {`x = ${formatNum(pastureD, 1)} m`}
-                  </text>
-
-                  {/* Bottom width label w */}
-                  <rect
-                    x={riverCx - 64}
-                    y={pastureBot + 10}
-                    width={128}
-                    height={22}
-                    rx={5}
-                    fill="var(--math-callout-bg)"
-                    stroke="var(--math-callout-border)"
-                  />
-                  <text
-                    x={riverCx}
-                    y={pastureBot + 25}
-                    textAnchor="middle"
-                    fill="var(--text-primary)"
-                    fontSize="11.5"
-                    fontWeight="700"
-                    fontFamily="var(--font-mono)"
-                  >
-                    {`w = ${formatNum(pastureW, 1)} m`}
-                  </text>
-
-                  {/* Draggable bottom-right corner handle */}
-                  <circle
-                    cx={pastureRight}
-                    cy={pastureBot}
-                    r={9}
-                    fill="var(--math-handle-p)"
-                    stroke="var(--math-handle-ring)"
-                    strokeWidth={2.5}
-                    style={{ cursor: 'ns-resize' }}
-                  />
-
-                  {/* Fence budget meter at bottom */}
-                  <g>
-                    <rect
-                      x={LEFT_X + 16}
-                      y={LEFT_Y + 356}
-                      width={LEFT_W - 32}
-                      height={96}
-                      rx={8}
-                      fill="var(--bg-subtle)"
-                      stroke="var(--border-color)"
-                    />
-                    <text
-                      x={LEFT_X + 28}
-                      y={LEFT_Y + 378}
-                      fill="var(--text-secondary)"
-                      fontSize="11"
-                      fontWeight="700"
-                      fontFamily="var(--font-sans)"
-                    >
-                      120 m FENCE BUDGET: 2x + w = 120
-                    </text>
-
-                    {(() => {
-                      const barX = LEFT_X + 28;
-                      const barY = LEFT_Y + 392;
-                      const barW = LEFT_W - 56;
-                      const barH = 18;
-                      const xPart = (pastureD / 120) * barW;
-                      const wPart = (pastureW / 120) * barW;
-                      return (
-                        <g>
-                          <rect x={barX} y={barY} width={xPart} height={barH} fill="var(--math-handle-p)" fillOpacity={0.75} />
-                          <rect x={barX + xPart} y={barY} width={wPart} height={barH} fill="var(--math-area)" fillOpacity={0.75} />
-                          <rect x={barX + xPart + wPart} y={barY} width={xPart} height={barH} fill="var(--math-handle-p)" fillOpacity={0.75} />
-                          <rect x={barX} y={barY} width={barW} height={barH} fill="none" stroke="var(--border-strong)" strokeWidth={1.2} />
-                        </g>
-                      );
-                    })()}
-
-                    <text
-                      x={LEFT_X + 28}
-                      y={LEFT_Y + 434}
-                      fill="var(--text-primary)"
-                      fontSize="11.5"
-                      fontFamily="var(--font-mono)"
-                    >
-                      {`Ratio w : x = ${formatNum(pastureW / pastureD, 2)} : 1`}
-                    </text>
-                  </g>
+                  <path d={curve(0, scene.xMax)} fill="none" stroke={CURVE} strokeWidth={2.8} />
+                  {scene.xMax < scene.xEnd && <path d={curve(scene.xMax, scene.xEnd)} fill="none" stroke={CURVE} strokeWidth={1.6} strokeDasharray="3 4" />}
+                  <line x1={gx(x - reach)} x2={gx(x + reach)} y1={gy(value - slope * reach)} y2={gy(value + slope * reach)} stroke={SLOPE} strokeWidth={2.2} />
                 </g>
-              )}
-            </g>
-
-            {/* RIGHT PANE: Objective curve */}
-            <g transform={`translate(${RIGHT_X}, ${RIGHT_Y})`} clipPath={`url(#${rightClipId})`}>
-              <PlotGrid transform={rightTransform} xLabel={meta.xSymbol} yLabel={meta.objectiveLabel} />
-
-              {/* Optimum drop line */}
-              <line
-                x1={optSx}
-                y1={optSy}
-                x2={optSx}
-                y2={zeroYScreen}
-                stroke="var(--math-area)"
-                strokeWidth={1.4}
-                strokeDasharray="4 4"
-                opacity={0.7}
-              />
-
-              {/* Objective curve */}
-              <path
-                d={objectivePath}
-                fill="none"
-                stroke="var(--math-curve)"
-                strokeWidth="var(--math-curve-width)"
-                style={{ filter: 'var(--math-glow)' }}
-              />
-
-              {/* Tangent line at current x */}
-              <line
-                x1={rightTransform.toScreenX(tanX1)}
-                y1={rightTransform.toScreenY(tanY1)}
-                x2={rightTransform.toScreenX(tanX2)}
-                y2={rightTransform.toScreenY(tanY2)}
-                stroke={evaluation.isNearOptimum ? 'var(--math-area)' : 'var(--math-tangent)'}
-                strokeWidth={2.4}
-              />
-
-              {/* Peak optimum marker */}
-              <circle
-                cx={optSx}
-                cy={optSy}
-                r={6.5}
-                fill="var(--math-canvas-bg)"
-                stroke="var(--math-area)"
-                strokeWidth={2.5}
-              />
-
-              {/* Current point handle */}
-              <circle
-                cx={curSx}
-                cy={curSy}
-                r={8.5}
-                fill="var(--math-handle-p)"
-                stroke="var(--math-handle-ring)"
-                strokeWidth={2.5}
-                style={{ cursor: 'ew-resize' }}
-              />
-
-              {/* Top-right slope pill (clear of y-axis label) */}
-              <rect
-                x={RIGHT_W - 222}
-                y={10}
-                width={210}
-                height={26}
-                rx={6}
-                fill="var(--math-callout-bg)"
-                stroke={evaluation.isNearOptimum ? 'var(--math-area)' : 'var(--math-tangent)'}
-              />
-              <text
-                x={RIGHT_W - 212}
-                y={27}
-                fill={evaluation.isNearOptimum ? 'var(--math-area)' : 'var(--math-tangent)'}
-                fontSize="12"
-                fontWeight="700"
-                fontFamily="var(--font-mono)"
-              >
-                {`slope f'(x) = ${formatNum(evaluation.derivative, 2)}`}
-              </text>
-
-              {/* Peak pill */}
-              <rect
-                x={clamp(optSx - 58, 10, RIGHT_W - 130)}
-                y={Math.max(42, optSy - 34)}
-                width={116}
-                height={22}
-                rx={6}
-                fill="var(--math-callout-bg)"
-                stroke="var(--math-area)"
-              />
-              <text
-                x={clamp(optSx - 58, 10, RIGHT_W - 130) + 58}
-                y={Math.max(42, optSy - 34) + 15}
-                textAnchor="middle"
-                fill="var(--math-area)"
-                fontSize="11"
-                fontWeight="700"
-                fontFamily="var(--font-mono)"
-              >
-                {`Peak x* = ${formatNum(meta.xOpt, 2)}`}
-              </text>
-            </g>
+                <g stroke={GUESS} strokeWidth={1.8} fill={GUESS}>
+                  <line x1={gx(flag)} x2={gx(flag)} y1={gy(scene.value(flag))} y2={gy(scene.value(flag)) - 34} />
+                  <path d={`M${gx(flag)} ${gy(scene.value(flag)) - 34}l${flag > x ? 14 : -14} 6L${gx(flag)} ${gy(scene.value(flag)) - 22}z`} />
+                </g>
+              </>
+            ) : (
+              <text x={gx(x) + 12} y={(graphTop + graphFloor) / 2} fontSize={font * 2} fontWeight={700} fill={INPUT}>?</text>
+            )}
+            {shown && handle('graph', gx(x), gy(value))}
           </svg>
         </div>
 
         <div className="viz-legend">
-          <span className="legend-item">
-            <span className="legend-swatch" style={{ background: 'var(--math-curve)' }} />
-            Objective <MathTex tex={meta.objectiveLabel} />
-          </span>
-          <span className="legend-item">
-            <span className="legend-swatch" style={{ background: 'var(--math-tangent)' }} />
-            Tangent slope <MathTex tex="f'(x)" />
-          </span>
-          <span className="legend-item">
-            <span className="legend-swatch" style={{ background: 'var(--math-area)' }} />
-            Physical area / optimum <MathTex tex="f'(x^*) = 0" />
-          </span>
+          {shown
+            ? `Drag P in either picture. Solid is gained and hatched is lost${isBox ? ', on the sheet, on the box and on the graph' : ''}.${stepText}`
+            : 'Drag P, or use the slider. The graph appears when you set your flag.'}
         </div>
 
-        <div className="viz-controls-row">
-          <div className="control-field" style={{ gridColumn: 'span 3' }}>
+        <div className="viz-controls-row" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))' }}>
+          <label className="control-field">
             <div className="control-label-row">
-              <label htmlFor="ao-x-slider">
-                Decision variable <MathTex tex={meta.xSymbol} />
-              </label>
-              <span className="mono-val">
-                {formatNum(evaluation.x, 3)} {meta.unitLabel} (optimum {formatNum(meta.xOpt, 3)})
-              </span>
+              <span>{isBox ? 'Cut x' : 'Depth x'}</span>
+              <span className="mono-val">{num(x, 2)} {unitName}</span>
             </div>
-            <input
-              id="ao-x-slider"
-              className="range-slider"
-              type="range"
-              min={meta.dragMin}
-              max={meta.dragMax}
-              step={meta.step}
-              value={evaluation.x}
-              onChange={(e) => {
-                setX(Number(e.target.value));
-                setActivePromptId('');
-              }}
-            />
-          </div>
+            <input className="range-slider" type="range" min={0} max={scene.xMax} step={scene.step} value={x} onChange={(e) => moveX(Number(e.target.value))} />
+          </label>
+          {shown && (
+            <label className="control-field">
+              <div className="control-label-row">
+                <span>Step dx</span>
+                <span className="mono-val">{num(dx, 2)} {unitName}{dx > 0 && dx < view.dx && ', all that is left'}</span>
+              </div>
+              <input className="range-slider" type="range" min={scene.dx.min} max={scene.dx.max} step={scene.dx.min} value={dx} disabled={dx === 0} onChange={(e) => setView((prev) => ({ ...prev, dx: clamp(Number(e.target.value), scene.dx.min, scene.dx.max) }))} />
+            </label>
+          )}
         </div>
       </div>
 
       <aside className="surface-card viz-guide-panel">
-        <span className="eyebrow">Explore → Notice → Connect</span>
-        <h2 className="panel-heading">Applied Optimization Workshop</h2>
+        <div>
+          <span className="eyebrow">Explore → Notice → Connect</span>
+          <h2 className="panel-heading">The Best Shape: Gain Against Loss</h2>
+        </div>
+
+        <div className="insight-callout" aria-live="polite">{explain(scene, x, flag)}</div>
 
         <div className="math-readout-box">
-          <div className="readout-row">
-            <span>Objective</span>
-            <MathTex tex={meta.objectiveTex} />
+          <div className="readout-row" style={{ flexWrap: 'wrap' }}>
+            <span>{isBox ? 'Floor' : 'Fence'}</span>
+            <MathTex tex={isBox ? '(10-2x)(8-2x)' : String.raw`2x + w = 120`} />
           </div>
-          <div className="readout-row">
-            <span>Derivative</span>
-            <MathTex tex={meta.derivativeTex} />
+          <div className="readout-row" style={{ flexWrap: 'wrap' }}>
+            <span>{isBox ? 'Volume' : 'Area'}</span>
+            <MathTex tex={isBox ? 'V = x(10-2x)(8-2x)' : String.raw`A = xw = x(120-2x)`} />
           </div>
-          <div className="readout-row">
-            <span>Current value</span>
-            <span className="mono-val">
-              {formatNum(evaluation.value, 2)} {meta.objectiveUnit}
-            </span>
-          </div>
-          <div className="readout-row">
-            <span>Tangent slope</span>
-            <span
-              className="mono-val"
-              style={{
-                color: evaluation.isNearOptimum ? 'var(--math-area)' : 'var(--math-tangent)',
-              }}
-            >
-              {formatNum(evaluation.derivative, 3)}
-              {evaluation.isNearOptimum ? '  (flat peak!)' : ''}
-            </span>
-          </div>
-          <div className="readout-row">
-            <span>Global optimum</span>
-            <span className="mono-val">
-              x* = {formatNum(meta.xOpt, 3)}, max = {formatNum(meta.optValue, 2)}
-            </span>
-          </div>
+          {shown && (
+            <>
+              <div className="readout-row" style={{ flexWrap: 'wrap' }}>
+                <span>Gain − loss</span>
+                <MathTex tex={isBox ? String.raw`V' = \text{floor} - \text{walls}` : `A' = w - 2x`} />
+              </div>
+              <div className="readout-row" style={{ flexWrap: 'wrap' }}>
+                <span>In terms of x</span>
+                <MathTex tex={isBox ? `V' = 12x^2 - 72x + 80` : `A' = 120 - 4x`} />
+              </div>
+            </>
+          )}
         </div>
 
-        <div className="insight-callout">
-          <strong>Key Intuition:</strong> Every optimization problem balances two competing forces.
-          Before the peak, increasing <MathTex tex="x" /> grows the objective (<MathTex tex="f'(x) > 0" />);
-          past the peak, shrinking another dimension wins (<MathTex tex="f'(x) < 0" />). The sweet spot sits
-          precisely where the tug-of-war stalls at <MathTex tex="f'(x^*) = 0" />.
-        </div>
-
-        <div className="prompt-list">
-          {DISCOVERY_PROMPTS.map((prompt) => (
-            <button
-              key={prompt.id}
-              type="button"
-              className={`prompt-card ${activePromptId === prompt.id ? 'is-active' : ''}`}
-              onClick={() => applyPrompt(prompt)}
-            >
-              <span className="prompt-title">{prompt.title}</span>
-              <span className="prompt-desc">{prompt.description}</span>
-            </button>
-          ))}
+        <div>
+          <h3 className="panel-heading" style={{ fontSize: '1rem', marginBottom: '0.55rem' }}>Predict, then drag</h3>
+          <div className="prompt-list">
+            {PROMPTS.map((item, i) => (
+              <button
+                key={item.title}
+                type="button"
+                className={`prompt-card ${active === i ? 'is-active' : ''}`}
+                style={{ fontFeatureSettings: 'inherit' }}
+                onClick={() => {
+                  setView(item.view);
+                  setActive(i);
+                }}
+              >
+                <span className="prompt-title">{i + 1}. {item.title}</span>
+                <span className="prompt-desc">{item.description}</span>
+              </button>
+            ))}
+          </div>
         </div>
       </aside>
     </div>

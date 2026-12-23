@@ -1,188 +1,83 @@
-import { clamp, type ViewportBounds } from '../shared/plot';
+import { clamp } from '../shared/plot';
 
-export type LinearApproxPresetId = 'sqrt' | 'sine' | 'exp' | 'cubic';
+export type CurveId = 'square' | 'root' | 'sine';
 
-export interface LinearApproxPresetMeta {
-  id: LinearApproxPresetId;
+export interface Curve {
+  id: CurveId;
   label: string;
-  formulaTex: string;
-  derivativeTex: string;
+  f: (x: number) => number;
+  df: (x: number) => number;
+  /** The part of the plane that the graph shows. */
+  view: { xMin: number; xMax: number; yMin: number; yMax: number };
   aMin: number;
   aMax: number;
-  xDomainMin: number;
-  defaultA: number;
-  defaultDx: number;
-  fn: (x: number) => number;
-  dfn: (x: number) => number;
-  d2fn: (x: number) => number;
+  xMax: number;
+  dxMax: number;
+  start: { a: number; dx: number };
+  /** Where the tangent rests once it is level: 0 is the top of the graph, 1 is the bottom. */
+  rest: number;
 }
 
-export const LINEAR_APPROX_PRESETS: ReadonlyArray<LinearApproxPresetMeta> = [
-  {
-    id: 'sqrt',
-    label: '√x',
-    formulaTex: String.raw`f(x) = \sqrt{x}`,
-    derivativeTex: String.raw`f'(x) = \frac{1}{2\sqrt{x}}`,
-    aMin: 0.4,
-    aMax: 8.0,
-    xDomainMin: 0.04,
-    defaultA: 4.0,
-    defaultDx: 0.9,
-    fn: (x) => (x > 0 ? Math.sqrt(x) : Number.NaN),
-    dfn: (x) => (x > 0 ? 0.5 / Math.sqrt(x) : Number.NaN),
-    d2fn: (x) => (x > 0 ? -0.25 / Math.pow(x, 1.5) : Number.NaN),
+export const DX_MIN = 0.05;
+
+export const CURVES: Record<CurveId, Curve> = {
+  square: {
+    id: 'square', label: 'x²', f: (x) => x * x, df: (x) => 2 * x,
+    view: { xMin: 0, xMax: 2.5, yMin: 0, yMax: 5.5 },
+    aMin: 0.3, aMax: 1.3, xMax: 2.3, dxMax: 1, start: { a: 1, dx: 0.5 }, rest: 0.88,
   },
-  {
-    id: 'sine',
-    label: 'sin x',
-    formulaTex: String.raw`f(x) = \sin x`,
-    derivativeTex: String.raw`f'(x) = \cos x`,
-    aMin: -3.2,
-    aMax: 3.2,
-    xDomainMin: -10,
-    defaultA: 0.8,
-    defaultDx: 0.75,
-    fn: (x) => Math.sin(x),
-    dfn: (x) => Math.cos(x),
-    d2fn: (x) => -Math.sin(x),
+  root: {
+    id: 'root', label: '√x', f: Math.sqrt, df: (x) => 0.5 / Math.sqrt(x),
+    view: { xMin: 0, xMax: 5.6, yMin: 0, yMax: 3.3 },
+    aMin: 1, aMax: 5, xMax: 5.2, dxMax: 4.2, start: { a: 4, dx: 1 }, rest: 0.2,
   },
-  {
-    id: 'exp',
-    label: 'e^(0.5x)',
-    formulaTex: String.raw`f(x) = e^{0.5x}`,
-    derivativeTex: String.raw`f'(x) = 0.5e^{0.5x}`,
-    aMin: -2.5,
-    aMax: 3.5,
-    xDomainMin: -10,
-    defaultA: 0.6,
-    defaultDx: 0.9,
-    fn: (x) => Math.exp(0.5 * x),
-    dfn: (x) => 0.5 * Math.exp(0.5 * x),
-    d2fn: (x) => 0.25 * Math.exp(0.5 * x),
+  sine: {
+    id: 'sine', label: 'sin x', f: Math.sin, df: Math.cos,
+    view: { xMin: -1.8, xMax: 3.2, yMin: -1.8, yMax: 1.8 },
+    aMin: -1.5, aMax: 1.5, xMax: 3, dxMax: 1.5, start: { a: 0, dx: 1 }, rest: 0.5,
   },
-  {
-    id: 'cubic',
-    label: '0.25x³ + 0.5x',
-    formulaTex: String.raw`f(x) = 0.25x^3 + 0.5x`,
-    derivativeTex: String.raw`f'(x) = 0.75x^2 + 0.5`,
-    aMin: -2.4,
-    aMax: 2.6,
-    xDomainMin: -10,
-    defaultA: 1.0,
-    defaultDx: 0.6,
-    fn: (x) => 0.25 * x * x * x + 0.5 * x,
-    dfn: (x) => 0.75 * x * x + 0.5,
-    d2fn: (x) => 1.5 * x,
-  },
-];
+};
 
-export const ZOOM_MIN = 1;
-export const ZOOM_MAX = 20;
-export const DX_ABS_MAX = 2.4;
-
-export function getLinearApproxPreset(id: LinearApproxPresetId): LinearApproxPresetMeta {
-  return LINEAR_APPROX_PRESETS.find((p) => p.id === id) ?? LINEAR_APPROX_PRESETS[0];
-}
-
-export interface LinearApproxEvaluation {
-  a: number;
-  dx: number;
-  x: number;
-  fa: number;
-  slope: number;
-  secondDeriv: number;
-  fx: number;
-  lx: number;
-  dy: number;
-  deltaY: number;
-  signedDiff: number;
-  error: number;
-  errorRatio: number;
-  quadraticLimitRatio: number;
-}
-
-export function clampLinearApproxInputs(
-  presetId: LinearApproxPresetId,
-  aInput: number,
-  dxInput: number,
-): { a: number; dx: number } {
-  const meta = getLinearApproxPreset(presetId);
-  const a = clamp(aInput, meta.aMin, meta.aMax);
-  const minDx = Math.max(-DX_ABS_MAX, meta.xDomainMin - a);
-  const dx = clamp(dxInput, minDx, DX_ABS_MAX);
-  return { a, dx };
-}
-
-export function evaluateLinearApprox(
-  presetId: LinearApproxPresetId,
-  aInput: number,
-  dxInput: number,
-): LinearApproxEvaluation {
-  const meta = getLinearApproxPreset(presetId);
-  const { a, dx } = clampLinearApproxInputs(presetId, aInput, dxInput);
-  const x = a + dx;
-  const fa = meta.fn(a);
-  const slope = meta.dfn(a);
-  const secondDeriv = meta.d2fn(a);
-  const fx = meta.fn(x);
+/** One step from a: the tangent's rise dy, and the gap that it leaves. rise = dy + gap. */
+export function measureStep(curve: Curve, a: number, dx: number) {
+  const fa = curve.f(a);
+  const slope = curve.df(a);
   const dy = slope * dx;
-  const lx = fa + dy;
-  const deltaY = fx - fa;
-  const signedDiff = deltaY - dy;
-  const error = Math.abs(signedDiff);
-  const quadraticLimitRatio = 0.5 * Math.abs(secondDeriv);
-  const errorRatio = Math.abs(dx) > 1e-6 ? error / (dx * dx) : quadraticLimitRatio;
-
-  return {
-    a,
-    dx,
-    x,
-    fa,
-    slope,
-    secondDeriv,
-    fx,
-    lx,
-    dy,
-    deltaY,
-    signedDiff,
-    error,
-    errorRatio,
-    quadraticLimitRatio,
-  };
+  const rise = curve.f(a + dx) - fa;
+  return { x: a + dx, fa, slope, dy, rise, gap: rise - dy, line: fa + dy };
 }
 
-export function computeLinearApproxViewport(
-  centerX: number,
-  centerY: number,
-  zoomInput: number,
-): ViewportBounds {
-  const zoom = clamp(zoomInput, ZOOM_MIN, ZOOM_MAX);
-  // Preserve 800:550 = 16:11 isometric aspect ratio so slopes appear geometrically true
-  const halfX = 3.6 / zoom;
-  const halfY = 2.475 / zoom;
-  return {
-    xMin: centerX - halfX,
-    xMax: centerX + halfX,
-    yMin: centerY - halfY,
-    yMax: centerY + halfY,
-  };
-}
+export const clampStep = (curve: Curve, a: number, dx: number) =>
+  clamp(dx, DX_MIN, Math.min(curve.dxMax, curve.xMax - a));
 
-export function sampleLinearApproxCurve(
-  presetId: LinearApproxPresetId,
-  bounds: ViewportBounds,
-  steps = 240,
-): Array<{ x: number; y: number }> {
-  const meta = getLinearApproxPreset(presetId);
-  const points: Array<{ x: number; y: number }> = [];
-  const span = bounds.xMax - bounds.xMin;
-  for (let i = 0; i <= steps; i++) {
-    const x = bounds.xMin + (i / steps) * span;
-    if (x < meta.xDomainMin) {
-      points.push({ x, y: Number.NaN });
-      continue;
-    }
-    points.push({ x, y: meta.fn(x) });
+/** Moves the anchor. On √x the input being estimated stays in place, so the step changes. */
+export function moveAnchor(curve: Curve, a: number, dx: number, to: number): { a: number; dx: number } {
+  if (curve.id !== 'root') {
+    const next = clamp(to, curve.aMin, curve.aMax);
+    return { a: next, dx: clampStep(curve, next, dx) };
   }
-  return points;
+  const x = a + dx;
+  const next = clamp(to, curve.aMin, Math.min(curve.aMax, x - DX_MIN));
+  return { a: next, dx: x - next };
+}
+
+/** How thick each new strip of the square is. The corner is this wide and this tall. */
+export const stripWidth = (curve: Curve, a: number, dx: number) =>
+  curve.id === 'root' ? curve.df(a) * dx : dx;
+
+/** The slider first turns the tangent level at the original scale. Only the last part enlarges the heights. */
+export const LEVEL_AT = 0.6;
+export const takeAway = (take: number) => ({
+  gone: Math.min(1, take / LEVEL_AT),
+  grow: Math.max(0, (take - LEVEL_AT) / (1 - LEVEL_AT)),
+});
+
+/** The lowest and highest that P, the tangent and Q can get for any step from a, as multiples of dx. */
+export function reach(curve: Curve, a: number) {
+  const longest = clampStep(curve, a, Infinity);
+  const slopes = Array.from({ length: 20 }, (_, i) => {
+    const dx = (longest * (i + 1)) / 20;
+    return measureStep(curve, a, dx).rise / dx;
+  });
+  return { low: Math.min(0, curve.df(a), ...slopes), high: Math.max(0, curve.df(a), ...slopes) };
 }

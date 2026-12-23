@@ -1,209 +1,120 @@
-import { clamp, type ViewportBounds } from '../shared/plot';
+import type { ViewportBounds } from '../shared/plot';
 
-export type NewtonPresetId = 'sqrt2' | 'cubic-trap' | 'trig';
-
-export interface NewtonPresetMeta {
-  id: NewtonPresetId;
-  label: string;
-  fTex: string;
-  dfTex: string;
-  shortTex: string;
-  defaultX0: number;
-  defaultSteps: number;
-  xDragMin: number;
-  xDragMax: number;
+export interface NewtonCase {
+  id: 'square' | 'cubic';
+  tex: string;
+  f: (x: number) => number;
+  df: (x: number) => number;
+  roots: number[];
+  rootName: string;
+  /** The places where the tangent is level. */
+  flat: number[];
+  start: number;
+  range: [number, number];
+  home: ViewportBounds;
 }
 
-export interface NewtonStep {
-  k: number;
-  xk: number;
-  fxk: number;
-  dfxk: number;
-  xNext: number | null;
-  absF: number;
-  isFlatTangent: boolean;
-}
-
-export interface NewtonTrace {
-  steps: NewtonStep[];
-  iterates: number[];
-  stoppedReason: 'completed' | 'flat-tangent' | 'diverged';
-  isCyclicTrap: boolean;
-}
-
-export const NEWTON_BOUNDS: ViewportBounds = {
-  xMin: -3.2,
-  xMax: 3.2,
-  yMin: -3.0,
-  yMax: 4.0,
+export const SQUARE: NewtonCase = {
+  id: 'square',
+  tex: 'f(x) = x^2 - 2',
+  f: (x) => x * x - 2,
+  df: (x) => 2 * x,
+  roots: [-Math.SQRT2, Math.SQRT2],
+  rootName: '√2',
+  flat: [0],
+  start: 2.6,
+  range: [-3, 3],
+  home: { xMin: -3.2, xMax: 4, yMin: -3.2, yMax: 7.6 },
 };
 
-export const FLAT_DERIVATIVE_THRESHOLD = 1e-4;
-
-export const NEWTON_PRESETS: NewtonPresetMeta[] = [
-  {
-    id: 'sqrt2',
-    label: 'x² − 2',
-    fTex: String.raw`f(x) = x^2 - 2`,
-    dfTex: String.raw`f'(x) = 2x`,
-    shortTex: String.raw`x^2 - 2`,
-    defaultX0: 2.6,
-    defaultSteps: 4,
-    xDragMin: -3.0,
-    xDragMax: 3.0,
-  },
-  {
-    id: 'cubic-trap',
-    label: 'x³ − 2x + 2',
-    fTex: String.raw`f(x) = x^3 - 2x + 2`,
-    dfTex: String.raw`f'(x) = 3x^2 - 2`,
-    shortTex: String.raw`x^3 - 2x + 2`,
-    defaultX0: 0,
-    defaultSteps: 5,
-    xDragMin: -2.6,
-    xDragMax: 2.6,
-  },
-  {
-    id: 'trig',
-    label: 'cos(x) − 0.5x',
-    fTex: String.raw`f(x) = \cos(x) - 0.5x`,
-    dfTex: String.raw`f'(x) = -\sin(x) - 0.5`,
-    shortTex: String.raw`\cos x - 0.5x`,
-    defaultX0: -0.2,
-    defaultSteps: 4,
-    xDragMin: -3.0,
-    xDragMax: 3.0,
-  },
-];
-
-const PRESET_MAP: Record<NewtonPresetId, NewtonPresetMeta> = {
-  sqrt2: NEWTON_PRESETS[0],
-  'cubic-trap': NEWTON_PRESETS[1],
-  trig: NEWTON_PRESETS[2],
+export const CUBIC: NewtonCase = {
+  id: 'cubic',
+  tex: 'f(x) = x^3 - 2x + 2',
+  f: (x) => x ** 3 - 2 * x + 2,
+  df: (x) => 3 * x * x - 2,
+  roots: [-1.7692923542386314],
+  rootName: '−1.77',
+  flat: [-Math.sqrt(2 / 3), Math.sqrt(2 / 3)],
+  start: 0.5,
+  range: [-2.5, 1.8],
+  home: { xMin: -3, xMax: 2.9, yMin: -9.6, yMax: 5.6 },
 };
 
-export function getNewtonPreset(presetId: NewtonPresetId): NewtonPresetMeta {
-  return PRESET_MAP[presetId];
+export const CASES = [SQUARE, CUBIC];
+
+/** The most guesses that can follow the start. */
+export const MAX_STEPS = 17;
+
+export function nextGuess(item: NewtonCase, x: number): number | null {
+  const slope = item.df(x);
+  return Math.abs(slope) < 1e-9 ? null : x - item.f(x) / slope;
 }
 
-export function evalNewtonFunction(presetId: NewtonPresetId, x: number): number {
-  switch (presetId) {
-    case 'sqrt2':
-      return x * x - 2;
-    case 'cubic-trap':
-      return x * x * x - 2 * x + 2;
-    case 'trig':
-      return Math.cos(x) - 0.5 * x;
+/** The start and up to `count` guesses after it. Stops at a level tangent. */
+export function guesses(item: NewtonCase, start: number, count: number): number[] {
+  const all = [start];
+  while (all.length <= count) {
+    const next = nextGuess(item, all[all.length - 1]);
+    if (next === null) break;
+    all.push(next);
   }
+  return all;
 }
 
-export function evalNewtonDerivative(presetId: NewtonPresetId, x: number): number {
-  switch (presetId) {
-    case 'sqrt2':
-      return 2 * x;
-    case 'cubic-trap':
-      return 3 * x * x - 2;
-    case 'trig':
-      return -Math.sin(x) - 0.5;
+/** After more steps than this, rounding errors can grow enough to change where a start ends. */
+const TRUSTED_STEPS = 40;
+
+export type Ending = 'root' | 'cycle' | 'level' | 'long';
+
+/** Where a start of the cubic ends, and the first guess within 0.001 of that ending. */
+export function ending(start: number): { kind: Ending; steps: number } {
+  const path = guesses(CUBIC, start, TRUSTED_STEPS);
+  for (const [steps, x] of path.entries()) {
+    if (Math.abs(x - CUBIC.roots[0]) < 0.001) return { kind: 'root', steps };
+    if (Math.abs(x) < 0.001) return { kind: 'cycle', steps };
   }
+  return { kind: path.length <= TRUSTED_STEPS ? 'level' : 'long', steps: path.length - 1 };
 }
 
-export function runNewtonMethod(
-  presetId: NewtonPresetId,
-  rawX0: number,
-  stepCount: number,
-): NewtonTrace {
-  const meta = getNewtonPreset(presetId);
-  const clampedCount = Math.round(clamp(stepCount, 1, 6));
-  const x0 = clamp(rawX0, meta.xDragMin, meta.xDragMax);
+/** How far the tangent at x is from the curve at the root, where the curve has height 0. */
+export const gapAtRoot = (item: NewtonCase, x: number, root: number) =>
+  Math.abs(item.f(x) + item.df(x) * (root - x));
 
-  const steps: NewtonStep[] = [];
-  const iterates: number[] = [x0];
-  let stoppedReason: NewtonTrace['stoppedReason'] = 'completed';
-  let currentX = x0;
-
-  for (let k = 0; k < clampedCount; k++) {
-    const fxk = evalNewtonFunction(presetId, currentX);
-    const dfxk = evalNewtonDerivative(presetId, currentX);
-    const absF = Math.abs(fxk);
-
-    if (!Number.isFinite(fxk) || !Number.isFinite(dfxk)) {
-      stoppedReason = 'diverged';
-      break;
-    }
-
-    if (Math.abs(dfxk) < FLAT_DERIVATIVE_THRESHOLD) {
-      steps.push({
-        k,
-        xk: currentX,
-        fxk,
-        dfxk,
-        xNext: null,
-        absF,
-        isFlatTangent: true,
-      });
-      stoppedReason = 'flat-tangent';
-      break;
-    }
-
-    const xNext = currentX - fxk / dfxk;
-    if (!Number.isFinite(xNext) || Math.abs(xNext) > 1e5) {
-      steps.push({
-        k,
-        xk: currentX,
-        fxk,
-        dfxk,
-        xNext: null,
-        absF,
-        isFlatTangent: false,
-      });
-      stoppedReason = 'diverged';
-      break;
-    }
-
-    steps.push({
-      k,
-      xk: currentX,
-      fxk,
-      dfxk,
-      xNext,
-      absF,
-      isFlatTangent: false,
-    });
-    iterates.push(xNext);
-    currentX = xNext;
+/** Neighboring starts of the cubic with the same ending, joined into pieces. */
+export function endings(samples = 1500): { from: number; to: number; kind: Ending }[] {
+  const [lo, hi] = CUBIC.range;
+  const width = (hi - lo) / samples;
+  const pieces: { from: number; to: number; kind: Ending }[] = [];
+  for (let i = 0; i < samples; i++) {
+    const { kind } = ending(lo + (i + 0.5) * width);
+    const to = lo + (i + 1) * width;
+    const last = pieces[pieces.length - 1];
+    if (last?.kind === kind) last.to = to;
+    else pieces.push({ from: lo + i * width, to, kind });
   }
+  return pieces;
+}
 
-  let isCyclicTrap = false;
-  for (let i = 0; i < iterates.length; i++) {
-    for (let j = i + 2; j < iterates.length; j++) {
-      if (
-        Math.abs(iterates[i] - iterates[j]) < 1e-3 &&
-        Math.abs(evalNewtonFunction(presetId, iterates[i])) > 1e-2
-      ) {
-        isCyclicTrap = true;
-        break;
-      }
-    }
-    if (isCyclicTrap) break;
-  }
-
+/** A frame around the root that shows the guess x at a readable size. It keeps the shape of the opening frame. */
+export function lens(item: NewtonCase, x: number, root: number): ViewportBounds {
+  const { home } = item;
+  const w = home.xMax - home.xMin;
+  const h = home.yMax - home.yMin;
+  const scale = Math.max(Math.abs(x - root) / (0.36 * w), Math.abs(item.f(x)) / (0.6 * h));
+  if (scale > 0.6) return home;
+  const below = item.f(x) > 0 ? 0.3 : 0.7;
   return {
-    steps,
-    iterates,
-    stoppedReason,
-    isCyclicTrap,
+    xMin: root - 0.5 * w * scale,
+    xMax: root + 0.5 * w * scale,
+    yMin: -below * h * scale,
+    yMax: (1 - below) * h * scale,
   };
 }
 
-export function sampleNewtonCurve(
-  presetId: NewtonPresetId,
-  steps = 200,
-): Array<{ x: number; y: number }> {
-  const pts: Array<{ x: number; y: number }> = [];
-  for (let i = 0; i <= steps; i++) {
-    const x = NEWTON_BOUNDS.xMin + (i / steps) * (NEWTON_BOUNDS.xMax - NEWTON_BOUNDS.xMin);
-    pts.push({ x, y: evalNewtonFunction(presetId, x) });
-  }
-  return pts;
+/** The frame at time t of a steady zoom from a to b. */
+export function zoomBetween(a: ViewportBounds, b: ViewportBounds, t: number): ViewportBounds {
+  const q = (b.xMax - b.xMin) / (a.xMax - a.xMin);
+  const s = Math.abs(q - 1) < 1e-9 ? t : (1 - q ** t) / (1 - q);
+  const mix = (key: keyof ViewportBounds) => a[key] + (b[key] - a[key]) * s;
+  return { xMin: mix('xMin'), xMax: mix('xMax'), yMin: mix('yMin'), yMax: mix('yMax') };
 }

@@ -152,3 +152,18 @@ Each chapter has its own color grammar and directions. Required changes per roun
 | `inverse-derivative-reciprocal` | 3+3, 1+0, 0+0, 0+0 | complete |
 | `implicit-curves` | 3+3, 0+0, 0+0 | complete |
 | `exp-self-derivative` | 3+5, 1+2, 0+0, 0+0 | complete |
+
+### [Calculus Volume 1, Chapter 4: Applications of Derivatives](insight-review/v1-ch4.md)
+
+| Exhibit | Rounds | Result |
+| --- | --- | --- |
+| `related-rates` | 5+3, 0+1, 0+0, 0+0 | complete |
+| `linear-approximation` | 5+5, 0+0, 0+0 | complete |
+| `maxima-minima` | 4+3, 0+1, 0+1, 0+0, 0+1, 0+0, 0+0 | complete |
+| `mean-value-theorem` | 2+1, 0+0, 0+0 | complete |
+| `graph-shape-concavity` | 3+2, 0+0, 0+0 | complete |
+| `limits-infinity-asymptotes` | 3+2, 1+0, 0+0, 0+0 | complete |
+| `applied-optimization` | 3+1, 0+0, 0+0 | complete |
+| `lhopitals-rule` | 3+1, 1+1, 0+1, 0+1, 0+0, 0+0 | complete |
+| `newtons-method` | 3+3, 0+3, 0+0, 1+0, 0+1, 0+0, 0+1, 0+1, 0+0 | not converged after 9 rounds |
+| `antiderivatives-family` | 3+5, 0+2, 0+0, 0+0 | complete |

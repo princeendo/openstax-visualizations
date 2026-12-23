@@ -1,74 +1,46 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  OPTIMIZATION_PRESETS,
-  evaluateOptimization,
-  getOptimizationPreset,
-  sampleObjectiveCurve,
-  sampleParabolaForInscribed,
-} from './math';
+import { SCENES, settle } from './math';
+
+const scenes = Object.values(SCENES);
 
 describe('applied-optimization math', () => {
-  test('open-box optimum occurs at 3 - sqrt(21)/3 with zero derivative and concave-down second derivative', () => {
-    const meta = getOptimizationPreset('open-box');
-    const evalOpt = evaluateOptimization('open-box', meta.xOpt);
-
-    expect(meta.xOpt).toBeCloseTo(1.47247476, 6);
-    expect(evalOpt.derivative).toBeCloseTo(0, 8);
-    expect(evalOpt.secondDerivative).toBeLessThan(0);
-    expect(evalOpt.value).toBeCloseTo(52.51377, 4);
-    expect(evalOpt.primaryDim).toBeCloseTo(10 - 2 * meta.xOpt, 8);
-    expect(evalOpt.secondaryDim).toBeCloseTo(8 - 2 * meta.xOpt, 8);
-    expect(evalOpt.isNearOptimum).toBe(true);
-
-    // Boundary endpoints give zero volume
-    expect(evaluateOptimization('open-box', 0).value).toBeCloseTo(0, 8);
-    expect(evaluateOptimization('open-box', 4).value).toBeCloseTo(0, 8);
-  });
-
-  test('inscribed-rect optimum occurs at x = 2/sqrt(3) with A(x*) = 32/(3*sqrt(3))', () => {
-    const meta = getOptimizationPreset('inscribed-rect');
-    const evalOpt = evaluateOptimization('inscribed-rect', meta.xOpt);
-
-    expect(meta.xOpt).toBeCloseTo(2 / Math.sqrt(3), 8);
-    expect(evalOpt.derivative).toBeCloseTo(0, 8);
-    expect(evalOpt.secondDerivative).toBeLessThan(0);
-    expect(evalOpt.value).toBeCloseTo(32 / (3 * Math.sqrt(3)), 6);
-    expect(evalOpt.primaryDim).toBeCloseTo(2 * meta.xOpt, 8);
-    expect(evalOpt.secondaryDim).toBeCloseTo(4 - meta.xOpt * meta.xOpt, 8);
-  });
-
-  test('river-fence optimum achieves 2:1 aspect ratio at x = 30, w = 60, A = 1800', () => {
-    const meta = getOptimizationPreset('river-fence');
-    const evalOpt = evaluateOptimization('river-fence', meta.xOpt);
-
-    expect(meta.xOpt).toBe(30);
-    expect(evalOpt.derivative).toBeCloseTo(0, 8);
-    expect(evalOpt.secondDerivative).toBe(-4);
-    expect(evalOpt.primaryDim).toBe(60);
-    expect(evalOpt.secondaryDim).toBe(30);
-    expect(evalOpt.primaryDim / evalOpt.secondaryDim).toBeCloseTo(2, 8);
-    expect(evalOpt.value).toBe(1800);
-  });
-
-  test('evaluateOptimization clamps out-of-domain values and samples curve cleanly', () => {
-    for (const preset of OPTIMIZATION_PRESETS) {
-      const below = evaluateOptimization(preset.id, preset.xMin - 10);
-      expect(below.x).toBe(preset.xMin);
-
-      const above = evaluateOptimization(preset.id, preset.xMax + 10);
-      expect(above.x).toBe(preset.xMax);
-
-      const samples = sampleObjectiveCurve(preset.id, 100);
-      expect(samples).toHaveLength(101);
-      for (const pt of samples) {
-        expect(pt.y).toBeLessThanOrEqual(preset.optValue + 1e-6);
+  test('gain minus loss is the slope of the value', () => {
+    for (const { value, gain, loss, xEnd } of scenes) {
+      for (const t of [0.1, 0.4, 0.8]) {
+        const x = t * xEnd;
+        const h = 1e-5;
+        expect(gain(x) - loss(x)).toBeCloseTo((value(x + h) - value(x - h)) / (2 * h), 4);
       }
     }
+  });
 
-    const parabola = sampleParabolaForInscribed(40);
-    expect(parabola).toHaveLength(41);
-    const mid = parabola[20];
-    expect(mid.x).toBeCloseTo(0, 8);
-    expect(mid.y).toBeCloseTo(4, 8);
+  test('best is the largest value among the allowed x, and the ends give nothing', () => {
+    for (const { value, best, xMax, xEnd } of scenes) {
+      for (let i = 0; i <= 400; i++) expect(value((i / 400) * xMax)).toBeLessThanOrEqual(value(best) + 1e-9);
+      expect(value(0)).toBe(0);
+      expect(value(xEnd)).toBe(0);
+    }
+  });
+
+  test('gain and loss balance at an interior best, but not at the limit', () => {
+    const { river, box, limit } = SCENES;
+    expect([river.gain(30), river.loss(30), river.value(30)]).toEqual([60, 60, 1800]);
+    expect(box.gain(box.best)).toBeCloseTo(box.loss(box.best), 9);
+    expect(box.gain(box.best)).toBeCloseTo(35.66, 2);
+    expect([limit.gain(20), limit.loss(20), limit.value(20)]).toEqual([80, 40, 1600]);
+  });
+
+  test('two corners separate a step on the river graph from its tangent', () => {
+    const { value, gain, loss } = SCENES.river;
+    expect(value(14) + (gain(14) - loss(14)) * 5 - value(19)).toBe(2 * 5 * 5);
+  });
+
+  test('settle rounds, clamps and lands on the best x without trapping the next step', () => {
+    const { box, limit } = SCENES;
+    expect(settle(box, 1.47)).toBe(box.best);
+    expect(settle(box, 1.48)).toBeCloseTo(1.48, 9);
+    expect(settle(box, 1.46)).toBeCloseTo(1.46, 9);
+    expect(settle(limit, 35)).toBe(20);
+    expect(settle(limit, -3)).toBe(0);
   });
 });

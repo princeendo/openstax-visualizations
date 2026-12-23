@@ -1,90 +1,77 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  analyzeMvt,
-  evaluateMvtDerivative,
-  evaluateMvtFunction,
-  findMvtPoints,
-  isDifferentiableOnOpenInterval,
-  sampleMvtCurve,
-} from './math';
+import { analyzeChord, CURVES, isLastTouch, signChanges, touchesAt, type CurveId } from './math';
 
-describe('mean-value-theorem math', () => {
-  test('parabola always satisfies MVT at exact midpoint (a + b) / 2', () => {
-    const pairs: Array<[number, number]> = [
-      [-1.6, 2.4],
-      [-2.8, 0.2],
-      [0.3, 2.7],
-    ];
-    for (const [a, b] of pairs) {
-      const pts = findMvtPoints('parabola', a, b);
-      expect(pts.length).toBe(1);
-      expect(pts[0]).toBeCloseTo((a + b) / 2, 10);
+const matches = (id: CurveId, a: number, b: number, rise = 0) =>
+  analyzeChord(CURVES[id], a, b, rise).stops.filter((stop) => !stop.sides).map((stop) => stop.x);
 
-      const analysis = analyzeMvt('parabola', a, b, pts[0]);
-      expect(analysis.isParallelMatch).toBe(true);
-      expect(analysis.slopeDiff).toBeCloseTo(0, 10);
+describe('mean value theorem', () => {
+  test('the cubic chord leaves at ±1.22 on [-2.2, 2], up on the left and down on the right', () => {
+    const { stops, top, bottom } = analyzeChord(CURVES.cubic, -2.2, 2);
+    const c = Math.sqrt((-2.2 * -2.2 + -2.2 * 2 + 2 * 2) / 3);
+    expect(stops.map((stop) => stop.x)).toEqual([expect.closeTo(-c, 8), expect.closeTo(c, 8)]);
+    expect(top).toBe(stops[0].gap);
+    expect(bottom).toBe(stops[1].gap);
+  });
+
+  test('a parabola always matches halfway', () => {
+    for (const [a, b] of [[-1.4, 2.2], [-2.4, 0.2], [0.3, 2.1]]) expect(matches('parabola', a, b)).toEqual([expect.closeTo((a + b) / 2, 8)]);
+  });
+
+  test('the drive reads its average speed of 60 km/h after √3 hours', () => {
+    expect(analyzeChord(CURVES.drive, 0, 3).slope).toBeCloseTo(60, 10);
+    expect(matches('drive', 0, 3)).toEqual([expect.closeTo(Math.sqrt(3), 8)]);
+  });
+
+  test('one corner: no match across it, every point matches beside it', () => {
+    const across = analyzeChord(CURVES.tent, -1.8, 1.8);
+    expect(across.stops).toEqual([{ x: 0, gap: expect.closeTo(1.8, 10), sides: [1, -1] }]);
+    const beside = analyzeChord(CURVES.tent, 0.4, 2);
+    expect(beside.straight).toBe(true);
+    expect(beside.cornersInside).toEqual([]);
+  });
+
+  test('two corners: no promise, but the slope at 0 matches', () => {
+    const { stops, bottom, cornersInside } = analyzeChord(CURVES.bounce, -1.5, 1.5);
+    expect(cornersInside).toEqual([-1, 1]);
+    expect(matches('bounce', -1.5, 1.5)).toEqual([expect.closeTo(0, 8)]);
+    expect(stops.map((stop) => stop.gap)).toEqual([expect.closeTo(-1.25, 8), expect.closeTo(-0.25, 8), expect.closeTo(-1.25, 8)]);
+    expect(bottom).toBeCloseTo(-1.25, 8);
+  });
+
+  test('a corner touch is not always the last touch', () => {
+    const uneven = analyzeChord(CURVES.bounce, -1.5, 1.2);
+    expect(touchesAt(uneven, -0.5).map((stop) => stop.x)).toEqual([1]);
+    expect(isLastTouch(uneven, -0.5)).toBe(false);
+    expect(touchesAt(uneven, uneven.bottom).map((stop) => stop.x)).toEqual([-1]);
+    expect(isLastTouch(uneven, uneven.bottom)).toBe(true);
+    // The chord meets both corners at once, whichever one it settled on.
+    const even = analyzeChord(CURVES.bounce, -1.5, 1.5);
+    for (const corner of [even.stops[0], even.stops[2]]) {
+      expect(touchesAt(even, corner.gap)).toHaveLength(2);
+      expect(isLastTouch(even, corner.gap)).toBe(true);
     }
   });
 
-  test('cubic can produce two distinct MVT points and satisfies Rolle theorem when f(a) = f(b)', () => {
-    // Two MVT points on [-2.2, 2.0]
-    const two = findMvtPoints('cubic', -2.2, 2.0);
-    expect(two.length).toBe(2);
-    const analysis0 = analyzeMvt('cubic', -2.2, 2.0, two[0]);
-    const analysis1 = analyzeMvt('cubic', -2.2, 2.0, two[1]);
-    expect(analysis0.slopeDiff).toBeCloseTo(0, 8);
-    expect(analysis1.slopeDiff).toBeCloseTo(0, 8);
-
-    // Rolle's theorem: f(0) = f(sqrt(3.6)) = 0.5 -> c = sqrt(1.2)
-    const bRolle = Math.sqrt(3.6);
-    const rollePts = findMvtPoints('cubic', 0, bRolle);
-    expect(rollePts.length).toBe(1);
-    expect(rollePts[0]).toBeCloseTo(Math.sqrt(1.2), 6);
-    expect(evaluateMvtDerivative('cubic', rollePts[0])).toBeCloseTo(0, 8);
+  test('a tilted chord needs a tilted tangent', () => {
+    expect(analyzeChord(CURVES.level, -2, 2, 0).straight).toBe(true);
+    const [c] = matches('level', -2, 2, 1.6);
+    expect(CURVES.level.slope(c, 1.6)).toBeCloseTo(0.4, 8);
   });
 
-  test('sine wave finds exact MVT points inside (a, b)', () => {
-    const a = 0.3;
-    const b = Math.PI - 0.3;
-    const pts = findMvtPoints('sine', a, b);
-    expect(pts.length).toBe(1);
-    expect(pts[0]).toBeCloseTo(Math.PI / 2, 6);
-
-    const analysis = analyzeMvt('sine', a, b, pts[0]);
-    expect(analysis.secantSlope).toBeCloseTo(0, 8);
-    expect(analysis.tangentSlope).toBeCloseTo(0, 8);
-    expect(analysis.isParallelMatch).toBe(true);
+  test('where no corner is inside, there is always a match', () => {
+    for (const curve of Object.values(CURVES)) {
+      const [lo, hi] = curve.reach;
+      for (let a = lo; a < hi - 0.8; a += 0.13)
+        for (let b = a + 0.8; b <= hi; b += 0.17) {
+          const chord = analyzeChord(curve, a, b, 1);
+          if (chord.cornersInside.length === 0) expect(chord.straight || chord.stops.length > 0).toBe(true);
+        }
+    }
   });
 
-  test('corner 1.6 - |x| breaks MVT when 0 is inside (a, b), but holds on one side', () => {
-    expect(isDifferentiableOnOpenInterval('corner', -1.8, 1.8)).toBe(false);
-    expect(evaluateMvtDerivative('corner', 0)).toBeNull();
-
-    const broken = analyzeMvt('corner', -1.8, 1.8, -0.6);
-    expect(broken.secantSlope).toBeCloseTo(0, 8);
-    expect(broken.tangentSlope).toBe(1);
-    expect(broken.mvtPoints).toEqual([]);
-    expect(broken.cornerBroken).toBe(true);
-    expect(broken.isParallelMatch).toBe(false);
-
-    // Non-symmetric across 0 still breaks MVT because |m_sec| < 1
-    const asymmetric = analyzeMvt('corner', -1.0, 2.0, 0.5);
-    expect(asymmetric.mvtPoints).toEqual([]);
-    expect(asymmetric.cornerBroken).toBe(true);
-
-    // Completely on the right side (x > 0): differentiable and linear
-    const rightSide = analyzeMvt('corner', 0.4, 2.4, 1.2);
-    expect(rightSide.differentiableOnOpen).toBe(true);
-    expect(rightSide.cornerBroken).toBe(false);
-    expect(rightSide.mvtPoints.length).toBe(1);
-    expect(rightSide.isParallelMatch).toBe(true);
-  });
-
-  test('sampleMvtCurve includes sharp apex at x = 0 for corner preset', () => {
-    const pts = sampleMvtCurve('corner');
-    const apex = pts.find((p) => Math.abs(p.x) < 1e-9);
-    expect(apex).toBeDefined();
-    expect(apex?.y).toBeCloseTo(1.6, 8);
-    expect(evaluateMvtFunction('corner', 0)).toBeCloseTo(1.6, 8);
+  test('a slid chord crosses the graph at two places that close on c', () => {
+    const { gap, top } = analyzeChord(CURVES.cubic, -2.2, 2);
+    const [left, right] = signChanges((x) => gap(x) - (top - 0.001), -2.2, 2);
+    expect(right - left).toBeLessThan(0.1);
   });
 });

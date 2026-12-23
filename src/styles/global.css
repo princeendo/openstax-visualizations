@@ -12,6 +12,8 @@ body {
   background: var(--bg-page);
   color: var(--text-primary);
   font-family: var(--font-sans);
+  /* Plus Jakarta Sans turns "2x" into "2×" with contextual alternates. */
+  font-feature-settings: "calt" 0;
   line-height: 1.55;
   -webkit-font-smoothing: antialiased;
   transition: background-color 180ms ease, color 180ms ease;
@@ -25,6 +27,7 @@ a {
 button,
 input {
   font-family: inherit;
+  font-feature-settings: inherit;
 }
 
 .container {
