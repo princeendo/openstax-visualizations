@@ -1,95 +1,47 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  TRIG_SUB_PRESETS,
-  evaluateTrigSub,
-  evaluateTrigSubIntegrand,
-  xFromTheta,
-} from './math';
+import { carry, CASES, STEP } from './math';
 
-function simpsonIntegrate(fn: (t: number) => number, a: number, b: number, n = 600): number {
-  const evenN = n % 2 === 0 ? n : n + 1;
-  const h = (b - a) / evenN;
-  let sum = fn(a) + fn(b);
-  for (let i = 1; i < evenN; i += 1) {
-    sum += (i % 2 === 0 ? 2 : 4) * fn(a + i * h);
+const integrands = {
+  sine: (x: number) => Math.sqrt(4 - x * x),
+  tangent: (x: number) => 1 / Math.sqrt(4 + x * x),
+  secant: (x: number) => 1 / (x * Math.sqrt(x * x - 4)),
+};
+
+/** Area under the carried edge between two angles, measured on the axis where it is now. */
+function areaBetween(id: keyof typeof CASES, from: number, to: number, t: number, pays: boolean) {
+  const n = 4000;
+  let sum = 0;
+  let last = carry(CASES[id], from, t, 5, pays);
+  for (let i = 1; i <= n; i += 1) {
+    const next = carry(CASES[id], from + ((to - from) * i) / n, t, 5, pays);
+    sum += ((next.at - last.at) * (next.height + last.height)) / 2;
+    last = next;
   }
-  return (h / 3) * sum;
+  return sum;
 }
 
-describe('trig-substitution math', () => {
-  test('Pythagorean identity adj^2 + opp^2 = hyp^2 holds for every preset across domain', () => {
-    const samples: Record<string, number[]> = {
-      'sqrt-a2-minus-x2': [-1.8, -0.7, 0, 1.0, 1.9],
-      'inv-sqrt-a2-plus-x2': [-3.2, -1.1, 0, 2.0, 3.4],
-      'inv-sqrt-x2-minus-a2': [2.1, 2.6, 3.3, 4.0, 4.9],
-    };
-
-    for (const preset of TRIG_SUB_PRESETS) {
-      for (const x of samples[preset.id]) {
-        const res = evaluateTrigSub(preset.id, x);
-        expect(res.adj * res.adj + res.opp * res.opp).toBeCloseTo(res.hyp * res.hyp, 9);
+describe('trigonometric substitution', () => {
+  for (const c of Object.values(CASES)) {
+    test(`${c.id}: heights, rates and angles agree with x`, () => {
+      for (const a of [0.2, STEP * 4, 1]) {
+        expect(c.height(a)).toBeCloseTo(integrands[c.id](c.x(a)), 9);
+        expect(c.rate(a)).toBeCloseTo((c.x(a + 1e-5) - c.x(a - 1e-5)) / 2e-5, 6);
+        expect(c.paid(a)).toBeCloseTo(c.height(a) * c.rate(a), 9);
+        expect(c.angleAt(c.x(a))).toBeCloseTo(a, 9);
       }
+    });
+
+    test(`${c.id}: the area does not change on the way to θ`, () => {
+      const [from, to] = [0.2, STEP * 8];
+      for (const t of [0, 0.4, 1]) expect(areaBetween(c.id, from, to, t, true)).toBeCloseTo(c.area(to) - c.area(from), 5);
+    });
+  }
+
+  test('dθ alone gives a different total', () => {
+    for (const id of ['sine', 'tangent'] as const) {
+      expect(areaBetween(id, 0, STEP * 4, 1, false)).toBeCloseTo(CASES[id].unpaidArea(STEP * 4), 5);
     }
-  });
-
-  test('closed-form integrals match numerical integration (and improper integral at t=2)', () => {
-    for (const x of [-1.4, -0.5, 0.8, 1.6]) {
-      const res = evaluateTrigSub('sqrt-a2-minus-x2', x);
-      const num = simpsonIntegrate(
-        (t) => evaluateTrigSubIntegrand('sqrt-a2-minus-x2', t) ?? 0,
-        0,
-        x,
-      );
-      expect(Math.abs(res.integral - num)).toBeLessThan(1e-6);
-    }
-
-    for (const x of [-3.0, -1.2, 1.5, 3.1]) {
-      const res = evaluateTrigSub('inv-sqrt-a2-plus-x2', x);
-      const num = simpsonIntegrate(
-        (t) => evaluateTrigSubIntegrand('inv-sqrt-a2-plus-x2', t) ?? 0,
-        0,
-        x,
-      );
-      expect(Math.abs(res.integral - num)).toBeLessThan(1e-7);
-    }
-
-    // For 1/(t*sqrt(t^2-4)), integrate from 2.2 to x and compare difference F(x) - F(2.2)
-    const base = evaluateTrigSub('inv-sqrt-x2-minus-a2', 2.2);
-    for (const x of [2.8, 3.5, 4.4]) {
-      const res = evaluateTrigSub('inv-sqrt-x2-minus-a2', x);
-      const num = simpsonIntegrate(
-        (t) => evaluateTrigSubIntegrand('inv-sqrt-x2-minus-a2', t) ?? 0,
-        2.2,
-        x,
-      );
-      expect(Math.abs(res.integral - base.integral - num)).toBeLessThan(1e-6);
-    }
-  });
-
-  test('classic special angles produce exact reference triangles', () => {
-    // x = 2 sin(pi/6) = 1
-    const sinRes = evaluateTrigSub('sqrt-a2-minus-x2', 1.0);
-    expect(sinRes.theta).toBeCloseTo(Math.PI / 6, 10);
-    expect(sinRes.adj).toBeCloseTo(Math.sqrt(3), 10);
-    expect(sinRes.opp).toBeCloseTo(1, 10);
-    expect(sinRes.hyp).toBeCloseTo(2, 10);
-
-    // x = 2 tan(pi/4) = 2
-    const tanRes = evaluateTrigSub('inv-sqrt-a2-plus-x2', 2.0);
-    expect(tanRes.theta).toBeCloseTo(Math.PI / 4, 10);
-    expect(tanRes.hyp).toBeCloseTo(2 * Math.SQRT2, 10);
-
-    // x = 2 sec(pi/3) = 4
-    const secRes = evaluateTrigSub('inv-sqrt-x2-minus-a2', 4.0);
-    expect(secRes.theta).toBeCloseTo(Math.PI / 3, 10);
-    expect(secRes.opp).toBeCloseTo(2 * Math.sqrt(3), 10);
-    expect(secRes.integral).toBeCloseTo(Math.PI / 6, 10);
-  });
-
-  test('xFromTheta inverts theta back to x cleanly', () => {
-    for (const preset of TRIG_SUB_PRESETS) {
-      const res = evaluateTrigSub(preset.id, preset.defaultX);
-      expect(xFromTheta(preset.id, res.theta)).toBeCloseTo(res.x, 8);
-    }
+    expect(CASES.sine.unpaidArea(STEP * 4)).toBeCloseTo(1, 9);
+    expect(CASES.sine.area(STEP * 4)).toBeCloseTo(Math.sqrt(3) / 2 + Math.PI / 3, 9);
   });
 });

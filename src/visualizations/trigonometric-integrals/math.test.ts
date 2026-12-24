@@ -1,73 +1,55 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  TRIG_INTEGRAL_PRESETS,
-  TWO_PI,
-  evaluateTrigIntegralExact,
-  evaluateTrigIntegralState,
-  evaluateTrigIntegrand,
-} from './math';
+import { DX, INTEGRANDS, STRIPS, carryStrip, flaps } from './math';
 
-function simpsonIntegrate(fn: (x: number) => number, a: number, b: number, n = 400): number {
-  const evenN = n % 2 === 0 ? n : n + 1;
-  const h = (b - a) / evenN;
-  let sum = fn(a) + fn(b);
-  for (let i = 1; i < evenN; i += 1) {
-    sum += (i % 2 === 0 ? 2 : 4) * fn(a + i * h);
-  }
-  return (h / 3) * sum;
-}
+const all = Object.values(INTEGRANDS);
 
 describe('trigonometric-integrals math', () => {
-  test('closed-form integrals match Simpson numerical integration across all presets and bounds', () => {
-    const testBounds = [0.4, Math.PI / 2, 2.3, Math.PI, 4.7, TWO_PI];
-    for (const preset of TRIG_INTEGRAL_PRESETS) {
-      for (const b of testBounds) {
-        const exact = evaluateTrigIntegralExact(preset.id, b);
-        const numeric = simpsonIntegrate((x) => evaluateTrigIntegrand(preset.id, x), 0, b);
-        expect(Math.abs(exact - numeric)).toBeLessThan(1e-7);
+  test('area is the area under f', () => {
+    for (const { f, area } of all) {
+      expect(area(0)).toBeCloseTo(0, 12);
+      for (let x = 0.1; x < 3.1; x += 0.3) expect((area(x + 1e-5) - area(x - 1e-5)) / 2e-5).toBeCloseTo(f(x), 7);
+    }
+  });
+
+  test('f swings about its middle line', () => {
+    for (const { f, wave } of all) {
+      if (wave) for (let x = 0; x < 3.1; x += 0.2) expect(wave.middle * (1 - Math.cos(wave.turns * x))).toBeCloseTo(f(x), 12);
+    }
+  });
+
+  test('each half crest fills the trough beside it after a half turn', () => {
+    for (const { f, wave } of all) {
+      if (!wave) continue;
+      const covered: number[] = [];
+      for (const { pivot, from, to } of flaps(wave)) {
+        for (const x of [from, (from + to) / 2, to]) {
+          expect(f(x)).toBeGreaterThanOrEqual(wave.middle - 1e-12);
+          expect(2 * wave.middle - f(x)).toBeCloseTo(f(2 * pivot - x), 12);
+        }
+        covered.push(from, to, 2 * pivot - to, 2 * pivot - from);
       }
+      expect(Math.min(...covered)).toBeCloseTo(0, 12);
+      expect(Math.max(...covered)).toBeCloseTo(Math.PI, 12);
     }
   });
 
-  test('half-angle identity values hold pointwise for sin^2, cos^2, and sin^2*cos^2', () => {
-    for (let x = 0; x <= TWO_PI; x += 0.31) {
-      expect(evaluateTrigIntegrand('sin-squared', x)).toBeCloseTo(
-        0.5 - 0.5 * Math.cos(2 * x),
-        10,
-      );
-      expect(evaluateTrigIntegrand('cos-squared', x)).toBeCloseTo(
-        0.5 + 0.5 * Math.cos(2 * x),
-        10,
-      );
-      expect(evaluateTrigIntegrand('sin2-cos2', x)).toBeCloseTo(
-        (1 - Math.cos(4 * x)) / 8,
-        10,
-      );
+  test('a carried strip keeps its area and lands on the curve of what is left', () => {
+    for (const fn of all) {
+      let right = 1;
+      for (let k = 0; k < STRIPS; k += 1) {
+        const area = fn.area((k + 1) * DX) - fn.area(k * DX);
+        for (const t of [0, 0.5, 1]) {
+          const s = carryStrip(fn, k, t);
+          expect(s.w * s.h).toBeCloseTo(area, 12);
+        }
+        const { u, w, h } = carryStrip(fn, k, 1);
+        expect(u + w).toBeCloseTo(right, 12);
+        right = u;
+        const edges = [0, 0.25, 0.5, 0.75, 1].map((s) => fn.left(u + w * s));
+        expect(h).toBeGreaterThanOrEqual(Math.min(...edges) - 1e-3);
+        expect(h).toBeLessThanOrEqual(Math.max(...edges) + 1e-3);
+      }
+      expect(right).toBeCloseTo(-1, 12);
     }
-  });
-
-  test('full period [0, 2pi] integrates cleanly to midline * 2pi', () => {
-    const sin2 = evaluateTrigIntegralState('sin-squared', TWO_PI);
-    expect(sin2.integral).toBeCloseTo(Math.PI, 10);
-    expect(sin2.averageValue).toBeCloseTo(0.5, 10);
-    expect(sin2.oscillationResidual).toBeCloseTo(0, 10);
-
-    const cos2 = evaluateTrigIntegralState('cos-squared', TWO_PI);
-    expect(cos2.integral).toBeCloseTo(Math.PI, 10);
-    expect(cos2.averageValue).toBeCloseTo(0.5, 10);
-
-    const sin3 = evaluateTrigIntegralState('sin-cubed', TWO_PI);
-    expect(sin3.integral).toBeCloseTo(0, 10);
-    expect(sin3.averageValue).toBeCloseTo(0, 10);
-
-    const sin2cos2 = evaluateTrigIntegralState('sin2-cos2', TWO_PI);
-    expect(sin2cos2.integral).toBeCloseTo(Math.PI / 4, 10);
-    expect(sin2cos2.averageValue).toBeCloseTo(0.125, 10);
-    expect(sin2cos2.oscillationResidual).toBeCloseTo(0, 10);
-  });
-
-  test('sin^3(x) achieves exact 4/3 on [0, pi] via u = cos(x) substitution', () => {
-    const halfPeriod = evaluateTrigIntegralState('sin-cubed', Math.PI);
-    expect(halfPeriod.integral).toBeCloseTo(4 / 3, 10);
   });
 });

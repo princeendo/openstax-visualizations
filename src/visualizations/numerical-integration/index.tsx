@@ -1,192 +1,319 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type PointerEvent } from 'react';
 import { MathTex } from '../../components/MathTex';
-import { PlotGrid } from '../shared/PlotGrid';
-import { buildPolylinePath, clamp, createPlotTransform, formatNum } from '../shared/plot';
-import {
-  NI_PRESETS,
-  NI_RULE_MODES,
-  NI_VIEWPORT,
-  computeNumericalSummary,
-  getNumericalPreset,
-  normalizeEvenN,
-  sampleNumericalCurve,
-  type NumericalPresetId,
-  type NumericalRuleMode,
-} from './math';
+import { buildTicks, chooseGridStep, clamp, formatTick } from '../shared/plot';
+import { CURVES, bendOf, chordAt, enclosed, marksBetween, parabolaAt, rules, sample, spread, tangentAt, trueArea, type CurveId, type Panel } from './math';
 
-const SVG_WIDTH = 800;
-const SVG_HEIGHT = 550;
+const IN = 'var(--math-secant)';
+const AREA = 'var(--math-area)';
+const CURVE = 'var(--math-curve)';
+const LINE = 'var(--math-tangent)';
+const NOW = 'var(--math-parameter)';
+const INK = 'var(--text-primary)';
+const LABEL = 'var(--math-axis-label)';
+const PAPER = 'var(--math-canvas-bg)';
+const HALO = { paintOrder: 'stroke', stroke: PAPER, strokeWidth: 4, strokeLinejoin: 'round' } as const;
+const DASH = '6 4';
+/** What the chord misses has this shade in both graphs. */
+const HILL = 0.3;
+const GAP = 0.5;
 
-interface DiscoveryPrompt {
-  id: string;
-  title: string;
-  description: string;
-  preset: NumericalPresetId;
+type Mode = 'turn' | 'level' | 'parabola';
+const MODES: { id: Mode; label: string }[] = [
+  { id: 'turn', label: 'Turn the top' },
+  { id: 'level', label: 'Level the hill' },
+  { id: 'parabola', label: 'Fit a parabola' },
+];
+
+interface View {
+  mode: Mode;
+  curve: CurveId;
   a: number;
-  b: number;
-  n: number;
-  ruleMode: NumericalRuleMode;
+  /** The number of panels is 2 to this power. */
+  doublings: number;
+  /** 0 is a level top, 1 is the tangent. */
+  tilt: number;
+  /** The student's level, as a fraction of the way from the chord to the tangent. */
+  level: number;
+  /** Distance of the marked gap from the middle, as a fraction of half a panel. */
+  pair: number;
+  shown: boolean;
+  enlarge: boolean;
 }
 
-const DISCOVERY_PROMPTS: DiscoveryPrompt[] = [
+const load = (extra: Partial<View> = {}): View => {
+  const curve = extra.curve ?? 'sine';
+  return { mode: 'level', curve, a: CURVES[curve].a, doublings: 0, tilt: 1, level: 0.5, pair: 0.6, shown: false, enlarge: false, ...extra };
+};
+
+const PROMPTS: { title: string; description: string; view: () => View }[] = [
   {
-    id: 'cubic-exact-n2',
-    title: '1. Exact zero error on a cubic at n = 2!',
-    description:
-      'Simpson’s Rule fits a single quadratic arch across [−1.5, 2.5] (n = 2). Even though f(x) is degree 3, symmetric cubic errors cancel—making |E_S| = 0.0000!',
-    preset: 'cubic',
-    a: -1.5,
-    b: 2.5,
-    n: 2,
-    ruleMode: 'simpson',
+    title: 'Turn the top of the rectangle',
+    description: 'The midpoint rectangle has a level top. Predict: if you tilt it about its middle, does the area grow or shrink? Then drag the end of the top.',
+    view: () => load({ mode: 'turn', tilt: 0 }),
   },
   {
-    id: 'opposite-error-cancel',
-    title: '2. Opposite errors: |E_M| ≈ ½|E_T| canceled by (2M + T)/3',
-    description:
-      'On concave-down 1.6sin(x) + 1.8 over [0, 3.2], Midpoint overshoots while Trapezoid undershoots by roughly twice as much—weighted averaging cancels the leading error!',
-    preset: 'sine',
-    a: 0,
-    b: 3.2,
-    n: 4,
-    ruleMode: 'all',
+    title: 'How full is the band?',
+    description: 'The curve is a hill between the chord and the tangent. Does it fill half of that band? Drag the level to your answer. Then press True area.',
+    view: () => load(),
   },
   {
-    id: 'quartic-16x-drop',
-    title: '3. Watch S_n crush error as n doubles (16× drop)',
-    description:
-      'Start at n = 4 on the quartic 0.2x⁴ − 0.8x² + 2.2, then slide n from 4 to 8: Midpoint/Trapezoid errors drop ~4× (O(n⁻²)), while Simpson drops ~16× (O(n⁻⁴))!',
-    preset: 'quartic',
-    a: -2.0,
-    b: 2.0,
-    n: 4,
-    ruleMode: 'all',
+    title: 'Why that much of the band?',
+    description: 'Put a parabola through the two ends and the middle of the curve, in a box from T to M. Predict: at half the distance from the middle, is the gap half as high? Drag the point. How much of the box is left? Then press True area.',
+    view: () => load({ mode: 'parabola', pair: 1 }),
+  },
+  {
+    title: 'Double the panels',
+    description: 'Two panels, each half as wide. Will T and M be half as far from the true area, or closer? Predict a number. Then move the Panels slider to 2.',
+    view: () => load({ level: 2 / 3, shown: true }),
+  },
+  {
+    title: 'Can a parabola measure a cubic?',
+    description: 'The parabola meets the cubic at only three points. Predict whether its area is too big, too small or exact. Compare the two gaps, then press True area.',
+    view: () => load({ mode: 'parabola', curve: 'cubic', pair: 0.8 }),
+  },
+  {
+    title: 'An area with no formula',
+    description: 'No antiderivative of e^(−x²) is an ordinary formula. From 0 to ½, which two numbers must the area lie between? Then slide the interval to the right. When does the promise end?',
+    view: () => load({ curve: 'bell', level: 2 / 3 }),
   },
 ];
 
+const minus = (text: string) => text.replace('-', '−');
+const fixed = (value: number, digits: number) => minus(String(Number(value.toFixed(digits)) || 0));
+const percent = (value: number) => minus(`${Math.round(value * 100)}%`);
+const small = (value: number) => {
+  const size = Math.abs(value);
+  return size < 1e-9 ? '0' : size < 1e-6 ? size.toFixed(8) : size.toPrecision(3);
+};
+const isMix = (level: number) => Math.abs(level - 2 / 3) < 0.004;
+
+const digitsOf = (curve: CurveId) => (curve === 'bell' ? 5 : 3);
+
+function explain({ mode, curve: id, a, doublings, tilt, level, pair, shown }: View): string {
+  const curve = CURVES[id];
+  const count = 2 ** doublings;
+  const { panels, trapezoid: T, midpoint: M, simpson: S } = rules(curve, a, count);
+  const area = trueArea(curve, a);
+  const bend = bendOf(curve, a);
+  // The areas under e^(−x²) differ only in the fifth decimal.
+  const show = (value: number) => value.toFixed(digitsOf(id));
+  if (mode === 'turn') {
+    const each = count > 1 ? 'Each top' : 'The top';
+    if (tilt === 0) return `${each} is level, at the height of the curve in the middle. The area is ${show(M)}. Tilt the top and watch this number.`;
+    const same = `The + triangle and the − triangle have the same size, so the area is still ${show(M)}.`;
+    if (tilt < 0) return `${same} Now tilt the other way, until the top has the same direction as the curve in the middle.`;
+    if (tilt < 1) return `${same} Continue until the top has the same direction as the curve in the middle.`;
+    if (tilt > 1) return `${same} ${each} has passed the tangent. Turn it back until it has the same direction as the curve in the middle.`;
+    return `${same} ${each} is now the tangent. So the midpoint rule is the area under the tangent.${
+      bend === 'mixed' ? '' : ` This curve bends ${bend}, so it stays ${bend === 'down' ? 'below' : 'above'} its tangent, and the area ${show(M)} is too ${bend === 'down' ? 'big' : 'small'}.`
+    }`;
+  }
+  if (mode === 'parabola') {
+    if (id === 'cubic') return shown
+      ? `${count > 1 ? 'In each panel, the' : 'The'} gaps at equal distances from the middle have the same height. One is above the parabola and one is below. So each solid piece pays for a hatched piece, and the area is exact.`
+      : 'One gap is above the parabola and one is below. Drag the pair. Is one gap ever taller than the other? What does this say about the two areas?';
+    if (bend === 'mixed') return `The bend changes inside the interval, so the curve is no longer close to one simple hill. ${shown ? `The parabola misses the true area by ${small(S - area)}.` : 'Compare the two gaps. Do they cancel? Then press True area.'}`;
+    if (!shown) return `One edge of the box is the chord. The other is the midpoint top, turned parallel to the chord, so its area is still M. At ${percent(pair)} of the way from the middle to the side, the gap from this edge to the parabola is ${percent(pair * pair)} of the height. Try half the distance. Which curve that you know grows like this?`;
+    return `The gap grows like x², and the area under x² is one third of its box. So the gaps take one third, and two thirds is between the chord and the parabola. The curve is nearly this parabola, so its level is near two thirds too. The parabola gives ${show(S)}. The true area is ${show(area)}.`;
+  }
+  if (id === 'bell') {
+    if (a === 0 && !shown) return 'Look at the two straight edges. Is the curve ever below its chord or above its tangent? Then choose your two numbers and press True area.';
+    if (bend !== 'mixed') return `The curve bends ${bend} all the way, so it lies between its chord and its tangent. The area must be between ${show(Math.min(T, M))} and ${show(Math.max(T, M))}. You know this without the true area.`;
+    const change = 'The bend changes at x ≈ 0.71, inside the interval.';
+    if ((T - area) * (M - area) > 0) return `${change} Here T and M are both too ${T < area ? 'small' : 'big'}, so the true area is not between them.${count === 1 ? '' : ' One panel shows this more clearly.'}`;
+    const here = enclosed(curve, panels)
+      ? 'The curve is still between its chord and its tangent here, but this is no longer guaranteed.'
+      : 'The curve now crosses its chord or its tangent. The true area is still between T and M here, but this is no longer guaranteed.';
+    const steps = [count > 1 && 'go back to 1 panel', Math.abs(a - 0.465) > 0.003 && 'move the left end to 0.465'].filter(Boolean).join(' and ');
+    return `${change} ${here}${steps && ` To see T and M fail, ${steps}.`}`;
+  }
+  if (!shown) return `The chord is now the straight edge at T. Your level counts the hatched − parts, but they are not under the curve. It leaves out the solid + parts, which are. Make − and + equal in size, and the level is right.`;
+  const truth = (area - T) / (M - T);
+  if (doublings > 0) return `T and M are about 4 times closer to the true area than with half as many panels, because each hill is half as wide, and the hills are on average about a quarter as high. ${id === 'cubic' ? 'The two-thirds mix is exact.' : 'The two-thirds mix is about 16 times closer.'}`;
+  if (isMix(level)) return `Two thirds of the way from T to M is ${show(S)}. ${id === 'cubic' ? 'On this cubic it is exact.' : `The true area is ${show(area)}.`} This mix is Simpson’s rule. The chord misses about twice as much as the tangent, so the tangent counts twice.`;
+  return `Your level is ${percent(level)} of the way from T to M. The true level is at ${percent(truth)}. ${id === 'cubic' ? 'The chord misses twice as much as the tangent.' : 'The chord misses by almost twice as much as the tangent.'} Move your level to two thirds.`;
+}
+
+function Sign({ x, y, text }: { x: number; y: number; text: string }) {
+  return <text x={x} y={y + 6} textAnchor="middle" fontSize={18} fontWeight={800} fill={INK} {...HALO}>{text}</text>;
+}
+
+function BendMark({ x, y }: { x: number; y: number }) {
+  return <circle cx={x} cy={y} r={5} fill={PAPER} stroke={INK} strokeWidth={2} />;
+}
+
 export function NumericalIntegrationViz() {
-  const [preset, setPreset] = useState<NumericalPresetId>('sine');
-  const [a, setA] = useState<number>(0);
-  const [b, setB] = useState<number>(3.2);
-  const [n, setN] = useState<number>(4);
-  const [ruleMode, setRuleMode] = useState<NumericalRuleMode>('simpson');
-  const [dragging, setDragging] = useState<'a' | 'b' | null>(null);
-  const [activePromptId, setActivePromptId] = useState<string>('');
+  const [view, setView] = useState<View>(PROMPTS[0].view);
+  const [active, setActive] = useState<number | null>(0);
+  const [width, setWidth] = useState(680);
+  const svgRef = useRef<SVGSVGElement>(null);
+  const dragging = useRef(false);
+  const uid = useId();
 
-  const svgRef = useRef<SVGSVGElement | null>(null);
-  const meta = getNumericalPreset(preset);
+  useEffect(() => {
+    const observer = new ResizeObserver(([entry]) => setWidth(Math.max(240, entry.contentRect.width)));
+    observer.observe(svgRef.current!);
+    return () => observer.disconnect();
+  }, []);
 
-  const transform = useMemo(
-    () => createPlotTransform(NI_VIEWPORT, SVG_WIDTH, SVG_HEIGHT),
-    [],
+  const { mode, a, doublings, tilt, pair, shown } = view;
+  const turn = mode === 'turn';
+  const parabola = mode === 'parabola';
+  const curve = CURVES[view.curve];
+  const count = 2 ** doublings;
+  const now = rules(curve, a, count);
+  const { panels, trapezoid: T, midpoint: M, simpson: S } = now;
+  const area = trueArea(curve, a);
+  const level = parabola ? 2 / 3 : view.level;
+  // Where the curve bends one way, the chord and the tangent are the edges of the band.
+  const bounded = bendOf(curve, a) !== 'mixed';
+  /** The parabola stands in a box from the chord to the level M. */
+  const box = parabola && bounded;
+  const b = a + curve.width;
+  const last = panels[count - 1];
+  const change = (next: Partial<View>) => setView((old) => ({ ...old, ...next }));
+
+  const wide = width >= 560;
+  const font = wide ? 13 : 11.5;
+  const digits = digitsOf(view.curve);
+  const left = wide ? 132 : 60 + (digits - 3) * 6;
+  const right = width - (wide ? 108 + (digits - 3) * 9 : 70 + (digits - 3) * 7);
+  const top = 34;
+  const lift = wide ? 1 : 0;
+  const floor = turn ? 440 + 60 * lift : 232 + 30 * lift;
+  const bandTop = floor + 66;
+  const bandFloor = bandTop + 180 + 40 * lift;
+  const height = turn ? floor + 34 : bandFloor + 22;
+
+  // Both graphs use the same x-scale, so a panel stands directly above its own hill.
+  const pad = curve.width * 0.05;
+  const unitX = (right - left) / (curve.width + 2 * pad);
+  const X = (x: number) => left + (x - a + pad) * unitX;
+  // A top that is turned past the tangent needs more room.
+  const yMax = curve.yMax * (turn ? 1.16 : 1);
+  const unitY = (floor - top) / yMax;
+  const Y = (y: number) => floor - y * unitY;
+
+  const topAt = (p: Panel, x: number) => p.yMid + tilt * p.slope * (x - p.mid);
+  /** A straight edge with area M: the turned top, the edge of the box or the tangent. */
+  const edgeAt = (p: Panel, x: number) => (turn ? topAt(p, x) : box ? chordAt(p, x) + p.rise : tangentAt(p, x));
+  const over = (p: Panel, x: number) => curve.f(x) - chordAt(p, x);
+  // The band fits one panel. The true level stays in place, so T and M close in on it when panels are added.
+  const fit = view.enlarge ? now : rules(curve, a, 1);
+  // While the bell curve stays between its edges, the whole tangent is visible too. The cubic would become too flat.
+  const inside = bounded || (view.curve === 'bell' && enclosed(curve, fit.panels));
+  const heights = [0, ...fit.panels.flatMap((p) => [p.rise, ...sample(p).map((x) => over(p, x)), ...(inside ? [edgeAt(p, p.x0) - p.y0, edgeAt(p, p.x1) - p.y1] : [])])];
+  const high = Math.max(...heights);
+  const low = Math.min(...heights);
+  const zoom = (bandFloor - bandTop - 24) / (high - low);
+  const trueY = bandFloor - 12 - ((area - fit.trapezoid) / curve.width - low) * zoom;
+  /** Screen height of an area: the level that has this area over the whole interval. */
+  const levelY = (value: number) => trueY - ((value - area) / curve.width) * zoom;
+  const chordY = levelY(T);
+  const H = (h: number) => chordY - h * zoom;
+  const mean = (M - T) / curve.width;
+  const mix = T + level * (M - T);
+
+  const path = (points: [number, number][]) => points.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(2)} ${y.toFixed(2)}`).join('');
+  /** The region between two graphs in every panel. */
+  const region = (upper: (p: Panel, x: number) => number, lower: (p: Panel, x: number) => number) =>
+    panels.map((p) => {
+      const xs = sample(p);
+      return `${path([...xs.map((x): [number, number] => [X(x), upper(p, x)]), ...xs.reverse().map((x): [number, number] => [X(x), lower(p, x)])])}Z`;
+    }).join('');
+  const arch = (p: Panel, x: number) => parabolaAt(p, x) - chordAt(p, x);
+  const f = (_: Panel, x: number) => curve.f(x);
+  type Graph = (p: Panel, x: number) => number;
+  const marks = (p: Panel, wanted: Graph, counted: Graph, unit: number) => marksBetween(p, (x) => wanted(p, x), (x) => counted(p, x), 14 / unitX, 14 / unit, 13 / unitX);
+  /** Solid with + where `wanted` is above `counted`, hatched with − where it is below. */
+  const compare = (wanted: Graph, counted: Graph, toY: (y: number) => number, unit: number, opacity: number) => (
+    <>
+      <path d={region((p, x) => toY(Math.max(wanted(p, x), counted(p, x))), (p, x) => toY(counted(p, x)))} fill={AREA} fillOpacity={opacity} />
+      <path d={region((p, x) => toY(counted(p, x)), (p, x) => toY(Math.min(wanted(p, x), counted(p, x))))} fill={`url(#${uid}-hatch)`} />
+      {panels.flatMap((p) => marks(p, wanted, counted, unit)).map((gap) => <Sign key={gap.x} x={X(gap.x)} y={toY(gap.y)} text={gap.sign > 0 ? '+' : '−'} />)}
+    </>
   );
 
-  const curvePath = useMemo(() => {
-    const pts = sampleNumericalCurve(preset);
-    return buildPolylinePath(pts, transform);
-  }, [preset, transform]);
+  // The upper graph compares the same two things as the lower one, or shows what the chord misses.
+  const wanted = box ? parabolaAt : f;
+  const counted = parabola && !box ? parabolaAt : chordAt;
 
-  const summary = useMemo(
-    () => computeNumericalSummary(preset, a, b, n),
-    [preset, a, b, n],
-  );
+  const half = (last.x1 - last.x0) / 2;
+  const setTilt = (to: number) => change({ tilt: [0, 1].find((stop) => Math.abs(to - stop) < 0.04) ?? clamp(to, -0.5, 1.5) });
+  // Before the true area is shown, the level must not stick to two thirds and give it away.
+  const setLevel = (to: number) => change({ level: shown && Math.abs(to - 2 / 3) < 0.012 ? 2 / 3 : clamp(to, 0, 1) });
 
-  const toWorldX = (clientX: number): number => {
-    const svg = svgRef.current;
-    if (!svg) return 0;
-    const rect = svg.getBoundingClientRect();
-    const sx = clamp(((clientX - rect.left) / rect.width) * SVG_WIDTH, 0, SVG_WIDTH);
-    return transform.toWorldX(sx);
+  const drag = (event: PointerEvent<SVGSVGElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const x = event.clientX - rect.left;
+    const y = event.clientY - rect.top;
+    if (turn) setTilt(((floor - y) / unitY - last.yMid) / (last.slope * half));
+    else if (!parabola) setLevel((chordY - y) / (mean * zoom));
+    else change({ pair: clamp((x - X(last.mid)) / (half * unitX), 0, 1) });
   };
-
-  const handlePointerDown = (which: 'a' | 'b') => (event: React.PointerEvent<SVGGElement>) => {
-    event.stopPropagation();
+  const handlePointerDown = (event: PointerEvent<SVGSVGElement>) => {
+    if (!(event.target as Element).closest('[data-drag]')) return;
     event.currentTarget.setPointerCapture(event.pointerId);
-    setDragging(which);
+    dragging.current = true;
   };
 
-  const handleSvgPointerMove = (event: React.PointerEvent<SVGSVGElement>) => {
-    if (!dragging) return;
-    const wx = toWorldX(event.clientX);
-    setActivePromptId('');
-    if (dragging === 'a') {
-      setA(clamp(wx, -2.5, b - 0.4));
-    } else {
-      setB(clamp(wx, a + 0.4, 3.3));
-    }
-  };
+  const pairX = last.mid + pair * half;
+  const handle = turn
+    ? { x: X(last.x1), y: Y(topAt(last, last.x1)), cursor: 'ns-resize' }
+    : mode === 'level'
+      ? { x: X(b), y: levelY(mix), cursor: 'ns-resize' }
+      : { x: X(pairX), y: H(box ? arch(last, pairX) : over(last, pairX)), cursor: 'ew-resize' };
 
-  const handleSvgPointerUp = () => {
-    setDragging(null);
-  };
+  const old = doublings > 0 ? rules(curve, a, count / 2) : null;
+  // When the hills are enlarged, the old marks are outside the band.
+  const before = view.enlarge ? null : old;
+  const leftLabels = [
+    { text: `${wide ? 'chord ' : ''}T ${T.toFixed(digits)}`, y: chordY, color: LINE },
+    { text: `${wide && !parabola ? 'tangent ' : ''}M ${M.toFixed(digits)}`, y: levelY(M), color: LINE },
+    ...(before ? [before.trapezoid, before.midpoint].map((value, i) => ({ text: `${'TM'[i]} before`, y: levelY(value), color: LABEL })) : []),
+  ];
+  const leftY = spread(leftLabels.map((l) => l.y), font + 2);
+  // Two thirds is what the student has to find, so nothing names it before the true area is shown.
+  const named = shown && isMix(level);
+  const mixShown = !parabola || shown;
+  const rightLabels = [
+    ...(mixShown ? [{ text: `${parabola ? (wide ? 'parabola' : 'par.') : named ? (wide ? '⅔ mix' : '⅔') : 'level'} ${mix.toFixed(digits)}`, y: levelY(mix), color: AREA }] : []),
+    ...(shown ? [{ text: `true ${area.toFixed(digits)}`, y: trueY, color: CURVE }] : []),
+  ];
+  const rightY = spread(rightLabels.map((l) => l.y), font + 4);
 
-  const selectPreset = (nextId: NumericalPresetId) => {
-    const nextMeta = getNumericalPreset(nextId);
-    setPreset(nextId);
-    setA(nextMeta.defaultA);
-    setB(nextMeta.defaultB);
-    setActivePromptId('');
-  };
-
-  const applyPrompt = (prompt: DiscoveryPrompt) => {
-    setPreset(prompt.preset);
-    setA(prompt.a);
-    setB(prompt.b);
-    setN(prompt.n);
-    setRuleMode(prompt.ruleMode);
-    setActivePromptId(prompt.id);
-  };
-
-  const yZeroScreen = transform.toScreenY(0);
-  const aSx = transform.toScreenX(a);
-  const bSx = transform.toScreenX(b);
-
-  const intuitionText = useMemo(() => {
-    if (preset === 'cubic' && summary.simpsonAbsErr < 1e-9) {
-      return `Magic of Simpson’s Rule: even with n = ${summary.n}, parabolic arches match the cubic’s integral to machine zero (${formatNum(summary.simpsonAbsErr, 6)})!`;
-    }
-    if (ruleMode === 'all') {
-      return `Compare all three geometries at n = ${summary.n}: flat Midpoint bars (|E_M| = ${formatNum(summary.midpointAbsErr, 4)}), straight Trapezoid chords (|E_T| = ${formatNum(summary.trapezoidAbsErr, 4)}), and curved Simpson arches (|E_S| = ${formatNum(summary.simpsonAbsErr, 5)}).`;
-    }
-    if (ruleMode === 'simpson') {
-      return `Each Simpson panel draws a quadratic parabola through 3 curve points—capturing curvature so error falls as O(n⁻⁴), currently ${formatNum(summary.simpsonAbsErr, 5)}.`;
-    }
-    return `Midpoint and Trapezoid both converge at O(n⁻²), typically with opposite error signs (E_M = ${summary.midpointSignedErr >= 0 ? '+' : ''}${formatNum(summary.midpointSignedErr, 4)} vs E_T = ${summary.trapezoidSignedErr >= 0 ? '+' : ''}${formatNum(summary.trapezoidSignedErr, 4)}).`;
-  }, [preset, ruleMode, summary]);
-
-  const showMid = ruleMode === 'midpoint' || ruleMode === 'all';
-  const showTrap = ruleMode === 'trapezoid' || ruleMode === 'all';
-  const showSimp = ruleMode === 'simpson' || ruleMode === 'all';
+  const stepX = Math.max(0.1, chooseGridStep(curve.width * (wide ? 1 : 1.5)));
+  const stepY = chooseGridStep(yMax * 1.4);
+  const rows = [
+    { name: 'T, the chord', value: T, old: old?.trapezoid },
+    { name: 'M, the tangent', value: M, old: old?.midpoint },
+    { name: 'S, two thirds from T to M', value: S, old: old?.simpson },
+  ];
+  const gapText = percent(pair ** 2);
+  const pairValue = `${percent(pair)}${box ? `, gap ${gapText}` : ''}`;
+  const pairText = `${percent(pair)} of the way to the side${box ? `, gap ${gapText} of the height` : ''}`;
+  // The label for the gap must stay clear of the handle below it and of the area labels in the right margin.
+  const gapFits = Math.abs(last.rise) * pair ** 2 * zoom > 32;
+  const gapLeft = X(pairX) + 7 + gapText.length * font * 0.75 > right;
+  const bendX = curve.bendChange !== undefined && !turn && curve.bendChange < b + pad && curve.bendChange > a - pad ? curve.bendChange : null;
+  const levelText = named ? '⅔ of the way' : `${percent(level)} of the way`;
+  const tiltText = tilt === 0 ? 'level' : tilt === 1 ? 'tangent' : `${percent(tilt)} of the tangent`;
 
   return (
-    <div className="viz-workspace">
+    <div className="viz-workspace" style={{ fontFeatureSettings: '"calt" 0' }}>
       <div className="surface-card viz-stage-card">
         <div className="viz-toolbar">
-          <div className="preset-pills" role="group" aria-label="Choose test function">
-            {NI_PRESETS.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                className={`btn btn-sm ${preset === item.id ? 'is-selected' : ''}`}
-                onClick={() => selectPreset(item.id)}
-              >
-                {item.label}
+          <div className="preset-pills" role="group" aria-label="Step">
+            {MODES.map(({ id, label }) => (
+              <button key={id} type="button" className={`btn btn-sm ${mode === id ? 'is-selected' : ''}`} aria-pressed={mode === id} onClick={() => { change({ mode: id }); setActive(null); }}>
+                {label}
               </button>
             ))}
           </div>
-
-          <div className="preset-pills" role="group" aria-label="Choose numerical rule overlay">
-            {NI_RULE_MODES.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                className={`btn btn-sm ${ruleMode === item.id ? 'is-selected' : ''}`}
-                onClick={() => {
-                  setRuleMode(item.id);
-                  setActivePromptId('');
-                }}
-              >
-                {item.label}
+          <div className="preset-pills" role="group" aria-label="Curve">
+            {Object.values(CURVES).map(({ id, label }) => (
+              <button key={id} type="button" className={`btn btn-sm ${curve.id === id ? 'is-selected' : ''}`} aria-pressed={curve.id === id} onClick={() => { change({ curve: id, a: CURVES[id].a }); setActive(null); }}>
+                {label}
               </button>
             ))}
           </div>
@@ -196,387 +323,244 @@ export function NumericalIntegrationViz() {
           <svg
             ref={svgRef}
             className="viz-svg"
-            viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
-            onPointerMove={handleSvgPointerMove}
-            onPointerUp={handleSvgPointerUp}
-            onPointerCancel={handleSvgPointerUp}
-            aria-label="Interactive numerical integration rule comparison canvas"
+            viewBox={`0 0 ${width} ${height}`}
+            style={{ aspectRatio: `${width} / ${height}`, touchAction: 'pan-y' }}
+            fontSize={font}
+            fontFamily="var(--font-sans)"
+            onPointerDown={handlePointerDown}
+            onPointerMove={(event) => dragging.current && drag(event)}
+            onPointerUp={() => (dragging.current = false)}
+            onPointerCancel={() => (dragging.current = false)}
+            role="img"
+            aria-label={`${curve.label} from ${fixed(a, 3)} to ${fixed(b, 3)} with ${count} ${count === 1 ? 'panel' : 'panels'}. The area under the ${turn ? 'top' : 'tangent'} is ${M.toFixed(digits)}${turn ? '' : ` and under the chord ${T.toFixed(digits)}`}.${turn || !mixShown ? '' : ` ${parabola ? 'The parabola' : 'Your level'} gives ${mix.toFixed(digits)}.`}`}
           >
             <defs>
-              <clipPath id="ni-plot-clip">
-                <rect x={0} y={0} width={SVG_WIDTH} height={SVG_HEIGHT} />
-              </clipPath>
+              <pattern id={`${uid}-hatch`} width={6} height={6} patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                <line x1={0} x2={0} y1={0} y2={6} stroke={AREA} strokeWidth={2.2} />
+              </pattern>
+              <clipPath id={`${uid}-graph`}><rect x={left} y={top - 6} width={right - left} height={floor - top + 6} /></clipPath>
+              <clipPath id={`${uid}-band`}><rect x={left} y={bandTop - 4} width={right - left} height={bandFloor - bandTop + 8} /></clipPath>
             </defs>
 
-            <PlotGrid transform={transform} xLabel="x" yLabel="y" />
+            <text x={left} y={20} fontWeight={600} fill={INK}>y = {curve.label}</text>
 
-            <g clipPath="url(#ni-plot-clip)">
-              {/* Simpson parabolic panels */}
-              {showSimp &&
-                summary.simpsonPanels.map((panel, idx) => {
-                  const sx0 = transform.toScreenX(panel.x0);
-                  const sx1 = transform.toScreenX(panel.x1);
-                  const sx2 = transform.toScreenX(panel.x2);
-                  const sy0 = transform.toScreenY(panel.y0);
-                  const sy1 = transform.toScreenY(panel.y1);
-                  const sy2 = transform.toScreenY(panel.y2);
-                  const syCtrl = transform.toScreenY(panel.controlY);
+            {/* The graph */}
+            <g stroke="var(--math-grid-major)">
+              {buildTicks(a - pad, b + pad, stepX).map((x) => <line key={x} x1={X(x)} x2={X(x)} y1={top} y2={floor} />)}
+              {buildTicks(stepY, yMax, stepY).map((y) => <line key={y} x1={left} x2={right} y1={Y(y)} y2={Y(y)} />)}
+            </g>
+            <g clipPath={`url(#${uid}-graph)`}>
+              {turn ? (
+                <>
+                  <path d={region((p, x) => Y(topAt(p, x)), () => floor)} fill={AREA} fillOpacity={0.16} />
+                  {tilt !== 0 && panels.map((p) => {
+                    const lower = topAt(p, p.x0) < p.yMid ? p.x0 : p.x1;
+                    const upper = lower === p.x0 ? p.x1 : p.x0;
+                    const triangle = (x: number) => `M${X(p.mid)} ${Y(p.yMid)}L${X(x)} ${Y(p.yMid)}L${X(x)} ${Y(topAt(p, x))}Z`;
+                    const tall = Math.abs(topAt(p, p.x0) - p.yMid) * unitY > 24 && (p.x1 - p.x0) * unitX > 90;
+                    return (
+                      <g key={p.x0} stroke={AREA} strokeWidth={1}>
+                        <path d={triangle(upper)} fill={AREA} fillOpacity={0.45} />
+                        <path d={triangle(lower)} fill={`url(#${uid}-hatch)`} />
+                        {tall && [[upper, '+'], [lower, '−']].map(([x, sign]) => (
+                          <Sign key={sign} x={X(p.mid + (Number(x) - p.mid) * 0.78)} y={(Y(p.yMid) + Y(topAt(p, p.mid + (Number(x) - p.mid) * 0.78))) / 2} text={`${sign}`} />
+                        ))}
+                      </g>
+                    );
+                  })}
+                  {panels.map((p) => <line key={p.x0} x1={X(p.x0)} x2={X(p.x1)} y1={Y(p.yMid)} y2={Y(p.yMid)} stroke={LABEL} strokeDasharray="2 4" strokeWidth={1.6} />)}
+                </>
+              ) : (
+                <>
+                  <path d={region((p, x) => Y(Math.min(wanted(p, x), counted(p, x))), () => floor)} fill={AREA} fillOpacity={0.1} />
+                  {compare(wanted, counted, Y, unitY, parabola && !box ? GAP : HILL)}
+                </>
+              )}
+              <path d={path(Array.from({ length: 201 }, (_, i) => a - pad + ((curve.width + 2 * pad) * i) / 200).map((x) => [X(x), Y(curve.f(x))]))} fill="none" stroke={CURVE} strokeWidth={2.8} />
+              {panels.map((p) => (
+                <g key={p.x0} stroke={LINE} strokeWidth={count > 2 ? 1.2 : 2.2}>
+                  {[p.x0, p.x1].map((x) => <line key={x} x1={X(x)} x2={X(x)} y1={Y(turn ? topAt(p, x) : chordAt(p, x))} y2={floor} stroke={AREA} strokeWidth={1.2} />)}
+                  {!turn && <line x1={X(p.x0)} x2={X(p.x1)} y1={Y(p.y0)} y2={Y(p.y1)} strokeDasharray={DASH} />}
+                  {(!parabola || box) && <line x1={X(p.x0)} x2={X(p.x1)} y1={Y(edgeAt(p, p.x0))} y2={Y(edgeAt(p, p.x1))} />}
+                </g>
+              ))}
+              {parabola && <path d={panels.map((p) => path(sample(p).map((x) => [X(x), Y(parabolaAt(p, x))]))).join('')} fill="none" stroke={AREA} strokeWidth={2.2} strokeDasharray={DASH} />}
+              {count <= 4 && panels.map((p) => <circle key={p.x0} cx={X(p.mid)} cy={Y(p.yMid)} r={4} fill={CURVE} />)}
+              {box && <line x1={X(pairX)} x2={X(pairX)} y1={Y(edgeAt(last, pairX))} y2={Y(parabolaAt(last, pairX))} stroke={NOW} strokeWidth={4} />}
+            </g>
+            {bendX !== null && (
+              <>
+                <text x={X(bendX) + 6} y={Y(curve.f(bendX)) - 9} fontWeight={600} fill={INK} {...HALO}>bend changes</text>
+                <BendMark x={X(bendX)} y={Y(curve.f(bendX))} />
+              </>
+            )}
+            <line x1={left} x2={right} y1={floor} y2={floor} stroke="var(--math-axis)" strokeWidth={1.6} />
+            <g fill={LABEL} fontSize={font - 1}>
+              {buildTicks(a - pad, b + pad, stepX).map((x) => <text key={x} x={X(x)} y={floor + 16} textAnchor="middle">{minus(formatTick(x, stepX))}</text>)}
+              {buildTicks(stepY, yMax, stepY).map((y) => <text key={y} x={left - 7} y={Y(y) + 4} textAnchor="end">{formatTick(y, stepY)}</text>)}
+              <text x={right + 8} y={floor + 16}>x</text>
+            </g>
+            {turn && <text x={X((a + b) / 2)} y={floor - 14} textAnchor="middle" fontSize={font + 3} fontWeight={700} fill={AREA} {...HALO}>area {M.toFixed(digits)}</text>}
 
-                  const fillPath = `M ${sx0.toFixed(2)} ${yZeroScreen.toFixed(2)} L ${sx0.toFixed(2)} ${sy0.toFixed(2)} Q ${sx1.toFixed(2)} ${syCtrl.toFixed(2)} ${sx2.toFixed(2)} ${sy2.toFixed(2)} L ${sx2.toFixed(2)} ${yZeroScreen.toFixed(2)} Z`;
-                  const topArcPath = `M ${sx0.toFixed(2)} ${sy0.toFixed(2)} Q ${sx1.toFixed(2)} ${syCtrl.toFixed(2)} ${sx2.toFixed(2)} ${sy2.toFixed(2)}`;
-
-                  return (
-                    <g key={`simp-${idx}`}>
-                      <path
-                        d={fillPath}
-                        fill="var(--math-area)"
-                        fillOpacity={ruleMode === 'all' ? 0.14 : 0.22}
-                        stroke="var(--math-area)"
-                        strokeOpacity={0.45}
-                        strokeWidth={1}
-                      />
-                      <path
-                        d={topArcPath}
-                        fill="none"
-                        stroke="var(--math-area)"
-                        strokeWidth={2.5}
-                      />
-                      {summary.n <= 12 && (
+            {/* The band: the same panels after the chord is taken away */}
+            {!turn && (
+              <>
+                <g stroke={LABEL} strokeDasharray="2 4">
+                  {[...panels.map((p) => p.x0), b].map((x) => <line key={x} x1={X(x)} x2={X(x)} y1={floor + 22} y2={bandFloor} />)}
+                </g>
+                <text x={left} y={bandTop - 20} fontWeight={600} fill={INK} {...HALO}>{wide ? 'The chord is taken away. ' : 'Chord taken away. '}Heights ×{(zoom / unitY).toFixed(0)}</text>
+                <g clipPath={`url(#${uid}-band)`}>
+                  {box ? (
+                    <>
+                      <path d={region((p, x) => H(arch(p, x)), (p) => H(Math.min(0, p.rise)))} fill={AREA} fillOpacity={HILL} />
+                      <path d={region((p) => H(Math.max(0, p.rise)), (p, x) => H(arch(p, x)))} fill={`url(#${uid}-hatch)`} />
+                    </>
+                  ) : (
+                    <>
+                      {!parabola && <path d={region((p, x) => H(Math.max(0, over(p, x))), () => H(0))} fill={AREA} fillOpacity={HILL} />}
+                      {compare(over, parabola ? arch : () => level * mean, H, zoom, GAP)}
+                    </>
+                  )}
+                  <line x1={left} x2={right} y1={levelY(M)} y2={levelY(M)} stroke={LINE} strokeDasharray="1 5" strokeWidth={1.6} />
+                  {before && [before.trapezoid, before.midpoint].map((value) => <line key={value} x1={left} x2={right} y1={levelY(value)} y2={levelY(value)} stroke={LABEL} strokeDasharray="3 5" />)}
+                  {panels.map((p) => (
+                    <g key={p.x0}>
+                      <line x1={X(p.x0)} x2={X(p.x1)} y1={H(0)} y2={H(0)} stroke={LINE} strokeWidth={2.2} strokeDasharray={DASH} />
+                      {(!parabola || box) && <line x1={X(p.x0)} x2={X(p.x1)} y1={H(edgeAt(p, p.x0) - p.y0)} y2={H(edgeAt(p, p.x1) - p.y1)} stroke={LINE} strokeWidth={2.2} />}
+                      <path d={path(sample(p).map((x) => [X(x), H(over(p, x))]))} fill="none" stroke={CURVE} strokeWidth={2.8} />
+                      {parabola && <path d={path(sample(p).map((x) => [X(x), H(arch(p, x))]))} fill="none" stroke={AREA} strokeWidth={2.2} strokeDasharray={DASH} />}
+                      {parabola && !box && [-1, 1].map((side) => {
+                        const x = p.mid + side * pair * half;
+                        return <line key={side} x1={X(x)} x2={X(x)} y1={H(over(p, x))} y2={H(arch(p, x))} stroke={NOW} strokeWidth={4} />;
+                      })}
+                      {box && Math.abs(p.rise) * zoom > 44 && (
                         <>
-                          <circle cx={sx0} cy={sy0} r={3.3} fill="var(--math-area)" />
-                          <circle cx={sx1} cy={sy1} r={3.3} fill="var(--math-area)" />
-                          <circle cx={sx2} cy={sy2} r={3.3} fill="var(--math-area)" />
+                          {marks(p, arch, () => p.rise, zoom).slice(0, 1)
+                            .filter(({ y }) => !shown || Math.abs(H(y) - levelY(mix)) > 10)
+                            .map(({ x, y, sign }) => <Sign key={x} x={X(x)} y={H(y)} text={sign > 0 ? '+' : '−'} />)}
+                          <Sign x={X(p.mid)} y={H(p.rise * 0.35)} text={shown ? '⅔' : p.rise > 0 ? '+' : '−'} />
                         </>
                       )}
+                      {count <= 4 && <circle cx={X(p.mid)} cy={H(p.rise)} r={4} fill={CURVE} />}
                     </g>
-                  );
-                })}
+                  ))}
+                </g>
+                {box && (
+                  <g strokeWidth={4} fontWeight={700}>
+                    <line x1={X(last.mid)} x2={X(pairX)} y1={H(last.rise)} y2={H(last.rise)} stroke={IN} />
+                    <line x1={X(pairX)} x2={X(pairX)} y1={H(last.rise)} y2={H(arch(last, pairX))} stroke={NOW} />
+                    {count <= 2 && pair > 0 && (
+                      <>
+                        <text x={X(last.mid + (pair * half) / 2)} y={H(last.rise) + (last.rise > 0 ? -8 : 18)} textAnchor="middle" fill={IN} {...HALO}>{percent(pair)}</text>
+                        {gapFits && <text x={X(pairX) + (gapLeft ? -7 : 7)} y={H(last.rise * (1 - pair ** 2 / 2)) + 5} textAnchor={gapLeft ? 'end' : 'start'} fill={NOW} {...HALO}>{gapText}</text>}
+                      </>
+                    )}
+                  </g>
+                )}
+                {/* Only a ring: a label here would hide the signs and the area labels. */}
+                {bendX !== null && bendX >= a && bendX <= b && <BendMark x={X(bendX)} y={H(over(panels.find((p) => bendX <= p.x1)!, bendX))} />}
+                {shown && <line x1={left} x2={right} y1={trueY} y2={trueY} stroke={CURVE} strokeWidth={1.8} strokeDasharray="10 3" />}
+                {mixShown && <line x1={left} x2={right} y1={levelY(mix)} y2={levelY(mix)} stroke={AREA} strokeWidth={parabola ? 1.6 : 2.6} />}
+                <g fontWeight={700}>
+                  {leftLabels.map(({ text, color }, i) => <text key={text} x={left - 6} y={leftY[i] + 4} textAnchor="end" fill={color} fontWeight={color === LABEL ? 500 : 700}>{text}</text>)}
+                  {rightLabels.map(({ text, color }, i) => <text key={text} x={right + 4} y={rightY[i] + 4} fill={color}>{text}</text>)}
+                </g>
+              </>
+            )}
 
-              {/* Trapezoid slices */}
-              {showTrap &&
-                summary.trapezoidSlices.map((slice, idx) => {
-                  const sx0 = transform.toScreenX(slice.x0);
-                  const sx1 = transform.toScreenX(slice.x1);
-                  const sy0 = transform.toScreenY(slice.y0);
-                  const sy1 = transform.toScreenY(slice.y1);
-
-                  return (
-                    <g key={`trap-${idx}`}>
-                      {ruleMode === 'trapezoid' && (
-                        <polygon
-                          points={`${sx0},${yZeroScreen} ${sx0},${sy0} ${sx1},${sy1} ${sx1},${yZeroScreen}`}
-                          fill="var(--math-tangent)"
-                          fillOpacity={0.16}
-                          stroke="var(--math-tangent)"
-                          strokeOpacity={0.55}
-                          strokeWidth={1.2}
-                        />
-                      )}
-                      <line
-                        x1={sx0}
-                        y1={sy0}
-                        x2={sx1}
-                        y2={sy1}
-                        stroke="var(--math-tangent)"
-                        strokeWidth={ruleMode === 'all' ? 2.0 : 2.3}
-                        strokeDasharray={ruleMode === 'all' ? '6 4' : undefined}
-                      />
-                    </g>
-                  );
-                })}
-
-              {/* Midpoint slices */}
-              {showMid &&
-                summary.midpointSlices.map((slice, idx) => {
-                  const sx0 = transform.toScreenX(slice.x0);
-                  const sx1 = transform.toScreenX(slice.x1);
-                  const sxMid = transform.toScreenX(slice.midX);
-                  const syMid = transform.toScreenY(slice.midY);
-                  const rectTop = Math.min(yZeroScreen, syMid);
-                  const rectHeight = Math.abs(syMid - yZeroScreen);
-
-                  return (
-                    <g key={`mid-${idx}`}>
-                      {ruleMode === 'midpoint' && (
-                        <rect
-                          x={sx0}
-                          y={rectTop}
-                          width={Math.max(0.5, sx1 - sx0)}
-                          height={rectHeight}
-                          fill="var(--math-delta-fill)"
-                          stroke="var(--math-delta-stroke)"
-                          strokeWidth={1.2}
-                        />
-                      )}
-                      <line
-                        x1={sx0}
-                        y1={syMid}
-                        x2={sx1}
-                        y2={syMid}
-                        stroke="var(--math-secant)"
-                        strokeWidth={ruleMode === 'all' ? 2.0 : 2.3}
-                        strokeDasharray={ruleMode === 'all' ? '3 3' : undefined}
-                      />
-                      {summary.n <= 16 && (
-                        <circle
-                          cx={sxMid}
-                          cy={syMid}
-                          r={3.2}
-                          fill="var(--math-secant)"
-                        />
-                      )}
-                    </g>
-                  );
-                })}
-
-              {/* True function curve */}
-              <path
-                d={curvePath}
-                fill="none"
-                stroke="var(--math-curve)"
-                strokeWidth="var(--math-curve-width)"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                style={{ filter: 'var(--math-glow)' }}
-              />
-
-              {/* Bound vertical guides */}
-              <line
-                x1={aSx}
-                y1={yZeroScreen}
-                x2={aSx}
-                y2={transform.toScreenY(meta.evaluate(a))}
-                stroke="var(--math-handle-p)"
-                strokeWidth={1.7}
-                strokeDasharray="4 3"
-              />
-              <line
-                x1={bSx}
-                y1={yZeroScreen}
-                x2={bSx}
-                y2={transform.toScreenY(meta.evaluate(b))}
-                stroke="var(--math-handle-q)"
-                strokeWidth={1.7}
-                strokeDasharray="4 3"
-              />
-            </g>
-
-            {/* Draggable bound handle a */}
-            <g
-              onPointerDown={handlePointerDown('a')}
-              style={{ cursor: dragging === 'a' ? 'grabbing' : 'ew-resize' }}
-              role="slider"
-              aria-label="Drag lower integration bound a"
-              aria-valuenow={Number(a.toFixed(2))}
-            >
-              <circle cx={aSx} cy={yZeroScreen} r={20} fill="transparent" />
-              <circle
-                cx={aSx}
-                cy={yZeroScreen}
-                r={8.5}
-                fill="var(--math-handle-p)"
-                stroke="var(--math-handle-ring)"
-                strokeWidth={2.5}
-              />
-              <rect
-                x={clamp(aSx - 38, 8, SVG_WIDTH - 84)}
-                y={yZeroScreen + 12}
-                width={76}
-                height={21}
-                rx={6}
-                fill="var(--math-callout-bg)"
-                stroke="var(--math-callout-border)"
-                strokeWidth={1}
-              />
-              <text
-                x={clamp(aSx, 46, SVG_WIDTH - 46)}
-                y={yZeroScreen + 26}
-                textAnchor="middle"
-                fontSize="11"
-                fontWeight="700"
-                fill="var(--math-curve)"
-                fontFamily="var(--font-mono)"
-              >
-                a={formatNum(a, 2)}
-              </text>
-            </g>
-
-            {/* Draggable bound handle b */}
-            <g
-              onPointerDown={handlePointerDown('b')}
-              style={{ cursor: dragging === 'b' ? 'grabbing' : 'ew-resize' }}
-              role="slider"
-              aria-label="Drag upper integration bound b"
-              aria-valuenow={Number(b.toFixed(2))}
-            >
-              <circle cx={bSx} cy={yZeroScreen} r={20} fill="transparent" />
-              <circle
-                cx={bSx}
-                cy={yZeroScreen}
-                r={8.5}
-                fill="var(--math-handle-q)"
-                stroke="var(--math-handle-ring)"
-                strokeWidth={2.5}
-              />
-              <rect
-                x={clamp(bSx - 38, 8, SVG_WIDTH - 84)}
-                y={yZeroScreen + 12}
-                width={76}
-                height={21}
-                rx={6}
-                fill="var(--math-callout-bg)"
-                stroke="var(--math-callout-border)"
-                strokeWidth={1}
-              />
-              <text
-                x={clamp(bSx, 46, SVG_WIDTH - 46)}
-                y={yZeroScreen + 26}
-                textAnchor="middle"
-                fontSize="11"
-                fontWeight="700"
-                fill="var(--math-secant)"
-                fontFamily="var(--font-mono)"
-              >
-                b={formatNum(b, 2)}
-              </text>
+            <g data-drag style={{ cursor: handle.cursor, touchAction: 'none' }}>
+              {mode === 'level' && <line x1={left} x2={right} y1={handle.y} y2={handle.y} stroke="transparent" strokeWidth={22} />}
+              <circle cx={handle.x} cy={handle.y} r={20} fill="transparent" />
+              <circle cx={handle.x} cy={handle.y} r={9} fill={turn ? LINE : mode === 'level' ? AREA : NOW} stroke="var(--math-handle-ring)" strokeWidth={2} />
             </g>
           </svg>
         </div>
 
         <div className="viz-legend">
-          <span className="legend-item">
-            <span className="legend-swatch" style={{ background: 'var(--math-curve)' }} />
-            <MathTex tex={meta.formulaTex} />
-          </span>
-          <span className="legend-item">
-            <span className="legend-swatch" style={{ background: 'var(--math-secant)' }} />
-            Midpoint <MathTex tex={String.raw`M_{${summary.n}}`} />
-          </span>
-          <span className="legend-item">
-            <span className="legend-swatch" style={{ background: 'var(--math-tangent)' }} />
-            Trapezoid <MathTex tex={String.raw`T_{${summary.n}}`} />
-          </span>
-          <span className="legend-item">
-            <span className="legend-swatch" style={{ background: 'var(--math-area)' }} />
-            Simpson <MathTex tex={String.raw`S_{${summary.n}}`} /> (parabolas)
+          <span className="legend-item"><i className="legend-swatch" style={{ background: CURVE }} /> curve</span>
+          <span className="legend-item"><i className="legend-swatch" style={{ background: LINE }} /> {turn ? 'top of the rectangle' : box ? 'edge of the box and chord (dashed)' : parabola ? 'chord (dashed)' : 'tangent (solid) and chord (dashed)'}</span>
+          {parabola && <span className="legend-item"><i className="legend-swatch" style={{ background: AREA }} /> parabola (dashed)</span>}
+          {bendX !== null && <span className="legend-item">○ bend changes</span>}
+          <span>
+            {turn
+              ? 'Drag the end of the top.'
+              : box
+                ? 'Drag the point on the parabola. Solid: under the parabola. Hatched: the rest of the box.'
+                : `${parabola ? 'Drag the pair of gaps.' : 'Drag the level.'} Solid +: under the curve, not counted. Hatched −: counted, not under the curve.`}
           </span>
         </div>
 
         <div className="viz-controls-row">
+          {turn && (
+            <label className="control-field">
+              <div className="control-label-row"><span>Tilt</span><span className="mono-val">{tiltText}</span></div>
+              <input className="range-slider" type="range" min={-0.5} max={1.5} step={0.05} value={tilt} aria-valuetext={tiltText} onChange={(e) => change({ tilt: Number(e.target.value) })} />
+            </label>
+          )}
+          {mode === 'level' && (
+            <label className="control-field">
+              <div className="control-label-row"><span>Level, T to M</span><span className="mono-val">{levelText}</span></div>
+              <input className="range-slider" type="range" min={0} max={1} step={0.01} value={level} aria-valuetext={levelText} onChange={(e) => change({ level: isMix(Number(e.target.value)) ? 2 / 3 : Number(e.target.value) })} />
+            </label>
+          )}
+          {parabola && (
+            <label className="control-field">
+              <div className="control-label-row"><span>Distance</span><span className="mono-val">{pairValue}</span></div>
+              <input className="range-slider" type="range" min={0} max={1} step={0.01} value={pair} aria-label="Distance from the middle" aria-valuetext={pairText} onChange={(e) => change({ pair: Number(e.target.value) })} />
+            </label>
+          )}
           <label className="control-field">
-            <div className="control-label-row">
-              <span>Subintervals n (even)</span>
-              <span className="mono-val">n = {summary.n}</span>
-            </div>
-            <input
-              className="range-slider"
-              type="range"
-              min={2}
-              max={24}
-              step={2}
-              value={summary.n}
-              onChange={(e) => {
-                setN(normalizeEvenN(Number(e.target.value), 2, 24));
-                setActivePromptId('');
-              }}
-            />
+            <div className="control-label-row"><span>Panels</span><span className="mono-val">{count}</span></div>
+            <input className="range-slider" type="range" min={0} max={3} step={1} value={doublings} aria-valuetext={`${count}`} onChange={(e) => change({ doublings: Number(e.target.value) })} />
           </label>
-
-          <label className="control-field">
-            <div className="control-label-row">
-              <span>Lower bound a</span>
-              <span className="mono-val">{formatNum(a, 2)}</span>
-            </div>
-            <input
-              className="range-slider"
-              type="range"
-              min={-2.5}
-              max={Number((b - 0.4).toFixed(2))}
-              step={0.05}
-              value={a}
-              onChange={(e) => {
-                setA(clamp(Number(e.target.value), -2.5, b - 0.4));
-                setActivePromptId('');
-              }}
-            />
-          </label>
-
-          <label className="control-field">
-            <div className="control-label-row">
-              <span>Upper bound b</span>
-              <span className="mono-val">{formatNum(b, 2)}</span>
-            </div>
-            <input
-              className="range-slider"
-              type="range"
-              min={Number((a + 0.4).toFixed(2))}
-              max={3.3}
-              step={0.05}
-              value={b}
-              onChange={(e) => {
-                setB(clamp(Number(e.target.value), a + 0.4, 3.3));
-                setActivePromptId('');
-              }}
-            />
-          </label>
+          {curve.aMax !== undefined && (
+            <label className="control-field">
+              <div className="control-label-row"><span>Interval</span><span className="mono-val" style={{ color: IN }}>{fixed(a, 3)} to {fixed(b, 3)}</span></div>
+              <input className="range-slider" type="range" min={0} max={curve.aMax} step={0.005} value={a} aria-valuetext={`${fixed(a, 3)} to ${fixed(b, 3)}`} onChange={(e) => change({ a: Number(e.target.value) })} />
+            </label>
+          )}
         </div>
+        {!turn && (
+          <div className="preset-pills" style={{ marginTop: '0.85rem' }}>
+            <button type="button" className={`btn btn-sm ${shown ? 'is-selected' : 'btn-primary'}`} aria-pressed={shown} onClick={() => change({ shown: !shown })}>True area</button>
+            {count > 1 && <button type="button" className={`btn btn-sm ${view.enlarge ? 'is-selected' : ''}`} aria-pressed={view.enlarge} onClick={() => change({ enlarge: !view.enlarge })}>Enlarge the hills</button>}
+          </div>
+        )}
       </div>
 
       <aside className="surface-card viz-guide-panel">
         <div>
           <span className="eyebrow">Explore → Notice → Connect</span>
-          <h2 className="panel-heading">Midpoint, Trapezoid &amp; Simpson’s Rule</h2>
+          <h2 className="panel-heading">Between the Chord and the Tangent</h2>
         </div>
 
-        <div className="math-readout-box">
-          <div className="readout-row">
-            <span>Exact integral</span>
-            <MathTex
-              tex={String.raw`\int_{${formatNum(a, 2)}}^{${formatNum(b, 2)}} f(x)\,dx = ${formatNum(summary.exact, 5)}`}
-            />
-          </div>
-          <div className="readout-row">
-            <span style={{ color: 'var(--math-secant)', fontWeight: 600 }}>Midpoint</span>
-            <MathTex
-              tex={String.raw`M_{${summary.n}} = ${formatNum(summary.midpoint, 5)} \quad (|E|=${formatNum(summary.midpointAbsErr, 5)})`}
-            />
-          </div>
-          <div className="readout-row">
-            <span style={{ color: 'var(--math-tangent)', fontWeight: 600 }}>Trapezoid</span>
-            <MathTex
-              tex={String.raw`T_{${summary.n}} = ${formatNum(summary.trapezoid, 5)} \quad (|E|=${formatNum(summary.trapezoidAbsErr, 5)})`}
-            />
-          </div>
-          <div className="readout-row">
-            <span style={{ color: 'var(--math-area)', fontWeight: 600 }}>Simpson</span>
-            <MathTex
-              tex={String.raw`S_{${summary.n}} = ${formatNum(summary.simpson, 5)} \quad (|E|=${formatNum(summary.simpsonAbsErr, 6)})`}
-            />
-          </div>
-          <div className="readout-row">
-            <span>Weighted blend</span>
-            <MathTex
-              tex={String.raw`S_{2n} = \frac{2M_n + T_n}{3},\; \Delta x = ${formatNum(summary.dx, 3)}`}
-            />
-          </div>
-        </div>
+        <div className="insight-callout" aria-live="polite">{explain(view)}</div>
 
-        <div className="insight-callout">{intuitionText}</div>
+        {!turn && shown && (
+          <div className="math-readout-box">
+            <div className="readout-row" style={{ fontWeight: 600 }}>
+              <span>Distance from the true area</span>
+              {old && <span>now ← half the panels</span>}
+            </div>
+            {rows.map((row) => (
+              <div className="readout-row" key={row.name}>
+                <span>{row.name}</span>
+                <span className="mono-val">{small(row.value - area)}{row.old !== undefined && ` ← ${small(row.old - area)}`}</span>
+              </div>
+            ))}
+            <MathTex tex={String.raw`S_{${2 * count}} = \dfrac{T_{${count}} + 2M_{${count}}}{3}`} />
+            <span className="prompt-desc">T uses the two ends of a panel and M uses the middle. So in each panel, S is width/6 × (left + 4 × middle + right).</span>
+            <span className="prompt-desc">OpenStax counts half panels for S, so {count} {count === 1 ? 'panel here is' : 'panels here are'} n = {2 * count} there.</span>
+          </div>
+        )}
 
         <div>
-          <h3 className="panel-heading" style={{ fontSize: '1rem', marginBottom: '0.55rem' }}>
-            Try These Discoveries
-          </h3>
+          <h3 className="panel-heading" style={{ fontSize: '1rem', marginBottom: '0.55rem' }}>Predict, then drag</h3>
           <div className="prompt-list">
-            {DISCOVERY_PROMPTS.map((prompt) => (
-              <button
-                key={prompt.id}
-                type="button"
-                className={`prompt-card ${activePromptId === prompt.id ? 'is-active' : ''}`}
-                onClick={() => applyPrompt(prompt)}
-              >
-                <span className="prompt-title">{prompt.title}</span>
-                <span className="prompt-desc">{prompt.description}</span>
+            {PROMPTS.map((item, i) => (
+              <button key={item.title} type="button" className={`prompt-card ${active === i ? 'is-active' : ''}`} onClick={() => { setView(item.view()); setActive(i); }}>
+                <span className="prompt-title">{i + 1}. {item.title}</span>
+                <span className="prompt-desc">{item.description}</span>
               </button>
             ))}
           </div>

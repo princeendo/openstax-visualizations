@@ -1,286 +1,83 @@
 import { clamp } from '../shared/plot';
 
-export type IbpPresetId = 't-exp' | 'ln-t' | 't-sin' | 'diagonal';
+export type ExampleId = 'ln' | 'lnLate' | 'xcos' | 'swap';
 
-export interface IbpPresetMeta {
-  id: IbpPresetId;
+export interface Example {
+  id: ExampleId;
   label: string;
-  formulaTex: string;
-  uTex: string;
-  vTex: string;
-  dvTex: string;
-  duTex: string;
-  tMin: number;
-  tMax: number;
-  defaultA: number;
-  defaultB: number;
-  vMax: number;
-  uMax: number;
-  integrandMax: number;
-}
-
-export interface IbpEvaluation {
-  preset: IbpPresetId;
+  /** Width and height of the box at x. */
+  v: (x: number) => number;
+  u: (x: number) => number;
+  /** An antiderivative of v · u′. */
+  other: (x: number) => number;
+  /** The usual graph u · v′ against x, when v is not x itself. */
+  graph?: (x: number) => number;
+  min: number;
+  max: number;
   a: number;
   b: number;
-  ua: number;
-  va: number;
-  ub: number;
-  vb: number;
-  innerRect: number;
-  outerRect: number;
-  rectDelta: number;
-  intUdv: number;
-  intVdu: number;
-  tileBalanceResidual: number;
+  /** The step of x that makes one strip. */
+  dx: number;
+  vMax: number;
+  uMax: number;
 }
 
-export interface PhasePoint {
-  t: number;
-  u: number;
-  v: number;
-  du: number;
-  dv: number;
-}
+const HALF_PI = Math.PI / 2;
+const xcosx = (x: number) => x * Math.cos(x);
 
-export const IBP_PRESETS: ReadonlyArray<IbpPresetMeta> = [
-  {
-    id: 't-exp',
-    label: 'Exponential',
-    formulaTex: String.raw`\int_a^b (t + 0.4)\,d(e^{0.45t})`,
-    uTex: String.raw`u(t) = t + 0.4`,
-    vTex: String.raw`v(t) = e^{0.45t}`,
-    dvTex: String.raw`dv = 0.45e^{0.45t}\,dt`,
-    duTex: String.raw`du = dt`,
-    tMin: 0,
-    tMax: 2.8,
-    defaultA: 0,
-    defaultB: 2.1,
-    vMax: 3.8,
-    uMax: 3.5,
-    integrandMax: 4.9,
+export const EXAMPLES: Record<ExampleId, Example> = {
+  ln: {
+    id: 'ln', label: 'ln x from 1',
+    v: (x) => x, u: Math.log, other: (x) => x,
+    min: 1, max: Math.E, a: 1, b: 1.6, dx: (Math.E - 1) / 8, vMax: Math.E, uMax: 1,
   },
-  {
-    id: 'ln-t',
-    label: 'Logarithm ln(t)',
-    formulaTex: String.raw`\int_a^b \ln(t)\,dt`,
-    uTex: String.raw`u(t) = \ln(t)`,
-    vTex: String.raw`v(t) = t`,
-    dvTex: String.raw`dv = dt`,
-    duTex: String.raw`du = \tfrac{1}{t}\,dt`,
-    tMin: 1,
-    tMax: 4.5,
-    defaultA: 1,
-    defaultB: 3.2,
-    vMax: 4.8,
-    uMax: 1.75,
-    integrandMax: 1.75,
+  lnLate: {
+    id: 'lnLate', label: 'ln x from 2',
+    v: (x) => x, u: Math.log, other: (x) => x,
+    min: 1, max: 4, a: 2, b: 2.5, dx: 0.25, vMax: 4, uMax: Math.log(4),
   },
-  {
-    id: 't-sin',
-    label: 'Sine Wave',
-    formulaTex: String.raw`\int_a^b (0.6t+0.4)\,d(1.6\sin(0.65t)+0.5)`,
-    uTex: String.raw`u(t) = 0.6t + 0.4`,
-    vTex: String.raw`v(t) = 1.6\sin(0.65t) + 0.5`,
-    dvTex: String.raw`dv = 1.04\cos(0.65t)\,dt`,
-    duTex: String.raw`du = 0.6\,dt`,
-    tMin: 0,
-    tMax: 2.4,
-    defaultA: 0,
-    defaultB: 1.85,
-    vMax: 2.35,
-    uMax: 2.1,
-    integrandMax: 1.45,
+  xcos: {
+    id: 'xcos', label: 'x cos x, u = x',
+    v: Math.sin, u: (x) => x, other: (x) => -Math.cos(x), graph: xcosx,
+    min: 0, max: HALF_PI, a: 0, b: HALF_PI / 2, dx: HALF_PI / 10, vMax: 1, uMax: HALF_PI,
   },
-  {
-    id: 'diagonal',
-    label: 'Symmetric u = v',
-    formulaTex: String.raw`\int_a^b t\,dt`,
-    uTex: String.raw`u(t) = t`,
-    vTex: String.raw`v(t) = t`,
-    dvTex: String.raw`dv = dt`,
-    duTex: String.raw`du = dt`,
-    tMin: 0,
-    tMax: 3.0,
-    defaultA: 0,
-    defaultB: 2.2,
-    vMax: 3.3,
-    uMax: 3.3,
-    integrandMax: 3.3,
+  swap: {
+    id: 'swap', label: 'x cos x, u = cos x',
+    v: (x) => (x * x) / 2, u: Math.cos, other: (x) => (x * x * Math.cos(x)) / 2 - x * Math.sin(x) - Math.cos(x), graph: xcosx,
+    min: 0, max: HALF_PI, a: 0, b: HALF_PI / 2, dx: HALF_PI / 10, vMax: (HALF_PI * HALF_PI) / 2, uMax: 1,
   },
-];
+};
 
-export const MIN_T_GAP = 0.08;
+export const GAP = 0.05;
 
-export function getIbpPreset(id: IbpPresetId): IbpPresetMeta {
-  return IBP_PRESETS.find((p) => p.id === id) ?? IBP_PRESETS[0];
+/** Steps of 0.01, with the exact end of the range (e or π/2) in place of the last step. */
+export const snap = (ex: Example, x: number) => {
+  const rounded = Math.round(x * 100) / 100;
+  return ex.max - rounded < 0.006 ? ex.max : Math.max(ex.min, rounded);
+};
+
+/** The last box is the first box plus the two piles. `other` is negative when u falls. */
+export function piles(ex: Example, a: number, b: number) {
+  const first = ex.u(a) * ex.v(a);
+  const last = ex.u(b) * ex.v(b);
+  const other = ex.other(b) - ex.other(a);
+  return { first, last, other, wanted: last - first - other };
 }
 
-export function evaluateUV(preset: IbpPresetId, t: number): PhasePoint {
-  const meta = getIbpPreset(preset);
-  const clampedT = clamp(t, meta.tMin, meta.tMax);
+/** Edges of the strips: whole steps from a, then what is left up to b. */
+export function edges(ex: Example, a: number, b: number): number[] {
+  const count = Math.max(1, Math.ceil((b - a) / ex.dx - 1e-6));
+  return Array.from({ length: count + 1 }, (_, i) => (i === count ? b : a + i * ex.dx));
+}
 
-  switch (preset) {
-    case 't-exp': {
-      const v = Math.exp(0.45 * clampedT);
-      return {
-        t: clampedT,
-        u: clampedT + 0.4,
-        v,
-        du: 1,
-        dv: 0.45 * v,
-      };
-    }
-    case 'ln-t': {
-      const safeT = Math.max(1, clampedT);
-      return {
-        t: safeT,
-        u: Math.log(safeT),
-        v: safeT,
-        du: 1 / safeT,
-        dv: 1,
-      };
-    }
-    case 't-sin': {
-      return {
-        t: clampedT,
-        u: 0.6 * clampedT + 0.4,
-        v: 1.6 * Math.sin(0.65 * clampedT) + 0.5,
-        du: 0.6,
-        dv: 1.04 * Math.cos(0.65 * clampedT),
-      };
-    }
-    case 'diagonal': {
-      return {
-        t: clampedT,
-        u: clampedT,
-        v: clampedT,
-        du: 1,
-        dv: 1,
-      };
-    }
+/** The x whose corner is nearest to the point (v, u). */
+export function nearest(ex: Example, v: number, u: number, from: number, to: number): number {
+  let best = from;
+  let miss = Infinity;
+  for (let i = 0; i <= 400; i += 1) {
+    const x = clamp(from + ((to - from) * i) / 400, from, to);
+    const d = Math.hypot(ex.v(x) - v, ex.u(x) - u);
+    if (d < miss) [best, miss] = [x, d];
   }
-}
-
-function antiderivativeVdu(preset: IbpPresetId, t: number): number {
-  switch (preset) {
-    case 't-exp':
-      return Math.exp(0.45 * t) / 0.45;
-    case 'ln-t':
-      return t;
-    case 't-sin':
-      return 0.6 * (-(1.6 / 0.65) * Math.cos(0.65 * t) + 0.5 * t);
-    case 'diagonal':
-      return 0.5 * t * t;
-  }
-}
-
-export function clampIbpBounds(
-  preset: IbpPresetId,
-  rawA: number,
-  rawB: number,
-): { a: number; b: number } {
-  const meta = getIbpPreset(preset);
-  const a = clamp(rawA, meta.tMin, meta.tMax - MIN_T_GAP);
-  const b = clamp(rawB, a + MIN_T_GAP, meta.tMax);
-  return { a, b };
-}
-
-export function evaluateIbp(preset: IbpPresetId, rawA: number, rawB: number): IbpEvaluation {
-  const { a, b } = clampIbpBounds(preset, rawA, rawB);
-  const pa = evaluateUV(preset, a);
-  const pb = evaluateUV(preset, b);
-
-  const innerRect = pa.u * pa.v;
-  const outerRect = pb.u * pb.v;
-  const rectDelta = outerRect - innerRect;
-
-  const intVdu = antiderivativeVdu(preset, b) - antiderivativeVdu(preset, a);
-  const intUdv = rectDelta - intVdu;
-  const tileBalanceResidual = innerRect + intUdv + intVdu - outerRect;
-
-  return {
-    preset,
-    a,
-    b,
-    ua: pa.u,
-    va: pa.v,
-    ub: pb.u,
-    vb: pb.v,
-    innerRect,
-    outerRect,
-    rectDelta,
-    intUdv,
-    intVdu,
-    tileBalanceResidual,
-  };
-}
-
-export function samplePhaseCurve(
-  preset: IbpPresetId,
-  tStart: number,
-  tEnd: number,
-  steps = 120,
-): PhasePoint[] {
-  const pts: PhasePoint[] = [];
-  const count = Math.max(2, steps);
-  for (let i = 0; i <= count; i += 1) {
-    const t = tStart + (i / count) * (tEnd - tStart);
-    pts.push(evaluateUV(preset, t));
-  }
-  return pts;
-}
-
-export function projectPointToT(
-  preset: IbpPresetId,
-  targetV: number,
-  targetU: number,
-  tStart: number,
-  tEnd: number,
-): number {
-  const meta = getIbpPreset(preset);
-  const lo = clamp(tStart, meta.tMin, meta.tMax);
-  const hi = clamp(tEnd, lo, meta.tMax);
-  if (hi - lo < 1e-6) return lo;
-
-  const samples = 120;
-  let bestT = lo;
-  let bestDist2 = Number.POSITIVE_INFINITY;
-
-  for (let i = 0; i <= samples; i += 1) {
-    const t = lo + (i / samples) * (hi - lo);
-    const pt = evaluateUV(preset, t);
-    const dv = (pt.v - targetV) / meta.vMax;
-    const du = (pt.u - targetU) / meta.uMax;
-    const dist2 = dv * dv + du * du;
-    if (dist2 < bestDist2) {
-      bestDist2 = dist2;
-      bestT = t;
-    }
-  }
-
-  // Golden-section local refinement around bestT
-  const step = (hi - lo) / samples;
-  let left = Math.max(lo, bestT - step);
-  let right = Math.min(hi, bestT + step);
-  const phi = (Math.sqrt(5) - 1) / 2;
-
-  const distAt = (t: number) => {
-    const pt = evaluateUV(preset, t);
-    const dv = (pt.v - targetV) / meta.vMax;
-    const du = (pt.u - targetU) / meta.uMax;
-    return dv * dv + du * du;
-  };
-
-  for (let iter = 0; iter < 18; iter += 1) {
-    const m1 = right - phi * (right - left);
-    const m2 = left + phi * (right - left);
-    if (distAt(m1) < distAt(m2)) {
-      right = m2;
-    } else {
-      left = m1;
-    }
-  }
-
-  return 0.5 * (left + right);
+  return best;
 }

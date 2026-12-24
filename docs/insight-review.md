@@ -193,3 +193,15 @@ Each chapter has its own color grammar and directions. Required changes per roun
 | `log-integral-definition` | 3+1, 1+1, 0+1, 0+0, 0+0 | complete |
 | `exponential-growth-decay` | 3+3, 2+1, 0+0, 0+0 | complete |
 | `hyperbolic-functions` | 5+4, 0+4, 0+0, 0+0 | complete |
+
+### [Calculus Volume 2, Chapter 3: Techniques of Integration](insight-review/v2-ch3.md)
+
+| Exhibit | Rounds | Result |
+| --- | --- | --- |
+| `integration-by-parts` | 3+2, 0+0, 0+0 | complete |
+| `trigonometric-integrals` | 4+3, 0+1, 0+0, 0+0 | complete |
+| `trig-substitution` | 3+2, 0+1, 0+0, 0+0 | complete |
+| `partial-fractions` | 4+3, 1+3, 0+0, 0+0 | complete |
+| `integration-strategies` | 3+3, 0+0, 0+0 | complete |
+| `numerical-integration` | 4+5, 0+2, 0+1, 0+0, 0+0 | complete |
+| `improper-integrals` | 5+3, 1+1, 0+0, 0+0 | complete |

@@ -324,51 +324,51 @@ export const VISUALIZATION_REGISTRY: Record<string, VisualizationMeta> = {
   },
   'integration-by-parts': {
     id: 'integration-by-parts',
-    title: 'Integration by Parts: Complementary Areas',
+    title: 'Integration by Parts: One Box, Two Piles',
     subtitle:
-      'Drag parameter t along (u(t), v(t)) and watch the uv rectangle split cleanly into ∫u dv + ∫v du.',
+      'Grow a box u tall and v wide. Its new strips collect in two piles. When you know one pile, you know the other.',
     component: lazy(() => import('./integration-by-parts')),
   },
   'trigonometric-integrals': {
     id: 'trigonometric-integrals',
-    title: 'Trigonometric Integrals: Power Reduction vs. Peeling',
+    title: 'Trigonometric Integrals: Turn a Point and Follow sin²x',
     subtitle:
-      'See why even powers oscillate around a positive average (half-angle) while odd powers peel off one factor for u-substitution.',
+      'Turn a point on the unit circle and follow the height sin²x. Then see what an odd power can do with its spare sine.',
     component: lazy(() => import('./trigonometric-integrals')),
   },
   'trig-substitution': {
     id: 'trig-substitution',
-    title: 'Trigonometric Substitution & The Reference Triangle',
+    title: 'Trigonometric Substitution: The Root Is a Side',
     subtitle:
-      'Drag x on the integrand curve and watch the synced right triangle convert algebraic radicals into clean angle θ geometry.',
+      'Find √(4 − x²) as a side of a right triangle inside its own area, then use the angle of that triangle as the new variable.',
     component: lazy(() => import('./trig-substitution')),
   },
   'partial-fractions': {
     id: 'partial-fractions',
-    title: 'Partial Fractions: Pole Decomposition Lab',
+    title: 'Partial Fractions: Remove One Wall at a Time',
     subtitle:
-      'Tune residues A and B on two simple poles until A/(x−r₁) + B/(x−r₂) reconstructs the target rational curve height-for-height.',
+      'Take a simple piece away from a fraction and see what is left. At the right size, a wall disappears and only curves with known areas remain.',
     component: lazy(() => import('./partial-fractions')),
   },
   'integration-strategies': {
     id: 'integration-strategies',
-    title: 'Integration Strategy Spotlight',
+    title: 'Which Move Will Work?',
     subtitle:
-      'Compare look-alike integrands side-by-side and see why one small tweak flips a problem from u-sub to arctan, partial fractions, or parts.',
+      'Compare integrals that look alike. Send each area to a new axis and ask if you know the shape that arrives.',
     component: lazy(() => import('./integration-strategies')),
   },
   'numerical-integration': {
     id: 'numerical-integration',
-    title: 'Numerical Integration: Midpoint, Trapezoid & Simpson',
+    title: 'Numerical Integration: Between the Chord and the Tangent',
     subtitle:
-      "Watch Simpson's Rule replace flat tops and straight chords with osculating parabolas—crushing error at O(n⁻⁴).",
+      'One straight edge gives too little area and the other gives too much. Where between them is the true area?',
     component: lazy(() => import('./numerical-integration')),
   },
   'improper-integrals': {
     id: 'improper-integrals',
-    title: 'Improper Integrals: The p = 1 Knife-Edge',
+    title: 'Improper Integrals: Will the Box Ever Fill?',
     subtitle:
-      'Slide exponent p across 1.0 for both infinite tails ∫₁^∞ x⁻ᵖ dx and vertical blow-ups ∫₀¹ x⁻ᵖ dx to see why convergence flips sides.',
+      'Cut an endless area into tiles, one for each doubling of x. Can a box of finite size hold them all?',
     component: lazy(() => import('./improper-integrals')),
   },
   'diff-eq-basics': {

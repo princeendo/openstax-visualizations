@@ -1,1157 +1,392 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type PointerEvent } from 'react';
 import { MathTex } from '../../components/MathTex';
-import { PlotGrid } from '../shared/PlotGrid';
-import { buildPolylinePath, clamp, createPlotTransform, formatNum } from '../shared/plot';
-import {
-  IBP_PRESETS,
-  MIN_T_GAP,
-  clampIbpBounds,
-  evaluateIbp,
-  evaluateUV,
-  getIbpPreset,
-  projectPointToT,
-  samplePhaseCurve,
-  type IbpPresetId,
-} from './math';
+import { clamp, formatNum } from '../shared/plot';
+import { EXAMPLES, GAP, edges, nearest, piles, snap, type Example, type ExampleId } from './math';
 
-const SVG_WIDTH = 800;
-const SVG_HEIGHT = 550;
+const CURVE = 'var(--math-curve)';
+const WIDTH = 'var(--math-secant)';
+const HEIGHT = 'var(--math-area)';
+const NOW = 'var(--math-parameter)';
+const AXIS = 'var(--math-axis)';
+const LABEL = 'var(--math-axis-label)';
+const HALO = { paintOrder: 'stroke', stroke: 'var(--math-canvas-bg)', strokeWidth: 4, strokeLinejoin: 'round' } as const;
+const RING = { stroke: 'var(--math-handle-ring)', strokeWidth: 2 };
 
-const LEFT_X = 52;
-const TOP_Y = 44;
-const LEFT_W = 448;
-const LEFT_H = 406;
+type Part = 'last' | 'first' | 'other' | 'wanted';
 
-const TRACK_Y = 508;
+/** What each example says. `side` names the path as it is read from the u-axis. */
+const TEXT: Record<ExampleId, { title: string; description: string; u: string; v: string; side?: string; question: string; parts: [string, string]; other: string; exchanged: string }> = {
+  ln: {
+    title: '1. Find the area under ln x from 1 to e',
+    description: 'You have no antiderivative of ln x yet. Grow the box to x = e. Find the size of the box, then the size of the pile on the left. Read that pile from the u-axis. What is left for the area under ln x?',
+    u: 'ln x', v: 'x', side: 'v = eᵘ',
+    question: '\\ln x\\,dx', parts: ['u=\\ln x,\\quad du=\\tfrac{1}{x}\\,dx', 'dv=dx,\\quad v=x'], other: '\\int_a^b x\\cdot\\tfrac{1}{x}\\,dx=\\int_a^b 1\\,dx', exchanged: '\\Big[x\\ln x\\Big]_a^b-\\int_a^b 1\\,dx',
+  },
+  lnLate: {
+    title: '2. Start at 2 instead of 1',
+    description: 'At x = 4 the box is 4 ln 4 ≈ 5.55 and the left pile is 2. Someone says that the area under ln x from 2 to 4 is 5.55 − 2 = 3.55. Grow the box. Is that right?',
+    u: 'ln x', v: 'x', side: 'v = eᵘ',
+    question: '\\ln x\\,dx', parts: ['u=\\ln x,\\quad du=\\tfrac{1}{x}\\,dx', 'dv=dx,\\quad v=x'], other: '\\int_a^b x\\cdot\\tfrac{1}{x}\\,dx=\\int_a^b 1\\,dx', exchanged: '\\Big[x\\ln x\\Big]_a^b-\\int_a^b 1\\,dx',
+  },
+  xcos: {
+    title: '3. Move the cosine into the width',
+    description: 'The lower graph is x cos x. It falls to 0 at x = π/2, so its last strip is very short. Will that strip be short or tall in the box? Decide, then grow the box.',
+    u: 'x', v: 'sin x', side: 'v = sin u',
+    question: 'x\\cos x\\,dx', parts: ['u=x,\\quad du=dx', 'dv=\\cos x\\,dx,\\quad v=\\sin x'], other: '\\int_a^b \\sin x\\,dx', exchanged: '\\Big[x\\sin x\\Big]_a^b-\\int_a^b \\sin x\\,dx',
+  },
+  swap: {
+    title: '4. Exchange the roles',
+    description: 'The question is the same, but now u = cos x and v = x²/2. The box starts empty. How big will it be at x = π/2? Decide, then grow it.',
+    u: 'cos x', v: 'x²/2',
+    question: 'x\\cos x\\,dx', parts: ['u=\\cos x,\\quad du=-\\sin x\\,dx', 'dv=x\\,dx,\\quad v=\\tfrac{x^2}{2}'], other: '\\int_a^b \\tfrac{x^2}{2}(-\\sin x)\\,dx=-\\int_a^b \\tfrac{x^2}{2}\\sin x\\,dx', exchanged: '\\Big[\\tfrac{x^2}{2}\\cos x\\Big]_a^b+\\int_a^b \\tfrac{x^2}{2}\\sin x\\,dx',
+  },
+};
 
-const RIGHT_X = 524;
-const RIGHT_W = 258;
+const num = (value: number, digits = 2) => formatNum(value, digits).replace('-', '−');
+const xText = (x: number) => (x === Math.E ? 'e' : x === Math.PI / 2 ? 'π/2' : num(x));
+const xTex = (x: number) => (x === Math.E ? 'e' : x === Math.PI / 2 ? '\\pi/2' : String(Number(x.toFixed(2))));
 
-interface DiscoveryPrompt {
-  id: string;
-  title: string;
-  description: string;
-  preset: IbpPresetId;
-  a: number;
-  b: number;
+function explain(ex: Example, a: number, b: number, shown: boolean): string {
+  const { first, last, other, wanted } = piles(ex, a, b);
+  const done = b === ex.max;
+  const start = first > 0.005 ? ` The hatched box, ${num(first)}, was there at the start. It is in neither pile, so take it away too.` : ' The first box was empty.';
+  if (ex.id === 'swap') {
+    if (!shown) {
+      return done && a === 0
+        ? 'The last box has no height. Every bit of area that was added on the right has also been removed from the top. So how do the two piles compare?'
+        : 'Now u falls as x grows, so du is negative. Each step adds a strip on the right, but it also removes a strip from the top. Removed strips are hatched, and they count as negative.';
+    }
+    return done && a === 0
+      ? 'The box is empty at both ends, so both piles have the same size, 0.571. They are the same region, cut upright and cut level. The new integral has x² in it, so it is harder than the question. Choose the exchange that makes u simpler.'
+      : `The removed pile counts as ${num(other, 3)}. Taking away a negative pile adds it back, so the wanted area is ${num(wanted, 3)}.${first > 0.005 ? ` The first box, ${num(first, 3)}, was there at the start, and some of the cuts go through it. The last box and the removed pile cover the same shape as the first box and the wanted pile.` : ''}`;
+  }
+  if (!shown) {
+    if (ex.id === 'xcos') {
+      return done
+        ? 'The last strip is tall. Its height is only x, and the cosine has gone into its width. That is why it is so thin. Its area did not change. Now read the left pile from the u-axis: its edge is v = sin u.'
+        : 'Each strip of x cos x moves up into the box. There it is x tall and cos x · dx wide. The threads show each edge moving from x to v = sin x.';
+    }
+    if (done && first > 0.005) return 'The last box has three parts. Which of them is in neither pile? Point at each term below the picture to find its region.';
+    return done
+      ? `The box is ${xText(b)} wide and ${num(ex.u(b))} tall. Turn your head: from the u-axis, the edge of the left pile is v = eᵘ. You know that area.`
+      : 'Each step adds two strips to the box. The one on the right is u tall, with area u dv. The one on top is v wide, with area v du. This is the product rule: d(uv) = u dv + v du. The two piles add up its two terms. The right pile is the area under ln x.';
+  }
+  if (ex.id === 'ln' && done && a === 1) return 'Each left strip is x wide and dx/x tall, so its area is just dx. As the strips get longer, they get thinner, and equal steps of x give equal areas. Together they make e − 1. The area beside v = eᵘ from u = 0 to u = 1 is also e − 1. The box is e · 1, so the area under ln x is e − (e − 1), exactly 1.';
+  if (ex.id === 'xcos' && done && a === 0) return 'The left pile is one quarter wave of sine, and its area is exactly 1. The box is π/2. So the wanted area is π/2 − 1 ≈ 0.571. You exchanged x cos x for sin x, which you already know.';
+  if (ex.id !== 'xcos') return `The left strips get longer but thinner. Each is x wide and dx/x tall, so its area is just dx. Together they make b − a = ${num(other)}. The last box is ${num(last)}.${start} The wanted area is ${num(wanted)}.`;
+  return `The last box is ${num(last)}. The left pile takes ${num(other)} of it.${start} The wanted area is ${num(wanted)}.`;
 }
 
-const DISCOVERY_PROMPTS: DiscoveryPrompt[] = [
-  {
-    id: 'rectangle-split',
-    title: '1. Rectangle splits into two complementary tiles',
-    description:
-      'Drag endpoint (v(b), u(b)) along the curve. The L-shaped difference u(b)v(b) − u(a)v(a) always tiles cleanly into the teal area ∫ u dv below the curve and the amber area ∫ v du left of the curve.',
-    preset: 't-exp',
-    a: 0.45,
-    b: 2.25,
-  },
-  {
-    id: 'ln-geometry',
-    title: '2. Integrate ln(t) from geometry alone',
-    description:
-      'Set u = ln(t) and v = t from a = 1. Because ln(1) = 0, the inner rectangle vanishes! The left-of-curve region has width v = t and height du = dt/t, so its area is simply b − 1, leaving ∫ ln(t) dt = b ln(b) − b + 1.',
-    preset: 'ln-t',
-    a: 1.0,
-    b: 3.4,
-  },
-  {
-    id: 'equal-tiles',
-    title: '3. Equalize the two tiles on a symmetric diagonal',
-    description:
-      'When u(t) = v(t) = t, the curve bisects the outer square along the 45° diagonal. Both complementary regions are congruent triangles, forcing ∫ u dv = ∫ v du = ½(b² − a²).',
-    preset: 'diagonal',
-    a: 0.0,
-    b: 2.4,
-  },
-];
-
 export function IntegrationByPartsViz() {
-  const [preset, setPreset] = useState<IbpPresetId>('t-exp');
-  const [a, setA] = useState<number>(0.45);
-  const [b, setB] = useState<number>(2.25);
-  const [activePromptId, setActivePromptId] = useState<string>('rectangle-split');
-  const [dragging, setDragging] = useState<'a' | 'b' | 'ta' | 'tb' | null>(null);
+  const [id, setId] = useState<ExampleId>('ln');
+  const [{ a, b }, setBounds] = useState({ a: EXAMPLES.ln.a, b: EXAMPLES.ln.b });
+  const [shown, setShown] = useState(false);
+  const [lit, setLit] = useState<Part | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [width, setWidth] = useState(690);
+  const svgRef = useRef<SVGSVGElement>(null);
+  const dragging = useRef<{ end: 'a' | 'b'; on: 'box' | 'graph' } | null>(null);
+  const uid = useId();
+  const ex = EXAMPLES[id];
+  const text = TEXT[id];
 
-  const svgRef = useRef<SVGSVGElement | null>(null);
-  const meta = getIbpPreset(preset);
+  useEffect(() => {
+    const observer = new ResizeObserver(([entry]) => setWidth(Math.max(240, entry.contentRect.width)));
+    observer.observe(svgRef.current!);
+    return () => observer.disconnect();
+  }, []);
 
-  const evalRes = useMemo(() => evaluateIbp(preset, a, b), [preset, a, b]);
+  useEffect(() => {
+    if (!playing) return;
+    let last = performance.now();
+    let frame = requestAnimationFrame(function step(now) {
+      const dt = clamp((now - last) / 1000, 0, 0.05);
+      last = now;
+      setBounds((s) => ({ ...s, b: Math.min(ex.max, s.b + (dt * (ex.max - ex.a)) / 4) }));
+      frame = requestAnimationFrame(step);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [playing, ex]);
+  const done = b === ex.max;
+  useEffect(() => {
+    if (done) setPlaying(false);
+  }, [done]);
 
-  const phaseTransform = useMemo(
-    () =>
-      createPlotTransform(
-        { xMin: 0, xMax: meta.vMax, yMin: 0, yMax: meta.uMax },
-        LEFT_W,
-        LEFT_H,
-      ),
-    [meta.vMax, meta.uMax],
-  );
-
-  const miniW = RIGHT_W - 24;
-  const miniH = 112;
-  const miniTransform = useMemo(
-    () =>
-      createPlotTransform(
-        { xMin: meta.tMin, xMax: meta.tMax, yMin: 0, yMax: meta.integrandMax },
-        miniW,
-        miniH,
-      ),
-    [meta.tMin, meta.tMax, meta.integrandMax, miniW],
-  );
-
-  const fullCurvePts = useMemo(
-    () => samplePhaseCurve(preset, meta.tMin, meta.tMax, 140),
-    [preset, meta.tMin, meta.tMax],
-  );
-
-  const activeCurvePts = useMemo(
-    () => samplePhaseCurve(preset, evalRes.a, evalRes.b, 100),
-    [preset, evalRes.a, evalRes.b],
-  );
-
-  const fullCurvePath = useMemo(
-    () =>
-      buildPolylinePath(
-        fullCurvePts.map((p) => ({ x: p.v, y: p.u })),
-        phaseTransform,
-      ),
-    [fullCurvePts, phaseTransform],
-  );
-
-  const activeCurvePath = useMemo(
-    () =>
-      buildPolylinePath(
-        activeCurvePts.map((p) => ({ x: p.v, y: p.u })),
-        phaseTransform,
-      ),
-    [activeCurvePts, phaseTransform],
-  );
-
-  // Below-curve polygon: ∫ u dv (horizontal variable is v, height is u)
-  const belowCurvePolygon = useMemo(() => {
-    const syZero = phaseTransform.toScreenY(0);
-    const sxVa = phaseTransform.toScreenX(evalRes.va);
-    const sxVb = phaseTransform.toScreenX(evalRes.vb);
-    const pts: string[] = [
-      `${sxVa.toFixed(2)},${syZero.toFixed(2)}`,
-      `${sxVb.toFixed(2)},${syZero.toFixed(2)}`,
-    ];
-    for (let i = activeCurvePts.length - 1; i >= 0; i -= 1) {
-      const p = activeCurvePts[i];
-      pts.push(
-        `${phaseTransform.toScreenX(p.v).toFixed(2)},${phaseTransform.toScreenY(p.u).toFixed(2)}`,
-      );
-    }
-    return pts.join(' ');
-  }, [activeCurvePts, evalRes.va, evalRes.vb, phaseTransform]);
-
-  // Left-of-curve polygon: ∫ v du (vertical variable is u, width is v)
-  const leftCurvePolygon = useMemo(() => {
-    const sxZero = phaseTransform.toScreenX(0);
-    const syUa = phaseTransform.toScreenY(evalRes.ua);
-    const syUb = phaseTransform.toScreenY(evalRes.ub);
-    const pts: string[] = [`${sxZero.toFixed(2)},${syUa.toFixed(2)}`];
-    for (const p of activeCurvePts) {
-      pts.push(
-        `${phaseTransform.toScreenX(p.v).toFixed(2)},${phaseTransform.toScreenY(p.u).toFixed(2)}`,
-      );
-    }
-    pts.push(`${sxZero.toFixed(2)},${syUb.toFixed(2)}`);
-    return pts.join(' ');
-  }, [activeCurvePts, evalRes.ua, evalRes.ub, phaseTransform]);
-
-  // Mini plot curves: u(t)*v'(t) and v(t)*u'(t)
-  const miniUdvPath = useMemo(
-    () =>
-      buildPolylinePath(
-        fullCurvePts.map((p) => ({ x: p.t, y: p.u * p.dv })),
-        miniTransform,
-      ),
-    [fullCurvePts, miniTransform],
-  );
-
-  const miniVduPath = useMemo(
-    () =>
-      buildPolylinePath(
-        fullCurvePts.map((p) => ({ x: p.t, y: p.v * p.du })),
-        miniTransform,
-      ),
-    [fullCurvePts, miniTransform],
-  );
-
-  const miniUdvArea = useMemo(() => {
-    const sy0 = miniTransform.toScreenY(0);
-    const sxA = miniTransform.toScreenX(evalRes.a);
-    const sxB = miniTransform.toScreenX(evalRes.b);
-    const pts = [`${sxA.toFixed(2)},${sy0.toFixed(2)}`];
-    for (const p of activeCurvePts) {
-      pts.push(
-        `${miniTransform.toScreenX(p.t).toFixed(2)},${miniTransform.toScreenY(p.u * p.dv).toFixed(2)}`,
-      );
-    }
-    pts.push(`${sxB.toFixed(2)},${sy0.toFixed(2)}`);
-    return pts.join(' ');
-  }, [activeCurvePts, evalRes.a, evalRes.b, miniTransform]);
-
-  const miniVduArea = useMemo(() => {
-    const sy0 = miniTransform.toScreenY(0);
-    const sxA = miniTransform.toScreenX(evalRes.a);
-    const sxB = miniTransform.toScreenX(evalRes.b);
-    const pts = [`${sxA.toFixed(2)},${sy0.toFixed(2)}`];
-    for (const p of activeCurvePts) {
-      pts.push(
-        `${miniTransform.toScreenX(p.t).toFixed(2)},${miniTransform.toScreenY(p.v * p.du).toFixed(2)}`,
-      );
-    }
-    pts.push(`${sxB.toFixed(2)},${sy0.toFixed(2)}`);
-    return pts.join(' ');
-  }, [activeCurvePts, evalRes.a, evalRes.b, miniTransform]);
-
-  const handleSelectPreset = (nextId: IbpPresetId) => {
-    const nextMeta = getIbpPreset(nextId);
-    setPreset(nextId);
-    setA(nextMeta.defaultA);
-    setB(nextMeta.defaultB);
-    setActivePromptId('');
+  const open = (next: ExampleId) => {
+    setPlaying(false);
+    setShown(false);
+    setLit(null);
+    setId(next);
+    setBounds({ a: EXAMPLES[next].a, b: EXAMPLES[next].b });
+  };
+  const move = (end: 'a' | 'b', to: number) => {
+    setPlaying(false);
+    setBounds((s) => (end === 'a' ? { ...s, a: clamp(snap(ex, to), ex.min, s.b - GAP) } : { ...s, b: clamp(snap(ex, to), s.a + GAP, ex.max) }));
+  };
+  const grow = () => {
+    if (done) setBounds({ a: ex.a, b: ex.b });
+    else if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) move('b', ex.max);
+    else setPlaying(!playing);
   };
 
-  const applyPrompt = (prompt: DiscoveryPrompt) => {
-    setPreset(prompt.preset);
-    const clamped = clampIbpBounds(prompt.preset, prompt.a, prompt.b);
-    setA(clamped.a);
-    setB(clamped.b);
-    setActivePromptId(prompt.id);
+  // Layout: one unit has the same length in both directions and on both graphs.
+  const small = width < 520;
+  const font = small ? 11 : 13;
+  const left = small ? 24 : 34;
+  const right = small ? 74 : 84;
+  const top = 58;
+  const span = ex.graph ? Math.max(ex.max, ex.vMax) : ex.vMax;
+  const unit = Math.min(ex.graph ? 215 : 260, (width - left - right) / span);
+  const zero = left + (width - left - right - span * unit) / 2;
+  const px = (value: number) => zero + value * unit;
+  const floor = top + ex.uMax * unit;
+  const py = (value: number) => floor - value * unit;
+  const base = floor + 58 + 0.57 * unit;
+  const gy = (value: number) => base - value * unit;
+  const height = ex.graph ? base + 32 : floor + 32;
+
+  const { u, v } = ex;
+  const [ua, ub, va, vb] = [u(a), u(b), v(a), v(b)];
+  const falls = id === 'swap';
+  const sizes = piles(ex, a, b);
+  const xs = edges(ex, a, b);
+  const strips = xs.slice(1).map((x1, i) => ({ x0: xs[i], x1, newest: i === xs.length - 2, fade: 0.14 + 0.3 * ((i + 1) / (xs.length - 1)) }));
+
+  const along = (x0: number, x1: number, n: number, at: (x: number) => [number, number]) =>
+    Array.from({ length: n + 1 }, (_, i) => at(x0 + ((x1 - x0) * i) / n).map((c) => c.toFixed(2)).join(' ')).join('L');
+  const corner = (x: number): [number, number] => [px(v(x)), py(u(x))];
+  const upright = (x0: number, x1: number) => `M${px(v(x0))} ${floor}L${along(x0, x1, 12, corner)}L${px(v(x1))} ${floor}Z`;
+  const level = (x0: number, x1: number) => `M${zero} ${py(u(x0))}L${along(x0, x1, 12, corner)}L${zero} ${py(u(x1))}Z`;
+  const onGraph = (x: number): [number, number] => [px(x), gy(ex.graph!(x))];
+  const under = (x0: number, x1: number) => `M${px(x0)} ${base}L${along(x0, x1, 12, onGraph)}L${px(x1)} ${base}Z`;
+  const thread = (x: number) => `${onGraph(x).join(' ')}L${px(v(x))} ${floor}`;
+  const dim = (part: Part) => (lit && lit !== part ? 0.3 : 1);
+  const light = (part: Part) => ({ onPointerEnter: () => setLit(part), onPointerLeave: () => setLit(null) });
+
+  const drag = (event: PointerEvent) => {
+    const { end, on } = dragging.current!;
+    const rect = svgRef.current!.getBoundingClientRect();
+    const x = (event.clientX - rect.left - zero) / unit;
+    move(end, on === 'graph' ? x : nearest(ex, x, (floor - (event.clientY - rect.top)) / unit, ex.min, ex.max));
   };
 
-  const clientToSvg = (clientX: number, clientY: number) => {
-    const svg = svgRef.current;
-    if (!svg) return { sx: 0, sy: 0 };
-    const rect = svg.getBoundingClientRect();
-    return {
-      sx: ((clientX - rect.left) / rect.width) * SVG_WIDTH,
-      sy: ((clientY - rect.top) / rect.height) * SVG_HEIGHT,
-    };
+  const handle = (end: 'a' | 'b', on: 'box' | 'graph', [cx, cy]: [number, number]) => (
+    <g
+      key={on + end}
+      style={{ cursor: on === 'graph' ? 'ew-resize' : 'grab', touchAction: 'none' }}
+      onPointerDown={(event) => {
+        svgRef.current!.setPointerCapture(event.pointerId);
+        dragging.current = { end, on };
+        setPlaying(false);
+      }}
+    >
+      <circle cx={cx} cy={cy} r={20} fill="transparent" />
+      <circle cx={cx} cy={cy} r={9} fill={end === 'a' ? WIDTH : NOW} {...RING} />
+      <text x={cx} y={cy + 4} textAnchor="middle" fontSize={11} fontWeight={700} fill="var(--math-handle-label)">{end}</text>
+    </g>
+  );
+
+  /** Names and, once shown, sizes. A pile that is too small for its name has none. */
+  const pileLabel = (part: Part, name: string, x: number, y: number, color: string) => (
+    <text x={x} y={y} textAnchor="middle" fill={color} fontWeight={700} opacity={dim(part)} {...HALO}>
+      {name}
+      {shown && <tspan x={x} dy={font * 1.25}>{num(sizes[part], 3)}</tspan>}
+    </text>
+  );
+  const roomy = Math.abs(ub - ua) * unit > font * 3.4;
+  const high = Math.max(ua, ub);
+  const middle = (a + b) / 2;
+  const removedX = Math.max(px(v(middle) / 2), px(v(middle)) - 14);
+  const removedY = Math.min(py((ua + ub) / 2), floor - 28);
+
+  const terms: { part: Part; name: string; swatch: string }[] = [
+    { part: 'last', name: 'last box', swatch: `linear-gradient(${CURVE}, ${CURVE}) center / 100% 2px no-repeat` },
+    { part: 'first', name: 'first box', swatch: `repeating-linear-gradient(135deg, ${CURVE} 0 2px, transparent 2px 5px)` },
+    { part: 'other', name: falls ? 'removed ∫v du' : 'left pile ∫v du', swatch: falls ? `repeating-linear-gradient(45deg, ${WIDTH} 0 2px, transparent 2px 5px)` : WIDTH },
+    { part: 'wanted', name: 'wanted ∫u dv', swatch: HEIGHT },
+  ];
+  const value = (part: Part) => {
+    if (!shown && part !== 'last') return falls && part === 'other' ? '(−?)' : '?';
+    const n = num(sizes[part], 3);
+    return n.startsWith('−') ? `(${n})` : n;
   };
-
-  const updateFromPhasePointer = (which: 'a' | 'b', clientX: number, clientY: number) => {
-    const { sx, sy } = clientToSvg(clientX, clientY);
-    const localX = clamp(sx - LEFT_X, 0, LEFT_W);
-    const localY = clamp(sy - TOP_Y, 0, LEFT_H);
-    const targetV = phaseTransform.toWorldX(localX);
-    const targetU = phaseTransform.toWorldY(localY);
-
-    if (which === 'b') {
-      const nextT = projectPointToT(preset, targetV, targetU, evalRes.a + MIN_T_GAP, meta.tMax);
-      setB(clamp(nextT, evalRes.a + MIN_T_GAP, meta.tMax));
-    } else {
-      const nextT = projectPointToT(preset, targetV, targetU, meta.tMin, evalRes.b - MIN_T_GAP);
-      setA(clamp(nextT, meta.tMin, evalRes.b - MIN_T_GAP));
-    }
-    setActivePromptId('');
-  };
-
-  const updateFromTrackPointer = (which: 'ta' | 'tb', clientX: number) => {
-    const { sx } = clientToSvg(clientX, 0);
-    const frac = clamp((sx - LEFT_X) / LEFT_W, 0, 1);
-    const tVal = meta.tMin + frac * (meta.tMax - meta.tMin);
-    if (which === 'tb') {
-      setB(clamp(tVal, evalRes.a + MIN_T_GAP, meta.tMax));
-    } else {
-      setA(clamp(tVal, meta.tMin, evalRes.b - MIN_T_GAP));
-    }
-    setActivePromptId('');
-  };
-
-  const handlePointerDown =
-    (which: 'a' | 'b' | 'ta' | 'tb') => (event: React.PointerEvent<SVGGElement>) => {
-      event.stopPropagation();
-      event.currentTarget.setPointerCapture(event.pointerId);
-      setDragging(which);
-      if (which === 'a' || which === 'b') {
-        updateFromPhasePointer(which, event.clientX, event.clientY);
-      } else {
-        updateFromTrackPointer(which, event.clientX);
-      }
-    };
-
-  const handlePointerMove = (event: React.PointerEvent<SVGSVGElement>) => {
-    if (!dragging) return;
-    if (dragging === 'a' || dragging === 'b') {
-      updateFromPhasePointer(dragging, event.clientX, event.clientY);
-    } else {
-      updateFromTrackPointer(dragging, event.clientX);
-    }
-  };
-
-  const handlePointerUp = () => {
-    setDragging(null);
-  };
-
-  // Screen coordinates in phase plane
-  const sxZero = phaseTransform.toScreenX(0);
-  const syZero = phaseTransform.toScreenY(0);
-  const sxVa = phaseTransform.toScreenX(evalRes.va);
-  const syUa = phaseTransform.toScreenY(evalRes.ua);
-  const sxVb = phaseTransform.toScreenX(evalRes.vb);
-  const syUb = phaseTransform.toScreenY(evalRes.ub);
-
-  // Label centroids inside each complementary tile
-  const midT = 0.5 * (evalRes.a + evalRes.b);
-  const midPt = evaluateUV(preset, midT);
-  const udvLabelX = 0.5 * (sxVa + sxVb);
-  const udvLabelY = 0.5 * (syZero + phaseTransform.toScreenY(midPt.u));
-  const vduLabelX = 0.5 * (sxZero + phaseTransform.toScreenX(midPt.v));
-  const vduLabelY = 0.5 * (syUa + syUb);
-
-  const showUdvLabel = sxVb - sxVa > 58 && syZero - phaseTransform.toScreenY(midPt.u) > 36;
-  const showVduLabel = phaseTransform.toScreenX(midPt.v) - sxZero > 58 && syUa - syUb > 36;
-
-  // Parameter track coordinates
-  const tToTrackX = (tVal: number) =>
-    LEFT_X + ((tVal - meta.tMin) / (meta.tMax - meta.tMin)) * LEFT_W;
-  const trackXa = tToTrackX(evalRes.a);
-  const trackXb = tToTrackX(evalRes.b);
-
-  // Proportional bar metrics in top right card
-  const barCardY = TOP_Y;
-  const barCardH = 204;
-  const barBaseY = barCardY + 178;
-  const barMaxH = 126;
-  const barScale = barMaxH / Math.max(evalRes.outerRect, 0.25);
-  const innerH = evalRes.innerRect * barScale;
-  const deltaH = evalRes.rectDelta * barScale;
-  const udvH = evalRes.intUdv * barScale;
-  const vduH = evalRes.intVdu * barScale;
-  const totalBarH = innerH + deltaH;
-
-  const activePrompt = DISCOVERY_PROMPTS.find((p) => p.id === activePromptId) ?? null;
+  const round = (n: number) => Math.round(n * 1000);
+  const exact = round(sizes.last) - round(sizes.first) - round(sizes.other) === round(sizes.wanted);
 
   return (
-    <div className="viz-workspace">
+    // The font draws "2x" as "2×" unless its contextual alternates are off.
+    <div className="viz-workspace" style={{ fontFeatureSettings: '"calt" 0' }}>
       <div className="surface-card viz-stage-card">
         <div className="viz-toolbar">
-          <div className="preset-pills" role="group" aria-label="Curve presets">
-            {IBP_PRESETS.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                className={`btn btn-sm ${preset === p.id ? 'is-selected' : ''}`}
-                onClick={() => handleSelectPreset(p.id)}
-              >
-                {p.label}
+          <div className="preset-pills" role="group" aria-label="Integral">
+            {Object.values(EXAMPLES).map((item) => (
+              <button key={item.id} type="button" className={`btn btn-sm ${item === ex ? 'is-selected' : ''}`} aria-pressed={item === ex} onClick={() => open(item.id)}>
+                {item.label}
               </button>
             ))}
           </div>
-
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => handleSelectPreset(preset)}
-          >
-            Reset [a, b]
-          </button>
+          <div className="preset-pills">
+            <button type="button" className={`btn btn-sm ${done ? '' : 'btn-primary'}`} onClick={grow}>
+              {done ? 'Start again' : playing ? 'Pause' : `Grow to x = ${xText(ex.max).replace('.00', '')}`}
+            </button>
+            <button type="button" className={`btn btn-sm ${shown ? 'is-selected' : ''}`} aria-pressed={shown} onClick={() => setShown(!shown)}>
+              Show the sizes
+            </button>
+          </div>
         </div>
 
         <div className="svg-stage-wrap">
           <svg
             ref={svgRef}
             className="viz-svg"
-            viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
+            viewBox={`0 0 ${width} ${height}`}
+            style={{ aspectRatio: `${width} / ${height}`, touchAction: 'pan-y' }}
+            fontSize={font}
+            fontFamily="var(--font-sans)"
             role="img"
-            aria-label="Integration by parts complementary area tiling diagram"
-            onPointerMove={handlePointerMove}
-            onPointerUp={handlePointerUp}
-            onPointerCancel={handlePointerUp}
+            aria-label={`A box with width v = ${text.v} and height u = ${text.u}. It grew from ${num(va)} by ${num(ua)} at x = ${xText(a)} to ${num(vb)} by ${num(ub)} at x = ${xText(b)}. Strips ${falls ? 'removed from' : 'added on'} the top pile up to the left of the corner's path. Strips added on the right pile up under it.${ex.graph ? ' Below, the same right strips stand under the graph of x cos x.' : ''}`}
+            onPointerMove={(event) => dragging.current && drag(event)}
+            onPointerUp={() => (dragging.current = null)}
+            onPointerCancel={() => (dragging.current = null)}
           >
             <defs>
-              <clipPath id="ibp-phase-clip">
-                <rect x={0} y={0} width={LEFT_W} height={LEFT_H} />
-              </clipPath>
-              <clipPath id="ibp-mini-clip">
-                <rect x={0} y={0} width={miniW} height={miniH} />
-              </clipPath>
+              {[CURVE, WIDTH].map((color, i) => (
+                <pattern key={color} id={`${uid}-${i}`} width={8} height={8} patternUnits="userSpaceOnUse" patternTransform={`rotate(${i ? -45 : 45})`}>
+                  <line x1={0} x2={0} y1={0} y2={8} stroke={color} strokeWidth={2.6} />
+                </pattern>
+              ))}
             </defs>
 
-            {/* Top banner */}
-            <text
-              x={LEFT_X}
-              y={26}
-              fill="var(--text-primary)"
-              fontSize="13"
-              fontWeight="700"
-              fontFamily="var(--font-sans)"
-            >
-              Phase Plane (v, u) — Outer Rectangle Split
-            </text>
-            <text
-              x={RIGHT_X}
-              y={26}
-              fill="var(--text-primary)"
-              fontSize="13"
-              fontWeight="700"
-              fontFamily="var(--font-sans)"
-            >
-              Area Conservation &amp; t-Integrands
-            </text>
+            {/* Axes */}
+            <g stroke={AXIS} strokeWidth={1.4}>
+              <line x1={zero} x2={zero} y1={26} y2={floor} />
+              <line x1={zero} x2={px(span) + right - 12} y1={floor} y2={floor} />
+              {ex.graph && <line x1={zero} x2={px(span) + right - 12} y1={base} y2={base} />}
+              {ex.graph && <line x1={zero} x2={zero} y1={gy(0.57)} y2={base} />}
+            </g>
 
-            {/* Left Main Phase Plane */}
-            <g transform={`translate(${LEFT_X}, ${TOP_Y})`}>
-              <rect
-                x={0}
-                y={0}
-                width={LEFT_W}
-                height={LEFT_H}
-                fill="var(--math-canvas-bg)"
-                stroke="var(--border-color)"
-                strokeWidth={1}
-              />
+            {/* The threads carry each edge from x to v */}
+            {ex.graph && (
+              <g pointerEvents="none">
+                <path d={`M${thread(strips[strips.length - 1].x0)}L${px(vb)} ${floor}L${onGraph(b).join(' ')}Z`} fill={WIDTH} opacity={0.25} />
+                {xs.map((x) => <path key={x} d={`M${thread(x)}`} stroke={WIDTH} opacity={0.5} />)}
+              </g>
+            )}
 
-              <g clipPath="url(#ibp-phase-clip)">
-                <PlotGrid transform={phaseTransform} xLabel="v" yLabel="u" />
+            {/* The two piles */}
+            <g opacity={dim('wanted')} {...light('wanted')}>
+              {strips.map(({ x0, x1, fade }) => <path key={x0} d={upright(x0, x1)} fill={HEIGHT} fillOpacity={fade} stroke={HEIGHT} strokeWidth={0.9} />)}
+              {ex.graph && strips.map(({ x0, x1, fade }) => <path key={x0} d={under(x0, x1)} fill={HEIGHT} fillOpacity={fade} stroke={HEIGHT} strokeWidth={0.9} />)}
+            </g>
+            <g opacity={dim('other')} {...light('other')}>
+              {strips.map(({ x0, x1, fade }) => (
+                <path key={x0} d={level(x0, x1)} fill={falls ? `url(#${uid}-1)` : WIDTH} fillOpacity={falls ? 0.35 + fade : fade} stroke={WIDTH} strokeWidth={0.9} />
+              ))}
+            </g>
+            {sizes.first > 0 && (
+              <rect x={zero} y={py(ua)} width={va * unit} height={ua * unit} fill={`url(#${uid}-0)`} fillOpacity={0.55} stroke={CURVE} strokeWidth={1.4} opacity={dim('first')} {...light('first')} />
+            )}
+            <rect x={zero} y={py(ub)} width={vb * unit} height={ub * unit} fill={lit === 'last' ? CURVE : 'none'} fillOpacity={0.2} stroke={CURVE} strokeWidth={lit === 'last' ? 4 : 1.8} opacity={dim('last')} pointerEvents="none" />
 
-                {/* Inner rectangle u(a)v(a) */}
-                {evalRes.innerRect > 1e-4 && (
-                  <rect
-                    x={sxZero}
-                    y={syUa}
-                    width={Math.max(0, sxVa - sxZero)}
-                    height={Math.max(0, syZero - syUa)}
-                    fill="var(--bg-subtle)"
-                    fillOpacity={0.85}
-                    stroke="var(--math-axis)"
-                    strokeWidth={1.1}
-                    strokeDasharray="4 4"
-                  />
-                )}
+            {/* The path of the corner */}
+            <g fill="none" stroke={CURVE} pointerEvents="none">
+              <path d={`M${along(a, ex.max, 100, corner)}`} strokeWidth={1.4} opacity={0.4} />
+              <path d={`M${along(a, b, 80, corner)}`} strokeWidth={3} />
+              {ex.graph && <path d={`M${along(ex.min, ex.max, 100, onGraph)}`} strokeWidth={2.4} />}
+            </g>
+            {/* The newest step, as a strip in each pile */}
+            {strips.filter((s) => s.newest).map(({ x0, x1 }) => (
+              <path key={x0} d={`${upright(x0, x1)}${level(x0, x1)}${ex.graph ? under(x0, x1) : ''}`} fill="none" stroke={NOW} strokeWidth={(v(x1) - v(x0)) * unit < 6 ? 1.2 : 2.2} strokeLinejoin="round" pointerEvents="none" />
+            ))}
 
-                {/* Below-curve area: ∫ u dv */}
-                <polygon
-                  points={belowCurvePolygon}
-                  fill="var(--math-area)"
-                  fillOpacity={0.26}
-                  stroke="var(--math-area)"
-                  strokeWidth={1.2}
-                />
+            {/* The sides of the box. A level strip is v wide and an upright strip is u tall. */}
+            <g fontWeight={700} strokeWidth={2.5} pointerEvents="none">
+              <path d={`M${zero} ${py(high) - 17}H${px(vb)}m0 -4v8M${zero} ${py(high) - 21}v8`} stroke={WIDTH} fill="none" />
+              <text x={Math.max(zero + 36, px(vb / 2))} y={py(high) - 24} textAnchor="middle" fill={WIDTH} {...HALO}>v = {num(vb)}</text>
+              <path d={`M${px(vb) + 17} ${floor}V${py(ub)}m-4 0h8M${px(vb) + 13} ${floor}h8`} stroke={HEIGHT} fill="none" />
+              <text x={px(vb) + 24} y={Math.min(floor - 6, py(ub / 2) + 4)} fill={HEIGHT} {...HALO}>u = {num(ub)}</text>
+            </g>
 
-                {/* Left-of-curve area: ∫ v du */}
-                <polygon
-                  points={leftCurvePolygon}
-                  fill="var(--math-secant)"
-                  fillOpacity={0.25}
-                  stroke="var(--math-secant)"
-                  strokeWidth={1.2}
-                />
-
-                {/* Outer rectangle guide lines */}
-                <line
-                  x1={sxZero}
-                  y1={syUb}
-                  x2={sxVb}
-                  y2={syUb}
-                  stroke="var(--math-axis)"
-                  strokeWidth={1.5}
-                  strokeDasharray="6 4"
-                />
-                <line
-                  x1={sxVb}
-                  y1={syUb}
-                  x2={sxVb}
-                  y2={syZero}
-                  stroke="var(--math-axis)"
-                  strokeWidth={1.5}
-                  strokeDasharray="6 4"
-                />
-
-                {/* Faint full curve + active curve */}
-                <path
-                  d={fullCurvePath}
-                  fill="none"
-                  stroke="var(--math-curve)"
-                  strokeWidth={1.6}
-                  strokeOpacity={0.25}
-                />
-                <path
-                  d={activeCurvePath}
-                  fill="none"
-                  stroke="var(--math-curve)"
-                  strokeWidth="var(--math-curve-width)"
-                  style={{ filter: 'var(--math-glow)' }}
-                />
-
-                {/* Inner rectangle label if large enough */}
-                {sxVa - sxZero > 68 && syZero - syUa > 36 && (
-                  <g transform={`translate(${0.5 * (sxZero + sxVa)}, ${0.5 * (syZero + syUa)})`}>
-                    <rect
-                      x={-36}
-                      y={-12}
-                      width={72}
-                      height={24}
-                      rx={6}
-                      fill="var(--math-callout-bg)"
-                      stroke="var(--math-callout-border)"
-                      strokeWidth={1}
-                    />
-                    <text
-                      x={0}
-                      y={4}
-                      textAnchor="middle"
-                      fill="var(--text-secondary)"
-                      fontSize="11"
-                      fontWeight="600"
-                      fontFamily="var(--font-mono)"
-                    >
-                      {`uv|a=${formatNum(evalRes.innerRect, 2)}`}
-                    </text>
-                  </g>
-                )}
-
-                {/* ∫ u dv tile label */}
-                {showUdvLabel && (
-                  <g transform={`translate(${udvLabelX}, ${udvLabelY})`}>
-                    <rect
-                      x={-48}
-                      y={-13}
-                      width={96}
-                      height={26}
-                      rx={6}
-                      fill="var(--math-callout-bg)"
-                      stroke="var(--math-area)"
-                      strokeWidth={1.2}
-                    />
-                    <text
-                      x={0}
-                      y={4}
-                      textAnchor="middle"
-                      fill="var(--math-area)"
-                      fontSize="11.5"
-                      fontWeight="700"
-                      fontFamily="var(--font-mono)"
-                    >
-                      {`∫u dv = ${formatNum(evalRes.intUdv, 2)}`}
-                    </text>
-                  </g>
-                )}
-
-                {/* ∫ v du tile label */}
-                {showVduLabel && (
-                  <g transform={`translate(${vduLabelX}, ${vduLabelY})`}>
-                    <rect
-                      x={-48}
-                      y={-13}
-                      width={96}
-                      height={26}
-                      rx={6}
-                      fill="var(--math-callout-bg)"
-                      stroke="var(--math-secant)"
-                      strokeWidth={1.2}
-                    />
-                    <text
-                      x={0}
-                      y={4}
-                      textAnchor="middle"
-                      fill="var(--math-secant)"
-                      fontSize="11.5"
-                      fontWeight="700"
-                      fontFamily="var(--font-mono)"
-                    >
-                      {`∫v du = ${formatNum(evalRes.intVdu, 2)}`}
-                    </text>
-                  </g>
-                )}
-
-                {/* Draggable start point t = a */}
-                <g
-                  onPointerDown={handlePointerDown('a')}
-                  style={{ cursor: dragging === 'a' ? 'grabbing' : 'grab' }}
-                >
-                  <circle cx={sxVa} cy={syUa} r={18} fill="transparent" />
-                  <circle
-                    cx={sxVa}
-                    cy={syUa}
-                    r={6.5}
-                    fill="var(--math-handle-q)"
-                    stroke="var(--math-handle-ring)"
-                    strokeWidth={2.2}
-                  />
-                  <g
-                    transform={`translate(${clamp(sxVa + 12, 34, LEFT_W - 44)}, ${clamp(
-                      syUa + 18,
-                      18,
-                      LEFT_H - 16,
-                    )})`}
-                  >
-                    <rect
-                      x={-28}
-                      y={-10}
-                      width={56}
-                      height={20}
-                      rx={5}
-                      fill="var(--math-callout-bg)"
-                      stroke="var(--math-handle-q)"
-                      strokeWidth={1}
-                    />
-                    <text
-                      x={0}
-                      y={4}
-                      textAnchor="middle"
-                      fill="var(--text-primary)"
-                      fontSize="10.5"
-                      fontWeight="700"
-                      fontFamily="var(--font-mono)"
-                    >
-                      {`a=${formatNum(evalRes.a, 2)}`}
-                    </text>
-                  </g>
+            <g fill={LABEL} fontSize={font - 1} pointerEvents="none" {...HALO}>
+              {[0, 1, 2, 3, 4].filter((t) => t <= ex.vMax).map((t) => <text key={t} x={px(t)} y={floor + 22} textAnchor="middle">{t}</text>)}
+              {ex.uMax >= 1 && Math.abs(ua - 1) * unit > 14 && <text x={zero - 7} y={py(1) + 4} textAnchor="end">1</text>}
+              {ex.graph && [0, 1].map((t) => <text key={t} x={px(t)} y={base + 22} textAnchor="middle">{t}</text>)}
+              <g fontWeight={600}>
+                <text x={zero - 8} y={16}>u = {text.u}</text>
+                <text x={px(span) + right - 12} y={floor + 22} textAnchor="end">v = {text.v}</text>
+                {ex.graph && <text x={px(span) + right - 12} y={base + 22} textAnchor="end">x</text>}
+              </g>
+            </g>
+            <g pointerEvents="none">
+              {ex.graph && <text x={px(ex.max) + 4} y={gy(0) - 26} fill={CURVE} fontWeight={600} {...HALO}>y = x cos x</text>}
+              {roomy && !falls && pileLabel('other', '∫v du', px(vb * 0.2), py(ua + (ub - ua) * 0.62), WIDTH)}
+              {falls && (ua - ub) * unit > 24 && (
+                <g fill={WIDTH} opacity={dim('other')}>
+                  <path d={`M${px(vb) + 26} ${removedY}L${removedX} ${py((ua + ub) / 2)}`} stroke={WIDTH} strokeWidth={1.4} />
+                  <circle cx={removedX} cy={py((ua + ub) / 2)} r={3.5} />
+                  <text x={px(vb) + 30} y={removedY + 4} fontWeight={700} {...HALO}>{shown ? `∫v du = ${num(sizes.other, 3)}` : '− removed'}</text>
                 </g>
-
-                {/* Draggable endpoint t = b */}
-                <g
-                  onPointerDown={handlePointerDown('b')}
-                  style={{ cursor: dragging === 'b' ? 'grabbing' : 'grab' }}
-                >
-                  <circle cx={sxVb} cy={syUb} r={20} fill="transparent" />
-                  <circle
-                    cx={sxVb}
-                    cy={syUb}
-                    r={8}
-                    fill="var(--math-handle-p)"
-                    stroke="var(--math-handle-ring)"
-                    strokeWidth={2.5}
-                  />
-                  <g
-                    transform={`translate(${clamp(sxVb - 40, 44, LEFT_W - 48)}, ${clamp(
-                      syUb - 22,
-                      18,
-                      LEFT_H - 18,
-                    )})`}
-                  >
-                    <rect
-                      x={-34}
-                      y={-11}
-                      width={68}
-                      height={22}
-                      rx={6}
-                      fill="var(--math-callout-bg)"
-                      stroke="var(--math-handle-p)"
-                      strokeWidth={1.2}
-                    />
-                    <text
-                      x={0}
-                      y={4}
-                      textAnchor="middle"
-                      fill="var(--text-primary)"
-                      fontSize="11"
-                      fontWeight="700"
-                      fontFamily="var(--font-mono)"
-                    >
-                      {`b=${formatNum(evalRes.b, 2)}`}
-                    </text>
-                  </g>
-                </g>
-              </g>
+              )}
+              {roomy && pileLabel('wanted', '∫u dv', px(va + (vb - va) * (falls ? 0.35 : 0.72)), py(falls ? Math.max(26 / unit, Math.min(ua * 0.32, ub / 2), ua * 0.32 - ub) : ub * 0.32), HEIGHT)}
+              {va * unit > font * 6.2 && ua * unit > font * 2 && (
+                <text x={px(va / 2)} y={py(ua / 2) + 4} textAnchor="middle" fill={CURVE} fontWeight={700} opacity={dim('first')} {...HALO}>
+                  − first box
+                </text>
+              )}
+              {(ub - u(middle)) * unit > 30 && (v(middle) - vb * 0.2) * unit > font * 6.4 && text.side && (
+                <text x={px(v(middle)) - 12} y={py(u(middle)) - 8} textAnchor="end" fill={CURVE} fontWeight={600} {...HALO}>{text.side}</text>
+              )}
             </g>
 
-            {/* Right Pane Top: Proportional Area Conservation Card */}
-            <g transform={`translate(${RIGHT_X}, ${barCardY})`}>
-              <rect
-                x={0}
-                y={0}
-                width={RIGHT_W}
-                height={barCardH}
-                rx={8}
-                fill="var(--bg-subtle)"
-                stroke="var(--border-color)"
-                strokeWidth={1}
-              />
-              <text
-                x={12}
-                y={20}
-                fill="var(--text-muted)"
-                fontSize="10.5"
-                fontWeight="700"
-                fontFamily="var(--font-mono)"
-              >
-                EXACT RECTANGLE BALANCE
-              </text>
-
-              {/* Equality ceiling line */}
-              <line
-                x1={18}
-                y1={barBaseY - totalBarH}
-                x2={RIGHT_W - 18}
-                y2={barBaseY - totalBarH}
-                stroke="var(--math-axis)"
-                strokeDasharray="4 3"
-                strokeWidth={1}
-              />
-              <text
-                x={RIGHT_W / 2}
-                y={barBaseY - totalBarH - 6}
-                textAnchor="middle"
-                fill="var(--text-primary)"
-                fontSize="11"
-                fontWeight="700"
-                fontFamily="var(--font-mono)"
-              >
-                {`u(b)v(b) = ${formatNum(evalRes.outerRect, 3)}`}
-              </text>
-
-              {/* Left Bar: Outer Rect = Inner + [uv]_a^b */}
-              <g transform="translate(38, 0)">
-                <rect
-                  x={0}
-                  y={barBaseY - innerH}
-                  width={68}
-                  height={Math.max(0, innerH)}
-                  fill="var(--bg-surface)"
-                  stroke="var(--math-axis)"
-                  strokeDasharray="3 2"
-                  strokeWidth={1}
-                />
-                <rect
-                  x={0}
-                  y={barBaseY - totalBarH}
-                  width={68}
-                  height={Math.max(0, deltaH)}
-                  fill="var(--bg-accent-soft)"
-                  stroke="var(--math-curve)"
-                  strokeWidth={1.3}
-                />
-                {deltaH > 18 && (
-                  <text
-                    x={34}
-                    y={barBaseY - innerH - deltaH / 2 + 4}
-                    textAnchor="middle"
-                    fill="var(--text-primary)"
-                    fontSize="10.5"
-                    fontWeight="700"
-                    fontFamily="var(--font-mono)"
-                  >
-                    {formatNum(evalRes.rectDelta, 2)}
-                  </text>
-                )}
-                <text
-                  x={34}
-                  y={barBaseY + 15}
-                  textAnchor="middle"
-                  fill="var(--text-secondary)"
-                  fontSize="10.5"
-                  fontWeight="600"
-                  fontFamily="var(--font-mono)"
-                >
-                  [uv] + uava
-                </text>
-              </g>
-
-              {/* Equals sign */}
-              <text
-                x={RIGHT_W / 2}
-                y={barBaseY - totalBarH / 2 + 5}
-                textAnchor="middle"
-                fill="var(--text-primary)"
-                fontSize="15"
-                fontWeight="700"
-                fontFamily="var(--font-mono)"
-              >
-                =
-              </text>
-
-              {/* Right Bar: Inner + ∫ u dv + ∫ v du */}
-              <g transform={`translate(${RIGHT_W - 106}, 0)`}>
-                <rect
-                  x={0}
-                  y={barBaseY - innerH}
-                  width={68}
-                  height={Math.max(0, innerH)}
-                  fill="var(--bg-surface)"
-                  stroke="var(--math-axis)"
-                  strokeDasharray="3 2"
-                  strokeWidth={1}
-                />
-                <rect
-                  x={0}
-                  y={barBaseY - innerH - udvH}
-                  width={68}
-                  height={Math.max(0, udvH)}
-                  fill="var(--math-area)"
-                  fillOpacity={0.35}
-                  stroke="var(--math-area)"
-                  strokeWidth={1.3}
-                />
-                <rect
-                  x={0}
-                  y={barBaseY - innerH - udvH - vduH}
-                  width={68}
-                  height={Math.max(0, vduH)}
-                  fill="var(--math-secant)"
-                  fillOpacity={0.35}
-                  stroke="var(--math-secant)"
-                  strokeWidth={1.3}
-                />
-                {udvH > 16 && (
-                  <text
-                    x={34}
-                    y={barBaseY - innerH - udvH / 2 + 4}
-                    textAnchor="middle"
-                    fill="var(--text-primary)"
-                    fontSize="10.5"
-                    fontWeight="700"
-                    fontFamily="var(--font-mono)"
-                  >
-                    {formatNum(evalRes.intUdv, 2)}
-                  </text>
-                )}
-                {vduH > 16 && (
-                  <text
-                    x={34}
-                    y={barBaseY - innerH - udvH - vduH / 2 + 4}
-                    textAnchor="middle"
-                    fill="var(--text-primary)"
-                    fontSize="10.5"
-                    fontWeight="700"
-                    fontFamily="var(--font-mono)"
-                  >
-                    {formatNum(evalRes.intVdu, 2)}
-                  </text>
-                )}
-                <text
-                  x={34}
-                  y={barBaseY + 15}
-                  textAnchor="middle"
-                  fill="var(--text-secondary)"
-                  fontSize="10.5"
-                  fontWeight="600"
-                  fontFamily="var(--font-mono)"
-                >
-                  ∫udv + ∫vdu
-                </text>
-              </g>
-            </g>
-
-            {/* Right Pane Bottom: Integrands vs t */}
-            <g transform={`translate(${RIGHT_X}, 264)`}>
-              <rect
-                x={0}
-                y={0}
-                width={RIGHT_W}
-                height={186}
-                rx={8}
-                fill="var(--bg-subtle)"
-                stroke="var(--border-color)"
-                strokeWidth={1}
-              />
-              <text
-                x={12}
-                y={20}
-                fill="var(--text-muted)"
-                fontSize="10.5"
-                fontWeight="700"
-                fontFamily="var(--font-mono)"
-              >
-                {`t-DOMAIN: u·v'(t) vs v·u'(t)`}
-              </text>
-
-              <g transform="translate(12, 32)">
-                <rect
-                  x={0}
-                  y={0}
-                  width={miniW}
-                  height={miniH}
-                  fill="var(--math-canvas-bg)"
-                  stroke="var(--border-color)"
-                  strokeWidth={1}
-                />
-                <g clipPath="url(#ibp-mini-clip)">
-                  {/* Clean sparse axes for mini inset (avoids tick crowding near origin) */}
-                  <line
-                    x1={0}
-                    y1={miniTransform.toScreenY(0)}
-                    x2={miniW}
-                    y2={miniTransform.toScreenY(0)}
-                    stroke="var(--math-axis)"
-                    strokeWidth={1.1}
-                  />
-                  <line
-                    x1={miniTransform.toScreenX(meta.tMin)}
-                    y1={0}
-                    x2={miniTransform.toScreenX(meta.tMin)}
-                    y2={miniH}
-                    stroke="var(--math-axis)"
-                    strokeWidth={1.1}
-                  />
-                  <text
-                    x={miniTransform.toScreenX(meta.tMax) - 4}
-                    y={miniTransform.toScreenY(0) - 5}
-                    textAnchor="end"
-                    fill="var(--math-axis-label)"
-                    fontSize="10"
-                    fontFamily="var(--font-mono)"
-                  >
-                    t = {formatNum(meta.tMax, 1)}
-                  </text>
-                  <text
-                    x={miniTransform.toScreenX(meta.tMin) + 5}
-                    y={13}
-                    fill="var(--math-axis-label)"
-                    fontSize="10"
-                    fontFamily="var(--font-mono)"
-                  >
-                    {formatNum(miniTransform.bounds.yMax, 1)}
-                  </text>
-                  <polygon
-                    points={miniUdvArea}
-                    fill="var(--math-area)"
-                    fillOpacity={0.26}
-                  />
-                  <polygon
-                    points={miniVduArea}
-                    fill="var(--math-secant)"
-                    fillOpacity={0.24}
-                  />
-                  <path
-                    d={miniUdvPath}
-                    fill="none"
-                    stroke="var(--math-area)"
-                    strokeWidth={2.2}
-                  />
-                  <path
-                    d={miniVduPath}
-                    fill="none"
-                    stroke="var(--math-secant)"
-                    strokeWidth={2.2}
-                  />
-                </g>
-                <text
-                  x={6}
-                  y={miniH + 22}
-                  fill="var(--math-area)"
-                  fontSize="10.5"
-                  fontWeight="700"
-                  fontFamily="var(--font-mono)"
-                >
-                  — u·v&apos;(t)
-                </text>
-                <text
-                  x={miniW - 6}
-                  y={miniH + 22}
-                  textAnchor="end"
-                  fill="var(--math-secant)"
-                  fontSize="10.5"
-                  fontWeight="700"
-                  fontFamily="var(--font-mono)"
-                >
-                  — v·u&apos;(t)
-                </text>
-              </g>
-            </g>
-
-            {/* Bottom Parameter t Track */}
-            <g>
-              <text
-                x={LEFT_X}
-                y={TRACK_Y - 18}
-                fill="var(--text-secondary)"
-                fontSize="11.5"
-                fontWeight="600"
-                fontFamily="var(--font-mono)"
-              >
-                {`Parameter interval t in [${formatNum(evalRes.a, 2)}, ${formatNum(evalRes.b, 2)}]`}
-              </text>
-
-              <line
-                x1={LEFT_X}
-                y1={TRACK_Y}
-                x2={LEFT_X + LEFT_W}
-                y2={TRACK_Y}
-                stroke="var(--math-grid-major)"
-                strokeWidth={5}
-                strokeLinecap="round"
-              />
-              <line
-                x1={trackXa}
-                y1={TRACK_Y}
-                x2={trackXb}
-                y2={TRACK_Y}
-                stroke="var(--math-curve)"
-                strokeWidth={5}
-                strokeLinecap="round"
-              />
-
-              <text
-                x={LEFT_X}
-                y={TRACK_Y + 24}
-                fill="var(--text-muted)"
-                fontSize="10.5"
-                fontFamily="var(--font-mono)"
-              >
-                {`t_min=${formatNum(meta.tMin, 1)}`}
-              </text>
-              <text
-                x={LEFT_X + LEFT_W}
-                y={TRACK_Y + 24}
-                textAnchor="end"
-                fill="var(--text-muted)"
-                fontSize="10.5"
-                fontFamily="var(--font-mono)"
-              >
-                {`t_max=${formatNum(meta.tMax, 1)}`}
-              </text>
-
-              <g
-                onPointerDown={handlePointerDown('ta')}
-                style={{ cursor: dragging === 'ta' ? 'grabbing' : 'grab' }}
-              >
-                <circle cx={trackXa} cy={TRACK_Y} r={16} fill="transparent" />
-                <circle
-                  cx={trackXa}
-                  cy={TRACK_Y}
-                  r={7}
-                  fill="var(--math-handle-q)"
-                  stroke="var(--math-handle-ring)"
-                  strokeWidth={2.2}
-                />
-              </g>
-
-              <g
-                onPointerDown={handlePointerDown('tb')}
-                style={{ cursor: dragging === 'tb' ? 'grabbing' : 'grab' }}
-              >
-                <circle cx={trackXb} cy={TRACK_Y} r={16} fill="transparent" />
-                <circle
-                  cx={trackXb}
-                  cy={TRACK_Y}
-                  r={7.5}
-                  fill="var(--math-handle-p)"
-                  stroke="var(--math-handle-ring)"
-                  strokeWidth={2.2}
-                />
-              </g>
-            </g>
+            {ex.graph && handle('a', 'graph', [px(a), base])}
+            {ex.graph && handle('b', 'graph', [px(b), base])}
+            {handle('a', 'box', corner(a))}
+            {handle('b', 'box', corner(b))}
           </svg>
         </div>
 
-        <div className="viz-legend">
-          <span className="legend-item">
-            <span className="legend-swatch" style={{ background: 'var(--math-curve)' }} />
-            Curve <MathTex tex="(v(t), u(t))" />
-          </span>
-          <span className="legend-item">
-            <span className="legend-swatch" style={{ background: 'var(--math-area)' }} />
-            Below curve <MathTex tex="\int_a^b u\,dv" />
-          </span>
-          <span className="legend-item">
-            <span className="legend-swatch" style={{ background: 'var(--math-secant)' }} />
-            Left of curve <MathTex tex="\int_a^b v\,du" />
-          </span>
-          <span className="legend-item">
-            <span className="legend-swatch" style={{ background: 'var(--math-axis)' }} />
-            Outer &amp; inner rectangles
-          </span>
+        {/* The identity, term by term */}
+        <div className="viz-legend" style={{ gap: '0.4rem 0.5rem' }}>
+          {terms.map(({ part, name, swatch }, i) => (
+            <span key={part} className="legend-item">
+              {i > 0 && <strong aria-label={i < 3 ? 'minus' : exact || !shown ? 'equals' : 'is about'}>{i < 3 ? '−' : exact || !shown ? '=' : '≈'}</strong>}
+              <button type="button" className={`btn btn-sm ${lit === part ? 'is-selected' : ''}`} {...light(part)} onFocus={() => setLit(part)} onBlur={() => setLit(null)} onClick={() => setLit(part)}>
+                <span className="legend-swatch" style={{ height: 12, background: swatch }} />
+                {name} <span className="mono-val">{value(part)}</span>
+              </button>
+            </span>
+          ))}
         </div>
 
-        <div className="viz-controls-row">
-          <div className="control-field">
-            <div className="control-label-row">
-              <span>Lower bound a</span>
-              <span className="mono-val">{formatNum(evalRes.a, 2)}</span>
-            </div>
-            <input
-              type="range"
-              className="range-slider"
-              min={meta.tMin}
-              max={evalRes.b - MIN_T_GAP}
-              step={0.02}
-              value={evalRes.a}
-              onChange={(e) => {
-                setA(clamp(Number(e.target.value), meta.tMin, evalRes.b - MIN_T_GAP));
-                setActivePromptId('');
-              }}
-            />
-          </div>
-
-          <div className="control-field">
-            <div className="control-label-row">
-              <span>Upper bound b</span>
-              <span className="mono-val">{formatNum(evalRes.b, 2)}</span>
-            </div>
-            <input
-              type="range"
-              className="range-slider"
-              min={evalRes.a + MIN_T_GAP}
-              max={meta.tMax}
-              step={0.02}
-              value={evalRes.b}
-              onChange={(e) => {
-                setB(clamp(Number(e.target.value), evalRes.a + MIN_T_GAP, meta.tMax));
-                setActivePromptId('');
-              }}
-            />
-          </div>
-
-          <div className="control-field">
-            <div className="control-label-row">
-              <span>Active Substitution</span>
-              <span className="mono-val">uv-split</span>
-            </div>
-            <div className="mono-val" style={{ paddingTop: '0.2rem' }}>
-              <MathTex tex={`${meta.uTex},\\; ${meta.vTex}`} />
-            </div>
-          </div>
+        <div className="viz-controls-row" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))' }}>
+          {([['Start a', 'a', a], ['Grow the box to b', 'b', b]] as const).map(([name, end, x]) => (
+            <label key={end} className="control-field">
+              <span className="control-label-row"><span>{name}</span><span className="mono-val">x = {xText(x)}</span></span>
+              <input className="range-slider" type="range" min={ex.min} max={Number(ex.max.toFixed(2))} step={0.01} value={x} aria-valuetext={`x = ${xText(x)}`} onChange={(e) => move(end, Number(e.target.value))} />
+            </label>
+          ))}
         </div>
       </div>
 
       <aside className="surface-card viz-guide-panel">
-        <span className="eyebrow">Explore → Notice → Connect</span>
-        <h2 className="panel-heading">Complementary Rectangle Tiling</h2>
-
+        <h2 className="panel-heading">One box, two piles</h2>
+        <div className="insight-callout" aria-live={playing ? 'off' : 'polite'}>{explain(ex, a, b, shown)}</div>
         <div className="math-readout-box">
-          <div className="readout-row">
-            <MathTex tex={String.raw`\int_a^b u\,dv = \Big[uv\Big]_a^b - \int_a^b v\,du`} />
+          <div>
+            <MathTex tex="d(uv)={}" /><span style={{ color: HEIGHT }}><MathTex tex="u\,dv" /></span><MathTex tex="{}+{}" /><span style={{ color: WIDTH }}><MathTex tex="v\,du" /></span>
           </div>
-          <div className="readout-row">
-            <MathTex tex={String.raw`u(b)v(b) - u(a)v(a)`} />
-            <span className="mono-val">
-              {formatNum(evalRes.outerRect, 3)} − {formatNum(evalRes.innerRect, 3)} ={' '}
-              {formatNum(evalRes.rectDelta, 3)}
-            </span>
-          </div>
-          <div className="readout-row">
-            <MathTex tex={String.raw`\int_a^b u\,dv \text{ (teal)}`} />
-            <span className="mono-val">{formatNum(evalRes.intUdv, 4)}</span>
-          </div>
-          <div className="readout-row">
-            <MathTex tex={String.raw`\int_a^b v\,du \text{ (amber)}`} />
-            <span className="mono-val">{formatNum(evalRes.intVdu, 4)}</span>
-          </div>
-          <div className="readout-row">
-            <MathTex tex={String.raw`\int_a^b u\,dv + \int_a^b v\,du`} />
-            <span className="mono-val">{formatNum(evalRes.intUdv + evalRes.intVdu, 4)}</span>
-          </div>
+          <MathTex tex="\int_a^b u\,dv=\Big[uv\Big]_a^b-\int_a^b v\,du" />
+          {text.parts.map((tex) => <MathTex key={tex} tex={tex} />)}
+          {shown && <MathTex tex={`\\int_a^b v\\,du=${text.other}`} />}
+          <MathTex tex={`\\int_{${xTex(a)}}^{${xTex(b)}} ${text.question}${shown ? '' : '=\\;?'}`} />
+          {shown && <MathTex tex={`=${text.exchanged}`} />}
         </div>
-
-        <div className="insight-callout">
-          {activePrompt ? (
-            activePrompt.description
-          ) : (
-            <>
-              Integration by parts is simply the <strong>Product Rule run backwards on area</strong>:
-              the outer rectangle minus the inner corner equals the two complementary slices hugging
-              the curve <MathTex tex="(v(t), u(t))" />.
-            </>
-          )}
-        </div>
-
+        <h3 className="panel-heading">Predict, then grow</h3>
         <div className="prompt-list">
-          {DISCOVERY_PROMPTS.map((prompt) => (
-            <button
-              key={prompt.id}
-              type="button"
-              className={`prompt-card ${activePromptId === prompt.id ? 'is-active' : ''}`}
-              onClick={() => applyPrompt(prompt)}
-            >
-              <span className="prompt-title">{prompt.title}</span>
-              <span className="prompt-desc">{prompt.description}</span>
+          {Object.values(EXAMPLES).map((item) => (
+            <button key={item.id} type="button" className={`prompt-card ${item === ex ? 'is-active' : ''}`} aria-pressed={item === ex} onClick={() => open(item.id)}>
+              <span className="prompt-title">{TEXT[item.id].title}</span>
+              <span className="prompt-desc">{TEXT[item.id].description}</span>
             </button>
           ))}
         </div>

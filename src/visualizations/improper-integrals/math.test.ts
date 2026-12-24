@@ -1,59 +1,82 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  computeImproperSummary,
-  evaluatePowerLaw,
-  evaluateType1Partial,
-  evaluateType2Partial,
-} from './math';
+import { cutSpike, digitsApart, doublingsToFill, doublingsToTest, factor, isFull, packBox, tailArea, tileArea, wholeTail } from './math';
 
 describe('improper-integrals math', () => {
-  test('Type I converges iff p > 1 and matches 1/(p - 1) limit', () => {
-    const p2 = computeImproperSummary('type1', 2.0, 10);
-    expect(p2.converges).toBe(true);
-    expect(p2.limitValue).toBeCloseTo(1, 10);
-    expect(p2.partialIntegral).toBeCloseTo(0.9, 10);
-    expect(p2.remainingTail!).toBeCloseTo(0.1, 10);
-
-    const pHalf = computeImproperSummary('type1', 0.5, 16);
-    expect(pHalf.converges).toBe(false);
-    expect(pHalf.limitValue).toBeNull();
-    // integral_1^16 x^{-0.5} dx = 2*(sqrt(16) - 1) = 6
-    expect(pHalf.partialIntegral).toBeCloseTo(6, 10);
+  test('tail areas match the antiderivative and are continuous at p = 1', () => {
+    expect(tailArea(2, 3)).toBeCloseTo(1 - 1 / 8, 12);
+    expect(tailArea(0.5, 4)).toBeCloseTo(6, 12);
+    expect(tailArea(1, 10)).toBeCloseTo(Math.log(1024), 12);
+    expect(tailArea(1.1, 10)).toBeCloseTo(5, 12);
+    expect(tailArea(1 + 1e-7, 10)).toBeCloseTo(Math.log(1024), 5);
   });
 
-  test('Type II flips convergence: converges iff p < 1 and diverges for p >= 1', () => {
-    const pHalf = computeImproperSummary('type2', 0.5, 0.04);
-    expect(pHalf.converges).toBe(true);
-    expect(pHalf.limitValue).toBeCloseTo(2, 10);
-    // integral_0.04^1 x^{-0.5} dx = 2*(1 - 0.2) = 1.6
-    expect(pHalf.partialIntegral).toBeCloseTo(1.6, 10);
-
-    const p2 = computeImproperSummary('type2', 2.0, 0.05);
-    expect(p2.converges).toBe(false);
-    expect(p2.limitValue).toBeNull();
-    // integral_0.05^1 x^{-2} dx = 1/0.05 - 1 = 19
-    expect(p2.partialIntegral).toBeCloseTo(19, 10);
+  test('each doubling multiplies the tile by the same factor', () => {
+    for (const p of [0.5, 1, 1.1, 2]) {
+      for (const n of [0, 3, 9]) {
+        expect(tileArea(p, n)).toBeCloseTo(tailArea(p, n + 1) - tailArea(p, n), 9);
+        expect(tileArea(p, n + 1) / tileArea(p, n)).toBeCloseTo(factor(p), 12);
+      }
+    }
   });
 
-  test('p = 1 knife-edge diverges logarithmically in both modes and is numerically smooth', () => {
-    const t1 = computeImproperSummary('type1', 1.0, 10);
-    expect(t1.converges).toBe(false);
-    expect(t1.isKnifeEdge).toBe(true);
-    expect(t1.partialIntegral).toBeCloseTo(Math.log(10), 10);
-
-    const t2 = computeImproperSummary('type2', 1.0, 0.1);
-    expect(t2.converges).toBe(false);
-    expect(t2.isKnifeEdge).toBe(true);
-    expect(t2.partialIntegral).toBeCloseTo(Math.log(10), 10);
-
-    // Near p = 1 should stay continuous without catastrophic cancellation
-    expect(evaluateType1Partial(1 + 1e-8, 10)).toBeCloseTo(Math.log(10), 6);
-    expect(evaluateType2Partial(1 - 1e-8, 0.1)).toBeCloseTo(Math.log(10), 6);
+  test('a spike with p is a unit square and a tail with 1/p', () => {
+    // From 0 to 1, x^(−p) has area 1/(1 − p) for p < 1.
+    for (const p of [0.4, 0.5, 0.8]) expect(1 + wholeTail(1 / p)).toBeCloseTo(1 / (1 - p), 12);
+    expect(wholeTail(1)).toBe(Infinity);
+    expect(wholeTail(0.5)).toBe(Infinity);
   });
 
-  test('evaluatePowerLaw returns null at or left of 0', () => {
-    expect(evaluatePowerLaw(1.5, 0)).toBeNull();
-    expect(evaluatePowerLaw(1.5, -0.5)).toBeNull();
-    expect(evaluatePowerLaw(2, 0.5)).toBeCloseTo(4, 10);
+  test('a box fills after a finite number of doublings only when the tail is larger', () => {
+    expect(doublingsToFill(2, 1)).toBe(Infinity);
+    expect(doublingsToFill(1.1, 10)).toBe(Infinity);
+    expect(doublingsToFill(1, 10)).toBe(15);
+    for (const [p, capacity] of [[1, 3], [0.5, 12], [1.1, 9.9], [2, 0.9], [2, 0.5]]) {
+      const n = doublingsToFill(p, capacity);
+      expect(tailArea(p, n)).toBeGreaterThanOrEqual(capacity - 1e-9);
+      expect(tailArea(p, n - 1)).toBeLessThan(capacity);
+    }
+  });
+
+  test('an answer is tested when the box is full or the tiles have faded', () => {
+    expect(doublingsToTest(1, 3)).toBe(5);
+    expect(doublingsToTest(1, 10)).toBe(15);
+    expect(doublingsToTest(2, 1)).toBe(5);
+    expect(doublingsToTest(1.1, 10)).toBe(34);
+    // Full only after 67 doublings, which is past the end of the long ruler.
+    expect(doublingsToTest(1.1, 9.9)).toBe(34);
+    // Every tail and spike on the sliders can be tested on the long ruler.
+    for (let p = 0.5; p <= 2.5; p += 0.05) {
+      for (const box of [0.5, 5, 12]) expect(doublingsToTest(p, box)).toBeLessThanOrEqual(40);
+    }
+  });
+
+  test('a tail that closes on the box never counts as full', () => {
+    expect(isFull(2, 40, 1)).toBe(false);
+    expect(isFull(1.1, 40, 10)).toBe(false);
+    expect(isFull(1, 14, 10)).toBe(false);
+    expect(isFull(1, 15, 10)).toBe(true);
+  });
+
+  test('the cut spike is the area from a to 1 and a strip', () => {
+    expect(cutSpike(0.5, 2)).toEqual({ a: 1 / 16, strip: 0.25, fromA: 1.5 });
+    for (const p of [0.4, 0.8, 1.5, 2]) {
+      const { a, strip, fromA } = cutSpike(p, 5);
+      expect(strip).toBeCloseTo(a * 32, 9);
+      expect(fromA).toBeCloseTo((1 - a ** (1 - p)) / (1 - p), 9);
+    }
+  });
+
+  test('digits separate a partial area from its limit', () => {
+    expect(digitsApart(tailArea(2.25, 10), 0.8)).toBe(4);
+    expect(digitsApart(0.5, 1)).toBe(3);
+    expect(digitsApart(tailArea(2, 40), 1)).toBeNull();
+  });
+
+  test('pieces in the box keep their areas, and an overflow fills it', () => {
+    const areas = [0.5, 0.25, 0.125];
+    expect(packBox(areas, 1).map((r) => r.w * r.h)).toEqual(areas);
+    const full = packBox([1, 1, 1, 1], 2.5);
+    expect(full).toHaveLength(3);
+    expect(full.reduce((sum, r) => sum + r.w * r.h, 0)).toBeCloseTo(1, 12);
   });
 });
