@@ -205,3 +205,13 @@ Each chapter has its own color grammar and directions. Required changes per roun
 | `integration-strategies` | 3+3, 0+0, 0+0 | complete |
 | `numerical-integration` | 4+5, 0+2, 0+1, 0+0, 0+0 | complete |
 | `improper-integrals` | 5+3, 1+1, 0+0, 0+0 | complete |
+
+### [Calculus Volume 2, Chapter 4 — Introduction to Differential Equations](insight-review/v2-ch4.md)
+
+| Exhibit | Rounds | Result |
+| --- | --- | --- |
+| `diff-eq-basics` | — | Built, awaiting independent review |
+| `direction-fields-euler` | — | Planned |
+| `separable-equations` | — | Planned |
+| `logistic-equation` | — | Planned |
+| `first-order-linear` | — | Planned |

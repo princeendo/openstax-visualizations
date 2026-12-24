@@ -373,9 +373,9 @@ export const VISUALIZATION_REGISTRY: Record<string, VisualizationMeta> = {
   },
   'diff-eq-basics': {
     id: 'diff-eq-basics',
-    title: 'Differential Equations: Slope Verification & Solution Families',
+    title: 'Does the tangent line solve the equation?',
     subtitle:
-      "Drag initial point (x₀, y₀) anywhere on the plane and watch y'(x₀) match F(x₀, y₀) tangent tick for tangent tick.",
+      "Test the slope at the starting point, then follow the line and the solution curve away from it.",
     component: lazy(() => import('./diff-eq-basics')),
   },
   'direction-fields-euler': {

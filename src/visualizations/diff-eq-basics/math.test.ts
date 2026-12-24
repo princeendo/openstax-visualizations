@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { createPlotTransform } from '../shared/plot';
 import {
+  trialPath,
   DIFF_EQ_BASICS_BOUNDS,
   DIFF_EQ_BASICS_PRESETS,
   buildGhostFamilyCurves,
@@ -92,4 +93,16 @@ describe('diff-eq-basics math', () => {
     const clamped = clampInitialPoint('circle-slope', 1.0, 0.01);
     expect(Math.abs(clamped.y0)).toBeGreaterThanOrEqual(0.15);
   });
+});
+
+test('a tangent can fail away from its start or solve the whole equation', () => {
+  const line = trialPath('exp-growth', 0, 1, true);
+  expect(line.find(p => p.x === 1)?.required).toBeCloseTo(0.96);
+  expect(line.find(p => p.x === 1)?.slope).toBeCloseTo(0.6);
+  for (const p of trialPath('linear-decay', 0, -1, true)) expect(p.required).toBeCloseTo(p.slope);
+  for (const preset of DIFF_EQ_BASICS_PRESETS) {
+    for (const p of trialPath(preset.id, preset.defaultX0, preset.defaultY0, false)) {
+      expect(p.required).toBeCloseTo(p.slope);
+    }
+  }
 });

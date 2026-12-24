@@ -319,3 +319,26 @@ export function buildScreenTangentSegment(
     y2: sy + uy,
   };
 }
+
+/** Follow the connected visible part of the candidate, stopping before a singularity. */
+export function trialPath(id: DiffEqBasicsPresetId, x0: number, y0: number, straight: boolean) {
+  const initial = evalFieldSlope(id, x0, y0)!;
+  function at(i: number) {
+    const x = x0 + i / 100;
+    const y = straight ? y0 + initial * (x - x0) : evalSolution(id, x0, y0, x);
+    if (y === null || Math.abs(x) > 3.06 || Math.abs(y) > 2.86) return null;
+    const slope = straight ? initial : evalSolutionDerivative(id, x0, y0, x);
+    if (slope === null) return null;
+    return { x, y, slope, required: evalFieldSlope(id, x, y) };
+  }
+  const points = [at(0)!];
+  for (const direction of [-1, 1]) {
+    for (let i = direction; ; i += direction) {
+      const p = at(i);
+      if (!p) break;
+      if (direction < 0) points.unshift(p);
+      else points.push(p);
+    }
+  }
+  return points;
+}
