@@ -382,28 +382,28 @@ export const VISUALIZATION_REGISTRY: Record<string, VisualizationMeta> = {
     id: 'direction-fields-euler',
     title: "Direction Fields & Euler's Method",
     subtitle:
-      'Drag initial point (x₀, y₀) and adjust Euler step size h to watch discrete tangent hops hug—or drift off—the true flow curve.',
+      'Trace each step and compare two routes to the same target.',
     component: lazy(() => import('./direction-fields-euler')),
   },
   'separable-equations': {
     id: 'separable-equations',
-    title: 'Separable ODEs: Equilibria & Finite-Time Blow-Up',
+    title: 'Separable equations and matching areas',
     subtitle:
-      "Drag initial height y₀ across equilibrium barriers where dy/dx = 0—and see why y' = k y² escapes to infinity in finite time.",
+      "Trace a solution by matching two areas. Can every solution be found this way?",
     component: lazy(() => import('./separable-equations')),
   },
   'logistic-equation': {
     id: 'logistic-equation',
     title: 'The Logistic Equation & Phase Line',
     subtitle:
-      'Connect the phase parabola dy/dt = r·y(1 − y/K) on the left to S-curves on the right—and see why growth peaks at K/2.',
+      'Slide along the population curve and watch the growth rate turn into the rise of its tangent.',
     component: lazy(() => import('./logistic-equation')),
   },
   'first-order-linear': {
     id: 'first-order-linear',
-    title: 'First-Order Linear ODEs: Transient + Steady State',
+    title: 'First-order linear equations and the integrating factor',
     subtitle:
-      'Watch every initial value y₀ shed its transient C·e^(−at) and funnel onto the single particular forcing response.',
+      'Start two solutions apart. Find a multiplier that keeps their measured gap steady.',
     component: lazy(() => import('./first-order-linear')),
   },
   'sequences-convergence': {

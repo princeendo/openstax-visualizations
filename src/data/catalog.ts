@@ -403,27 +403,27 @@ export const CALCULUS_VOLUMES: VolumeSpec[] = [
         s('4.1', 'Basics of Differential Equations', '4-1-basics-of-differential-equations', {
           status: 'interactive',
           visualizationIds: ['diff-eq-basics'],
-          intuitionPrompt: 'Drag initial point (x₀, y₀) to verify y\'(x₀) matches F(x₀, y₀) tangent tick for tick.',
+          intuitionPrompt: 'Does a tangent that matches the starting slope keep following the field?',
         }),
         s('4.2', 'Direction Fields and Numerical Methods', '4-2-direction-fields-and-numerical-methods', {
           status: 'interactive',
           visualizationIds: ['direction-fields-euler'],
-          intuitionPrompt: 'Seed a trajectory in a slope field and watch Euler steps hug—or drift from—the flow.',
+          intuitionPrompt: 'Compare one Euler step with two half steps over the same distance.',
         }),
         s('4.3', 'Separable Equations', '4-3-separable-equations', {
           status: 'interactive',
           visualizationIds: ['separable-equations'],
-          intuitionPrompt: 'See equilibrium barriers trap trajectories—and watch y\' = k y² escape in finite time.',
+          intuitionPrompt: 'Match two areas to find how long each doubling takes.',
         }),
         s('4.4', 'The Logistic Equation', '4-4-the-logistic-equation', {
           status: 'interactive',
           visualizationIds: ['logistic-equation'],
-          intuitionPrompt: 'Link the phase-line parabola directly to logistic S-curves peaking at K/2.',
+          intuitionPrompt: 'At which population does the curve climb fastest?',
         }),
         s('4.5', 'First-Order Linear Equations', '4-5-first-order-linear-equations', {
           status: 'interactive',
           visualizationIds: ['first-order-linear'],
-          intuitionPrompt: 'Watch every initial value shed its transient Ce^(−at) and funnel onto the steady state.',
+          intuitionPrompt: 'Compare two solutions under the same forcing. What happens to their gap?',
         }),
       ]),
       ch(5, 'Sequences and Series', [

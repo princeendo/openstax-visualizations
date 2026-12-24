@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import {
-  computeSineResponse,
+  measureGap,
   evaluateForcing,
   evaluateLinearOde,
   evaluateParticular,
@@ -10,7 +10,7 @@ import {
 describe('first-order-linear math', () => {
   const presets: ForcingPresetId[] = ['constant', 'sine', 'ramp'];
 
-  test('every preset satisfies initial condition and ODE y\' + a y = q(t)', () => {
+  test("every preset satisfies initial condition and ODE y' + a y = q(t)", () => {
     const a = 0.85;
     const y0 = -1.7;
     const t = 2.3;
@@ -21,8 +21,7 @@ describe('first-order-linear math', () => {
 
       const yCenter = evaluateLinearOde(preset, a, y0, t).y;
       const dy =
-        (evaluateLinearOde(preset, a, y0, t + h).y -
-          evaluateLinearOde(preset, a, y0, t - h).y) /
+        (evaluateLinearOde(preset, a, y0, t + h).y - evaluateLinearOde(preset, a, y0, t - h).y) /
         (2 * h);
       expect(dy + a * yCenter).toBeCloseTo(evaluateForcing(preset, a, t), 5);
     }
@@ -49,8 +48,7 @@ describe('first-order-linear math', () => {
 
       const t = 1.9;
       const dyp =
-        (evaluateParticular(preset, a, t + h) - evaluateParticular(preset, a, t - h)) /
-        (2 * h);
+        (evaluateParticular(preset, a, t + h) - evaluateParticular(preset, a, t - h)) / (2 * h);
       expect(dyp + a * evaluateParticular(preset, a, t)).toBeCloseTo(
         evaluateForcing(preset, a, t),
         5,
@@ -58,11 +56,17 @@ describe('first-order-linear math', () => {
     }
   });
 
-  test('sinusoidal steady state lags forcing with reduced amplitude', () => {
-    const { amplitude, phaseLagRad, timeLag } = computeSineResponse(0.6);
-    expect(amplitude).toBeLessThan(2.0);
-    expect(phaseLagRad).toBeGreaterThan(0);
-    expect(phaseLagRad).toBeLessThan(Math.PI / 2);
-    expect(timeLag).toBeCloseTo(phaseLagRad / 1.4, 8);
+  test('a common forcing cancels from the gap, and the positive exponent restores its length', () => {
+    for (const id of presets)
+      for (const a of [0.25, 0.65, 1])
+        for (const t of [0, 1.3, 4])
+          for (const g of [1, 3, 4]) {
+            const pair = measureGap(id, a, g, t, 1);
+            expect(pair.gap).toBeCloseTo(g * Math.exp(-a * t), 9);
+            expect(pair.scaled).toBeCloseTo(g, 9);
+            expect(measureGap(id, a, g, t, -1).scaled).toBeCloseTo(g * Math.exp(-2 * a * t), 9);
+            expect(pair.upper).toBeLessThan(4.5);
+            expect(pair.lower).toBeGreaterThan(-2.5);
+          }
   });
 });

@@ -120,3 +120,18 @@ export function classifyRegime(y0: number, K: number): LogisticRegime {
   if (y0 < 0.5 * K) return 'below-half';
   return 'above-half';
 }
+
+/** The visible trajectory is monotone unless it starts at equilibrium. */
+export function timeAtHeight(height: number, start: number, r: number, K: number) {
+  if (start === K || start === 0) return null;
+  const last = evaluateLogisticSolution(start, r, K, T_MAX);
+  if (start < K ? height <= start : height >= start) return 0;
+  if (start < K ? height >= last : height <= last) return T_MAX;
+  return Math.log(((K - start) * height) / (start * (K - height))) / r;
+}
+
+/** Use the same time increment for the rate bar and tangent triangle throughout a run. */
+export function tangentRun(start: number, r: number, K: number) {
+  const magnitude = Math.abs(evaluateLogisticRate(start, r, K));
+  return start <= K ? 1 : 1 / Math.max(1, Math.ceil(magnitude / 2));
+}

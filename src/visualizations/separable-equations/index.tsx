@@ -1,600 +1,232 @@
-import { useId, useMemo, useRef, useState } from 'react';
+import { useState, useRef } from 'react';
 import { MathTex } from '../../components/MathTex';
-import { PlotGrid } from '../shared/PlotGrid';
-import { buildPolylinePath, clamp, createPlotTransform, formatNum } from '../shared/plot';
-import {
-  SEPARABLE_BOUNDS,
-  SEPARABLE_PRESETS,
-  buildSiblingCurves,
-  buildSlopeFieldSegments,
-  clampInitialPoint,
-  computeDomainInfo,
-  evalSeparableSlope,
-  getSeparablePreset,
-  sampleSeparableCurve,
-  type SeparablePresetId,
-} from './math';
+import { clamp } from '../shared/plot';
+import { models, xForY, yForX, type Model } from './math';
 
-const SVG_WIDTH = 800;
-const SVG_HEIGHT = 550;
+const X = (x: number) => 26 + 90 * x;
+const Y = (y: number) => 228 - 50 * y;
+const axis = 'var(--math-axis-label)';
+const area = 'var(--math-area)';
+const curve = 'var(--math-curve)';
+const start = 'var(--math-parameter)';
 
-interface DiscoveryPrompt {
-  id: string;
-  title: string;
-  description: string;
-  preset: SeparablePresetId;
-  x0: number;
-  y0: number;
-}
-
-const DISCOVERY_PROMPTS: DiscoveryPrompt[] = [
-  {
-    id: 'trapped-band',
-    title: '1. Trapped forever between equilibria y = 0 and y = 2',
-    description:
-      "Inside 0 < y₀ < 2 for y' = y(2 − y), the curve rises toward y = 2 as x → +∞ and sinks toward y = 0 as x → −∞, never crossing either barrier.",
-    preset: 'equilibrium-band',
-    x0: 0,
-    y0: 0.5,
-  },
-  {
-    id: 'blow-up-wall',
-    title: '2. Finite-time blow-up wall moves as you raise y₀',
-    description:
-      "For y' = 0.45y² with y₀ > 0, the solution explodes to +∞ at x* = x₀ + 1/(0.45y₀). Drag y₀ higher and watch the red vertical wall x = x* rush left toward x₀!",
-    preset: 'blow-up',
-    x0: 0,
-    y0: 1.1,
-  },
-  {
-    id: 'equilibrium-freezes',
-    title: '3. Equilibrium line stops motion cold',
-    description:
-      "Set y₀ = 1 on y' = 0.6x(1 − y²) (or y₀ = 2 on the logistic model). Because dy/dx = 0 identically along y = 1, the curve stays flat forever.",
-    preset: 'sine-sep',
-    x0: 0,
-    y0: 1.0,
-  },
-];
-
-function describeRegime(
-  presetId: SeparablePresetId,
-  y0: number,
-  asymptotes: number[],
-  isEquilibrium: boolean,
-): { statusTex: string; topBadge: string } {
-  if (isEquilibrium) {
-    return {
-      statusTex: String.raw`\text{Equilibrium: } y(x) \equiv ${formatNum(y0, 1)}`,
-      topBadge: `Equilibrium y = ${formatNum(y0, 1)} (dy/dx = 0)`,
-    };
-  }
-  if (asymptotes.length === 0) {
-    if (presetId === 'equilibrium-band') {
-      return {
-        statusTex: String.raw`\text{Global: } 0 < y(x) < 2\ \forall x`,
-        topBadge: 'Trapped in (0, 2) for all x',
-      };
-    }
-    return {
-      statusTex: String.raw`\text{Global: } |y(x)| < 1\ \forall x`,
-      topBadge: 'Bounded in (-1, 1) for all x',
-    };
-  }
-
-  if (asymptotes.length === 1) {
-    const xStar = asymptotes[0];
-    return {
-      statusTex: String.raw`\text{Blow-up at } x^* = ${formatNum(xStar, 2)}`,
-      topBadge: `Finite-time blow-up at x* = ${formatNum(xStar, 2)}`,
-    };
-  }
-
-  return {
-    statusTex: String.raw`\text{Blow-up at } x = \pm ${formatNum(Math.abs(asymptotes[0]), 2)}`,
-    topBadge: `Blow-up walls at x = ±${formatNum(Math.abs(asymptotes[0]), 2)}`,
-  };
+function trace(a: number, b: number, point: (t: number) => string) {
+  return Array.from({ length: 81 }, (_, i) => point(a + ((b - a) * i) / 80)).join(' ');
 }
 
 export function SeparableEquationsViz() {
-  const uid = useId().replace(/:/g, '');
-  const clipId = `sep-clip-${uid}`;
-
-  const [presetId, setPresetId] = useState<SeparablePresetId>('equilibrium-band');
-  const [point, setPoint] = useState<{ x0: number; y0: number }>({
-    x0: getSeparablePreset('equilibrium-band').defaultX0,
-    y0: getSeparablePreset('equilibrium-band').defaultY0,
-  });
-  const [isDragging, setIsDragging] = useState(false);
-  const [activePromptId, setActivePromptId] = useState<string>('trapped-band');
-
-  const svgRef = useRef<SVGSVGElement | null>(null);
-  const meta = getSeparablePreset(presetId);
-
-  const transform = useMemo(
-    () => createPlotTransform(SEPARABLE_BOUNDS, SVG_WIDTH, SVG_HEIGHT),
-    [],
-  );
-
-  const slopeSegments = useMemo(
-    () => buildSlopeFieldSegments(presetId, transform, 15, 13, 9.5),
-    [presetId, transform],
-  );
-
-  const siblingPaths = useMemo(
-    () =>
-      buildSiblingCurves(presetId, SEPARABLE_BOUNDS).map((sib) => ({
-        id: sib.id,
-        d: buildPolylinePath(sib.points, transform),
-      })),
-    [presetId, transform],
-  );
-
-  const domainInfo = useMemo(
-    () => computeDomainInfo(presetId, point.x0, point.y0),
-    [presetId, point.x0, point.y0],
-  );
-
-  const selectedPath = useMemo(() => {
-    const pts = sampleSeparableCurve(presetId, point.x0, point.y0, SEPARABLE_BOUNDS, 240);
-    return buildPolylinePath(pts, transform);
-  }, [presetId, point.x0, point.y0, transform]);
-
-  const slopeAtInitial = useMemo(
-    () => evalSeparableSlope(presetId, point.x0, point.y0),
-    [presetId, point.x0, point.y0],
-  );
-
-  const clientToWorld = (clientX: number, clientY: number, snapEq: boolean) => {
-    const svg = svgRef.current;
-    if (!svg) return point;
-    const rect = svg.getBoundingClientRect();
-    const sx = ((clientX - rect.left) / rect.width) * SVG_WIDTH;
-    const sy = ((clientY - rect.top) / rect.height) * SVG_HEIGHT;
-    return clampInitialPoint(presetId, transform.toWorldX(sx), transform.toWorldY(sy), snapEq);
-  };
-
-  const handlePointerDown = (event: React.PointerEvent<SVGSVGElement>) => {
-    event.currentTarget.setPointerCapture(event.pointerId);
-    setIsDragging(true);
-    setActivePromptId('');
-    setPoint(clientToWorld(event.clientX, event.clientY, true));
-  };
-
-  const handlePointerMove = (event: React.PointerEvent<SVGSVGElement>) => {
-    if (!isDragging) return;
-    setPoint(clientToWorld(event.clientX, event.clientY, true));
-  };
-
-  const handlePointerUp = (event: React.PointerEvent<SVGSVGElement>) => {
-    if (isDragging) {
-      try {
-        event.currentTarget.releasePointerCapture(event.pointerId);
-      } catch {
-        // Ignore if already released
-      }
+  const [m, setModel] = useState<Model>(models[0]);
+  const [zero, setZero] = useState(false);
+  const [x, setX] = useState(0.45);
+  const drag = useRef<'x' | 'y' | null>(null);
+  const y = zero ? 0 : yForX(m, x);
+  const end = zero ? 2 : xForY(m, 4);
+  const split = xForY(m, 2);
+  const bottom = (v: number) => `${X(v)},${254 + 50 * (m.f === '1' ? 1 : v)}`;
+  const right = (u: number) => `${216 + 90 / (m.reciprocal === '1/y' ? u : u * u)},${Y(u)}`;
+  function move(e: React.PointerEvent<SVGSVGElement>, begin = false) {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const px = ((e.clientX - rect.left) * 320) / rect.width;
+    const py = ((e.clientY - rect.top) * 362) / rect.height;
+    if (begin) {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      drag.current = px >= 211 && !zero ? 'y' : 'x';
     }
-    setIsDragging(false);
-  };
-
-  const handleSelectPreset = (nextId: SeparablePresetId) => {
-    const nextMeta = getSeparablePreset(nextId);
-    setPresetId(nextId);
-    setPoint({ x0: nextMeta.defaultX0, y0: nextMeta.defaultY0 });
-    setActivePromptId('');
-  };
-
-  const applyPrompt = (prompt: DiscoveryPrompt) => {
-    setPresetId(prompt.preset);
-    setPoint(clampInitialPoint(prompt.preset, prompt.x0, prompt.y0, false));
-    setActivePromptId(prompt.id);
-  };
-
-  const ptSx = transform.toScreenX(point.x0);
-  const ptSy = transform.toScreenY(point.y0);
-
-  const regime = describeRegime(
-    presetId,
-    point.y0,
-    domainInfo.asymptotes,
-    domainInfo.isEquilibrium,
-  );
-
-  const coordPillW = 148;
-  const coordPillX = clamp(
-    ptSx > SVG_WIDTH - 190 ? ptSx - coordPillW - 14 : ptSx + 14,
-    14,
-    SVG_WIDTH - coordPillW - 14,
-  );
-  const coordPillY = clamp(ptSy < 86 ? ptSy + 14 : ptSy - 34, 50, SVG_HEIGHT - 36);
-
-  const topPillW = 340;
-  const primaryEq = meta.equilibria[meta.equilibria.length - 1];
-
+    if (drag.current === 'x') setX(clamp((px - 26) / 90, 0, end));
+    if (drag.current === 'y') setX(xForY(m, clamp((228 - py) / 50, 1, 4)));
+  }
   return (
     <div className="viz-workspace">
       <div className="surface-card viz-stage-card">
         <div className="viz-toolbar">
-          <div className="preset-pills" role="group" aria-label="Separable ODE presets">
-            {SEPARABLE_PRESETS.map((p) => (
+          <div className="preset-pills">
+            {models.map((model) => (
               <button
-                key={p.id}
-                type="button"
-                aria-label={`Preset ${p.label}`}
-                className={`btn btn-sm ${presetId === p.id ? 'is-selected' : ''}`}
-                onClick={() => handleSelectPreset(p.id)}
+                key={model.equation}
+                className={`btn btn-sm ${m === model ? 'is-selected' : ''}`}
+                aria-pressed={m === model}
+                onClick={() => {
+                  setModel(model);
+                  setZero(false);
+                  setX(0.45);
+                }}
               >
-                <MathTex tex={p.shortTex} />
+                {model.equation}
               </button>
             ))}
           </div>
-
-          <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => {
-                setPoint((prev) => ({ x0: prev.x0, y0: primaryEq }));
-                setActivePromptId('');
-              }}
-            >
-              Snap y₀ = {formatNum(primaryEq, 0)}
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => {
-                setPoint({ x0: meta.defaultX0, y0: meta.defaultY0 });
-                setActivePromptId('');
-              }}
-            >
-              Reset
-            </button>
-          </div>
+          <button
+            className="btn btn-sm"
+            onClick={() => {
+              setZero(!zero);
+              setX(0.45);
+            }}
+          >
+            Start at y = {zero ? 1 : 0}
+          </button>
         </div>
-
+        <div>
+          {zero
+            ? 'Drag across the graph. Does the height change?'
+            : 'Drag across the bottom or up the right edge. Which doubling takes more x?'}
+        </div>
         <div className="svg-stage-wrap">
           <svg
-            ref={svgRef}
-            className="viz-svg"
-            viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
             role="img"
-            aria-label="Separable differential equation slope field, equilibrium barriers, and blow-up asymptotes"
-            onPointerDown={handlePointerDown}
-            onPointerMove={handlePointerMove}
-            onPointerUp={handlePointerUp}
-            onPointerCancel={handlePointerUp}
+            aria-label="Solution with x area folded down and y area folded to the right"
+            className="viz-svg"
+            viewBox="0 0 320 362"
+            style={{ aspectRatio: '320 / 362', maxWidth: 510, margin: 'auto', cursor: 'crosshair' }}
+            onPointerDown={(e) => move(e, true)}
+            onPointerMove={(e) => move(e)}
+            onLostPointerCapture={() => (drag.current = null)}
+            fill={axis}
+            fontSize={12}
           >
-            <defs>
-              <clipPath id={clipId}>
-                <rect x={0} y={0} width={SVG_WIDTH} height={SVG_HEIGHT} />
-              </clipPath>
-            </defs>
-
-            <PlotGrid transform={transform} xLabel="x" yLabel="y" />
-
-            <g clipPath={`url(#${clipId})`}>
-              {/* Slope field ticks */}
-              {slopeSegments.map((seg, idx) => (
+            <text x={12} y={16}>
+              y
+            </text>
+            <text x={193} y={222}>
+              x
+            </text>
+            {[0, 1, 2, 3, 4].map((u) => (
+              <g key={u}>
+                <line x1={26} x2={206} y1={Y(u)} y2={Y(u)} stroke="var(--math-grid-major)" />
+                <text x={16} y={Y(u) + 4} textAnchor="end">
+                  {u}
+                </text>
                 <line
-                  key={`sf-${idx}`}
-                  x1={seg.x1}
-                  y1={seg.y1}
-                  x2={seg.x2}
-                  y2={seg.y2}
-                  stroke="var(--math-axis)"
-                  strokeWidth={1.45}
-                  strokeLinecap="round"
-                  opacity={0.46}
+                  x1={X(u / 2)}
+                  x2={X(u / 2)}
+                  y1={28}
+                  y2={228}
+                  stroke="var(--math-grid-major)"
                 />
-              ))}
-
-              {/* Horizontal equilibrium barriers (dy/dx = 0) */}
-              {meta.equilibria.map((eq) => {
-                const eqSy = transform.toScreenY(eq);
-                return (
-                  <g key={`eq-${eq}`}>
-                    <line
-                      x1={0}
-                      y1={eqSy}
-                      x2={SVG_WIDTH}
-                      y2={eqSy}
-                      stroke="var(--math-area)"
-                      strokeWidth={2.1}
-                      strokeDasharray="7 5"
-                    />
-                    <rect
-                      x={SVG_WIDTH - 86}
-                      y={clamp(eqSy - 24, 12, SVG_HEIGHT - 30)}
-                      width={74}
-                      height={20}
-                      rx={5}
-                      fill="var(--math-callout-bg)"
-                      stroke="var(--math-area)"
-                      strokeWidth={1}
-                    />
-                    <text
-                      x={SVG_WIDTH - 49}
-                      y={clamp(eqSy - 24, 12, SVG_HEIGHT - 30) + 14}
-                      textAnchor="middle"
-                      fill="var(--math-area)"
-                      fontSize="11"
-                      fontWeight="700"
-                      fontFamily="var(--font-mono)"
-                    >
-                      {`y = ${formatNum(eq, 0)}`}
-                    </text>
-                  </g>
-                );
-              })}
-
-              {/* Sibling solution curves */}
-              {siblingPaths.map((sib) => (
-                <path
-                  key={sib.id}
-                  d={sib.d}
-                  fill="none"
-                  stroke="var(--math-curve)"
-                  strokeWidth={1.5}
-                  strokeDasharray="5 5"
-                  opacity={0.26}
-                />
-              ))}
-
-              {/* Vertical blow-up asymptotes x = x* */}
-              {domainInfo.asymptotes
-                .filter((xStar) => xStar >= SEPARABLE_BOUNDS.xMin && xStar <= SEPARABLE_BOUNDS.xMax)
-                .map((xStar, idx) => {
-                  const ax = transform.toScreenX(xStar);
-                  const badgeW = 104;
-                  const badgeX = clamp(ax - badgeW / 2, 12, SVG_WIDTH - badgeW - 12);
-                  return (
-                    <g key={`asymp-${idx}`}>
-                      <line
-                        x1={ax}
-                        y1={0}
-                        x2={ax}
-                        y2={SVG_HEIGHT}
-                        stroke="var(--math-tangent)"
-                        strokeWidth={2.3}
-                        strokeDasharray="6 4"
-                      />
-                      <rect
-                        x={badgeX}
-                        y={SVG_HEIGHT - 34}
-                        width={badgeW}
-                        height={22}
-                        rx={5}
-                        fill="var(--math-callout-bg)"
-                        stroke="var(--math-tangent)"
-                        strokeWidth={1.2}
-                      />
-                      <text
-                        x={badgeX + badgeW / 2}
-                        y={SVG_HEIGHT - 19}
-                        textAnchor="middle"
-                        fill="var(--math-tangent)"
-                        fontSize="11"
-                        fontWeight="700"
-                        fontFamily="var(--font-mono)"
-                      >
-                        {`x* = ${formatNum(xStar, 2)}`}
-                      </text>
-                    </g>
-                  );
-                })}
-
-              {/* Highlighted solution through (x0, y0) */}
-              <path
-                d={selectedPath}
-                fill="none"
-                stroke="var(--math-curve)"
-                strokeWidth="var(--math-curve-width)"
-                strokeLinecap="round"
-                style={{ filter: 'var(--math-glow)' }}
-              />
-
-              {/* Draggable initial point (x0, y0) */}
-              <g style={{ cursor: isDragging ? 'grabbing' : 'grab' }}>
-                <circle cx={ptSx} cy={ptSy} r={22} fill="transparent" />
-                <circle
-                  cx={ptSx}
-                  cy={ptSy}
-                  r={9}
-                  fill="var(--math-handle-p)"
-                  stroke="var(--math-handle-ring)"
-                  strokeWidth={2.6}
-                />
+                <text x={X(u / 2)} y={246} textAnchor="middle">
+                  {u / 2}
+                </text>
               </g>
-
-              {/* Coordinate badge near handle */}
-              <rect
-                x={coordPillX}
-                y={coordPillY}
-                width={coordPillW}
-                height={24}
-                rx={6}
-                fill="var(--math-callout-bg)"
-                stroke="var(--math-handle-p)"
-              />
-              <text
-                x={coordPillX + coordPillW / 2}
-                y={coordPillY + 16}
-                textAnchor="middle"
-                fill="var(--math-handle-p)"
-                fontSize="11.5"
-                fontWeight="700"
-                fontFamily="var(--font-mono)"
-              >
-                {`(${formatNum(point.x0, 2)}, ${formatNum(point.y0, 2)})`}
+            ))}
+            <path d="M26 28V228H206" stroke={axis} fill="none" />
+            {!zero && (
+              <>
+                <text x={216} y={17} fill={area}>
+                  width {m.reciprocal}
+                </text>
+                <text x={222} y={278} fill={area}>
+                  height {m.f}
+                </text>
+                <path d="M26 254H206 M216 28V178" stroke={axis} />
+                {[
+                  [1, Math.min(y, 2)],
+                  [2, y],
+                ].map(
+                  ([a, b]) =>
+                    b > a && (
+                      <g key={a} fill={area} opacity={a === 1 ? 0.27 : 0.55}>
+                        <polygon
+                          points={`${X(xForY(m, a))},254 ${bottom(xForY(m, a))} ${bottom(xForY(m, b))} ${X(xForY(m, b))},254`}
+                        />
+                        <polygon points={`216,${Y(a)} ${trace(a, b, right)} 216,${Y(b)}`} />
+                      </g>
+                    ),
+                )}
+                <g stroke={area} strokeWidth={1.6} fill="none">
+                  <polyline points={trace(1, 4, right)} />
+                  <polyline points={trace(0, 2, bottom)} />
+                  {x >= split && (
+                    <path
+                      d={`M${bottom(split)} V${Y(2)} H${right(2).split(',')[0]}`}
+                      strokeDasharray="2 3"
+                    />
+                  )}
+                  <path
+                    d={`M${bottom(x)} V${Y(y)} H${right(y).split(',')[0]}`}
+                    strokeDasharray="5 2"
+                  />
+                  <circle cx={X(x)} cy={254} r={4} fill={area} />
+                  <circle cx={216} cy={Y(y)} r={4} fill={area} />
+                </g>
+                {m.reciprocal === '1/y²' && (
+                  <path d="M116 28V228" stroke={axis} strokeDasharray="4 3" />
+                )}
+              </>
+            )}
+            <polyline
+              points={trace(0, x, (t) => `${X(t)},${Y(zero ? 0 : yForX(m, t))}`)}
+              stroke={curve}
+              strokeWidth={2.7}
+              fill="none"
+            />
+            <rect x={22} y={Y(zero ? 0 : 1) - 4} width={8} height={8} fill={start} />
+            <circle cx={X(x)} cy={Y(y)} r={6} stroke={curve} strokeWidth={2.5} fill="none" />
+            {zero && (
+              <text x={26} y={278}>
+                No division at y = 0
               </text>
-
-              {/* Top-left regime status pill */}
-              <rect
-                x={14}
-                y={14}
-                width={topPillW}
-                height={28}
-                rx={7}
-                fill="var(--math-callout-bg)"
-                stroke="var(--math-callout-border)"
-              />
-              <text
-                x={14 + topPillW / 2}
-                y={32}
-                textAnchor="middle"
-                fill="var(--text-primary)"
-                fontSize="11.5"
-                fontWeight="700"
-                fontFamily="var(--font-mono)"
-              >
-                {regime.topBadge}
-              </text>
-            </g>
+            )}
           </svg>
         </div>
-
-        <div className="viz-legend">
-          <span className="legend-item">
-            <span className="legend-swatch" style={{ background: 'var(--math-curve)' }} />
-            Solution through <MathTex tex="(x_0, y_0)" /> (dashed: siblings)
-          </span>
-          <span className="legend-item">
-            <span
-              className="legend-swatch"
-              style={{
-                background:
-                  'repeating-linear-gradient(90deg, var(--math-area) 0 5px, transparent 5px 8px)',
-              }}
-            />
-            Equilibrium barrier (<MathTex tex="y' = 0" />)
-          </span>
-          <span className="legend-item">
-            <span
-              className="legend-swatch"
-              style={{
-                background:
-                  'repeating-linear-gradient(90deg, var(--math-tangent) 0 5px, transparent 5px 8px)',
-              }}
-            />
-            Blow-up asymptote <MathTex tex="x = x^*" />
-          </span>
+        <div className="readout-row">
+          <strong>x = {x.toFixed(3)}</strong>
+          <strong>y = {y.toFixed(3)}</strong>
+          {!zero && <span>Each area ≈ {(m.f === '1' ? x : (x * x) / 2).toFixed(3)}</span>}
         </div>
-
-        <div
-          className="viz-controls-row"
-          style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}
-        >
-          <div className="control-field">
-            <div className="control-label-row">
-              <label htmlFor="sep-x0-slider">
-                Initial <MathTex tex="x_0" />
-              </label>
-              <span className="mono-val">{formatNum(point.x0, 2)}</span>
-            </div>
-            <input
-              id="sep-x0-slider"
-              className="range-slider"
-              type="range"
-              min={SEPARABLE_BOUNDS.xMin + 0.2}
-              max={SEPARABLE_BOUNDS.xMax - 0.2}
-              step={0.05}
-              value={point.x0}
-              onChange={(e) => {
-                setPoint((prev) =>
-                  clampInitialPoint(presetId, Number(e.target.value), prev.y0, false),
-                );
-                setActivePromptId('');
-              }}
-            />
+        <label>
+          Move along x
+          <input
+            className="range-slider"
+            type="range"
+            min={0}
+            max={1000}
+            value={Math.round((1000 * x) / end)}
+            aria-valuetext={x.toFixed(3)}
+            onChange={(e) => setX(end * (+e.target.value / 1000))}
+          />
+        </label>
+        {!zero && (
+          <div className="preset-pills">
+            {[1, 2, 4].map((u) => (
+              <button className="btn btn-sm" key={u} onClick={() => setX(xForY(m, u))}>
+                y = {u}
+              </button>
+            ))}
           </div>
-
-          <div className="control-field">
-            <div className="control-label-row">
-              <label htmlFor="sep-y0-slider">
-                Initial <MathTex tex="y_0" />
-              </label>
-              <span className="mono-val">{formatNum(point.y0, 2)}</span>
-            </div>
-            <input
-              id="sep-y0-slider"
-              className="range-slider"
-              type="range"
-              min={SEPARABLE_BOUNDS.yMin + 0.2}
-              max={SEPARABLE_BOUNDS.yMax - 0.2}
-              step={0.05}
-              value={point.y0}
-              onChange={(e) => {
-                setPoint((prev) =>
-                  clampInitialPoint(presetId, prev.x0, Number(e.target.value), false),
-                );
-                setActivePromptId('');
-              }}
-            />
-          </div>
-        </div>
+        )}
       </div>
-
       <aside className="surface-card viz-guide-panel">
         <span className="eyebrow">Explore → Notice → Connect</span>
-        <h2 className="panel-heading">Separable ODEs: Equilibria &amp; Finite-Time Blow-Up</h2>
-
-        <div className="math-readout-box">
-          <div className="readout-row">
-            <span>Separable ODE</span>
-            <MathTex tex={meta.odeTex} />
+        <h2 className="panel-heading">
+          {zero ? 'What did division lose?' : 'Two areas trace one solution'}
+        </h2>
+        {zero ? (
+          <div>
+            Substitute y = 0 in the original equation. Its slope is always zero, so y ≡ 0 is a
+            solution. Dividing by {m.reciprocal === '1/y' ? 'y' : 'y²'} would lose it.
           </div>
-          <div className="readout-row">
-            <span>Separate variables</span>
-            <MathTex tex={meta.separatedTex} />
-          </div>
-          <div className="readout-row">
-            <span>Initial slope</span>
-            <MathTex
-              tex={String.raw`y'(${formatNum(point.x0, 2)}) = ${formatNum(slopeAtInitial, 3)}`}
-            />
-          </div>
-          <div className="readout-row">
-            <span>Domain behavior</span>
-            <MathTex tex={regime.statusTex} />
-          </div>
-          {presetId === 'blow-up' && !domainInfo.isEquilibrium && (
-            <div className="readout-row">
-              <span>Asymptote formula</span>
-              <MathTex
-                tex={String.raw`x^* = ${formatNum(point.x0, 2)} + \frac{1}{0.45(${formatNum(
-                  point.y0,
-                  2,
-                )})} = ${formatNum(domainInfo.asymptotes[0], 2)}`}
-              />
+        ) : (
+          <>
+            <div>
+              From the square at (0, 1), follow the dashed lines to the edges of the two shaded
+              regions. The ring marks where their areas match.
             </div>
-          )}
-        </div>
-
-        <div className="insight-callout">
-          <strong>Equilibria vs. escape:</strong> Where <MathTex tex="g(y) = 0" />, constant lines
-          act as one-way fences—distinct solutions cannot cross them. In contrast, superlinear
-          growth like <MathTex tex="y' = k y^2" /> accelerates so fast that{' '}
-          <MathTex tex="\int_{y_0}^{\infty} y^{-2}\,dy" /> is finite, hitting infinity at a finite{' '}
-          <MathTex tex="x^*" />!
-        </div>
-
-        <div className="prompt-list">
-          {DISCOVERY_PROMPTS.map((prompt) => (
-            <button
-              key={prompt.id}
-              type="button"
-              className={`prompt-card ${activePromptId === prompt.id ? 'is-active' : ''}`}
-              onClick={() => applyPrompt(prompt)}
-            >
-              <span className="prompt-title">{prompt.title}</span>
-              <span className="prompt-desc">{prompt.description}</span>
-            </button>
-          ))}
-        </div>
+            <div className="math-readout-box">
+              <MathTex tex={m.integral} />
+            </div>
+            <div>
+              Divide by {m.reciprocal === '1/y' ? 'y' : 'y²'} and integrate. Read the first area
+              from left to right below the graph. Read the second from bottom to top on the right.
+            </div>
+            <div className="insight-callout">
+              {x >= end - 1e-8
+                ? m.result
+                : 'Try y = 2 and then y = 4. Compare the widths of the light and dark bands below the graph.'}
+            </div>
+            <div>What if the starting height were zero? Try it before dividing.</div>
+          </>
+        )}
       </aside>
     </div>
   );
 }
-
 export default SeparableEquationsViz;

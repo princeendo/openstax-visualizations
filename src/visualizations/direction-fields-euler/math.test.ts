@@ -86,3 +86,19 @@ describe('direction-fields-euler math', () => {
     }
   });
 });
+
+test('half steps use the field at the first landing and reach the same target', () => {
+  const whole = computeEulerPath('saddle', 0, 2, 1, 1);
+  const halves = computeEulerPath('saddle', 0, 2, 0.5, 1);
+  expect(whole.yEulerEnd).toBe(0);
+  expect(halves.points[1]).toEqual({ x: 0.5, y: 1 });
+  expect(halves.yEulerEnd).toBe(0.75);
+  expect(halves.globalError).toBeLessThan(whole.globalError);
+  for (const span of [1, 3]) {
+    for (const h of [1, 0.5, 0.25, 0.1]) {
+      const run = computeEulerPath('wave', -0.7, 2, h, span - 0.7);
+      expect(run.steps).toBe(span / h);
+      expect(run.xEnd).toBeCloseTo(span - 0.7, 10);
+    }
+  }
+});

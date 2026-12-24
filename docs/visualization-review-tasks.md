@@ -102,11 +102,11 @@ For new teaching activities, prioritize ordinary limit laws (V1 §2.3), quotient
 
 ### Volume 2, chapter 4 · Introduction to Differential Equations
 
-- [ ] **V2 §4.1 · [Differential Equations: Slope Verification & Solution Families](../src/visualizations/diff-eq-basics/index.tsx)** — On y′ = −x/y, distinguish the faint implicit circles from the selected semicircle that is a solution graph. Mark its two open endpoints at y = 0, where the differential equation is undefined.
-- [ ] **V2 §4.2 · [Direction Fields & Euler's Method](../src/visualizations/direction-fields-euler/index.tsx)** — Let the student take one Euler step manually. Retain the starting tangent tick until the next step and show where the local error originated before presenting error over the entire trajectory.
-- [ ] **V2 §4.3 · [Separable ODEs: Equilibria & Finite-Time Blow-Up](../src/visualizations/separable-equations/index.tsx)** — Beside the equilibrium preset, show the division used to separate variables. Select the factor being divided out and illuminate the constant solutions that must be checked separately.
-- [ ] **V2 §4.4 · [The Logistic Equation & Phase Line](../src/visualizations/logistic-equation/index.tsx)** — In the above-capacity preset, show the sign of y′ at the moving dot and track distance to K. It makes approach from above as legible as the familiar S-shaped approach from below.
-- [ ] **V2 §4.5 · [First-Order Linear ODEs: Transient + Steady State](../src/visualizations/first-order-linear/index.tsx)** — Give the integrating factor a visual job. Toggle from y to eᵃᵗy, then show that the transformed slope depends only on the forcing and t. Keep the transient comparison as the second view.
+- [x] **V2 §4.1 · [Differential Equations: Slope Verification & Solution Families](../src/visualizations/diff-eq-basics/index.tsx)** — On y′ = −x/y, distinguish the faint implicit circles from the selected semicircle that is a solution graph. Mark its two open endpoints at y = 0, where the differential equation is undefined.
+- [x] **V2 §4.2 · [Direction Fields & Euler's Method](../src/visualizations/direction-fields-euler/index.tsx)** — Let the student take one Euler step manually. Retain the starting tangent tick until the next step and show where the local error originated before presenting error over the entire trajectory.
+- [x] **V2 §4.3 · [Separable ODEs: Equilibria & Finite-Time Blow-Up](../src/visualizations/separable-equations/index.tsx)** — Beside the equilibrium preset, show the division used to separate variables. Select the factor being divided out and illuminate the constant solutions that must be checked separately.
+- [x] **V2 §4.4 · [The Logistic Equation & Phase Line](../src/visualizations/logistic-equation/index.tsx)** — In the above-capacity preset, show the sign of y′ at the moving dot and track distance to K. It makes approach from above as legible as the familiar S-shaped approach from below.
+- [x] **V2 §4.5 · [First-Order Linear ODEs: Transient + Steady State](../src/visualizations/first-order-linear/index.tsx)** — Give the integrating factor a visual job. Toggle from y to eᵃᵗy, then show that the transformed slope depends only on the forcing and t. Keep the transient comparison as the second view.
 
 ### Volume 2, chapter 5 · Sequences and Series
 

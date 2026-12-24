@@ -210,8 +210,8 @@ Each chapter has its own color grammar and directions. Required changes per roun
 
 | Exhibit | Rounds | Result |
 | --- | --- | --- |
-| `diff-eq-basics` | — | Built, awaiting independent review |
-| `direction-fields-euler` | — | Planned |
-| `separable-equations` | — | Planned |
-| `logistic-equation` | — | Planned |
-| `first-order-linear` | — | Planned |
+| `diff-eq-basics` | 0+1, 0+0, 0+0 | complete |
+| `direction-fields-euler` | 0+1, 0+0, 0+0 | complete |
+| `separable-equations` | 0+0, 0+0, 0+0 | complete |
+| `logistic-equation` | 0+1, 0+0, 0+0 | complete |
+| `first-order-linear` | 0+0, 0+0, 0+0 | complete |

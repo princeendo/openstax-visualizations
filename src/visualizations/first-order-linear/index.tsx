@@ -1,582 +1,277 @@
-import { useId, useMemo, useRef, useState } from 'react';
+import { useState, useRef } from 'react';
 import { MathTex } from '../../components/MathTex';
-import { PlotGrid } from '../shared/PlotGrid';
-import { buildPolylinePath, clamp, createPlotTransform, formatNum } from '../shared/plot';
-import {
-  A_MAX,
-  A_MIN,
-  FORCING_PRESETS,
-  GHOST_Y0S,
-  LINEAR_ODE_VIEWPORT,
-  PROBE_T_MAX,
-  PROBE_T_MIN,
-  T_MAX,
-  T_MIN,
-  Y0_MAX,
-  Y0_MIN,
-  computeSineResponse,
-  evaluateLinearOde,
-  getForcingPreset,
-  sampleForcingCurve,
-  sampleParticularCurve,
-  sampleSolutionCurve,
-  type ForcingPresetId,
-} from './math';
+import { clamp } from '../shared/plot';
+import { forcings, measureGap, type Factor, type ForcingPresetId } from './math';
 
-const SVG_WIDTH = 800;
-const SVG_HEIGHT = 550;
-
-interface DiscoveryPrompt {
-  id: string;
-  title: string;
-  description: string;
-  preset: ForcingPresetId;
-  a: number;
-  y0: number;
-  tProbe: number;
-  showForcing: boolean;
-}
-
-const DISCOVERY_PROMPTS: DiscoveryPrompt[] = [
-  {
-    id: 'funnel-to-steady',
-    title: '1. All paths forget y₀ and merge onto yₚ(t)',
-    description:
-      'On constant forcing q(t) = 2a with a = 0.7, every ghost trajectory sheds its C·e^(−at) transient and funnels onto the single steady state yₚ = 2.0.',
-    preset: 'constant',
-    a: 0.7,
-    y0: -2.0,
-    tProbe: 1.6,
-    showForcing: false,
-  },
-  {
-    id: 'damping-crushes-transient',
-    title: '2. Crank damping a to crush transients fast',
-    description:
-      'Raise a from 0.7 to 1.6 with y₀ = −2.0. Notice how the shaded transient gap |C|e^(−at) collapses in less than half the time.',
-    preset: 'constant',
-    a: 1.6,
-    y0: -2.0,
-    tProbe: 1.6,
-    showForcing: false,
-  },
-  {
-    id: 'sine-phase-lag',
-    title: '3. Sinusoidal steady state lags behind forcing',
-    description:
-      'With q(t) = 2 sin(1.4t) and a = 0.6, solutions lock onto an oscillating steady state yₚ(t) whose peaks arrive later (and smaller) than the forcing wave q(t).',
-    preset: 'sine',
-    a: 0.6,
-    y0: 2.6,
-    tProbe: 2.5,
-    showForcing: true,
-  },
-];
+const axis = 'var(--math-axis-label)';
+const curve = 'var(--math-curve)';
+const initial = 'var(--math-parameter)';
+const area = 'var(--math-area)';
+const scaled = 'var(--math-secant)';
+const X = (t: number) => 32 + t * 67;
+const Y = (y: number) => 127 - 24 * y;
+const G = (g: number) => 331 - 24 * g;
+const factors = [
+  { sign: 0, label: '1' },
+  { sign: -1, label: 'e⁻ᵃᵗ' },
+  { sign: 1, label: 'eᵃᵗ' },
+] as const;
 
 export function FirstOrderLinearViz() {
-  const uid = useId().replace(/:/g, '');
-  const clipId = `fol-clip-${uid}`;
-
-  const [preset, setPreset] = useState<ForcingPresetId>('constant');
-  const [a, setA] = useState<number>(0.7);
-  const [y0, setY0] = useState<number>(-2.0);
-  const [tProbe, setTProbe] = useState<number>(1.6);
-  const [showForcing, setShowForcing] = useState<boolean>(false);
-  const [dragging, setDragging] = useState<'y0' | 'probe' | null>(null);
-  const [activePromptId, setActivePromptId] = useState<string>('funnel-to-steady');
-
-  const svgRef = useRef<SVGSVGElement | null>(null);
-
-  const transform = useMemo(
-    () => createPlotTransform(LINEAR_ODE_VIEWPORT, SVG_WIDTH, SVG_HEIGHT),
-    [],
-  );
-
-  const presetMeta = getForcingPreset(preset);
-  const probeEval = useMemo(
-    () => evaluateLinearOde(preset, a, y0, tProbe),
-    [preset, a, y0, tProbe],
-  );
-  const sineResp = useMemo(() => computeSineResponse(a), [a]);
-
-  const ghostPaths = useMemo(
-    () =>
-      GHOST_Y0S.map((seed) =>
-        buildPolylinePath(sampleSolutionCurve(preset, a, seed), transform),
+  const [id, setId] = useState<ForcingPresetId>('constant');
+  const [a, setA] = useState(0.5);
+  const [initialGap, setInitialGap] = useState(3);
+  const [t, setT] = useState(1.25);
+  const [factor, setFactor] = useState<Factor>(0);
+  const dragging = useRef(false);
+  const q = forcings.find((f) => f.id === id)!;
+  const read = (time: number) => measureGap(id, a, initialGap, time, factor);
+  const pair = read(t);
+  const points = Array.from({ length: 161 }, (_, i) => read(i / 40));
+  const upper = points.map((p, i) => `${X(i / 40)},${Y(p.upper)}`);
+  const lower = points.map((p, i) => `${X(i / 40)},${Y(p.lower)}`);
+  const raw = points.map((p, i) => `${X(i / 40)},${G(p.gap)}`);
+  const adjusted = points.map((p, i) => `${X(i / 40)},${G(p.scaled)}`);
+  function move(e: React.PointerEvent<SVGSVGElement>) {
+    if (!dragging.current) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    setT(
+      clamp(
+        Math.round(((((e.clientX - rect.left) * 320) / rect.width - 32) / 67) * 100) / 100,
+        0,
+        4,
       ),
-    [preset, a, transform],
-  );
-
-  const particularPath = useMemo(
-    () => buildPolylinePath(sampleParticularCurve(preset, a), transform),
-    [preset, a, transform],
-  );
-
-  const forcingPath = useMemo(
-    () => buildPolylinePath(sampleForcingCurve(preset, a), transform),
-    [preset, a, transform],
-  );
-
-  const activePath = useMemo(
-    () => buildPolylinePath(sampleSolutionCurve(preset, a, y0), transform),
-    [preset, a, y0, transform],
-  );
-
-  const transientGapPolygon = useMemo(() => {
-    const steps = 120;
-    const topPts: string[] = [];
-    const botPts: string[] = [];
-    for (let i = 0; i <= steps; i += 1) {
-      const t = T_MIN + ((T_MAX - T_MIN) * i) / steps;
-      const ev = evaluateLinearOde(preset, a, y0, t);
-      const sx = transform.toScreenX(t).toFixed(2);
-      topPts.push(`${sx},${transform.toScreenY(ev.y).toFixed(2)}`);
-      botPts.push(`${sx},${transform.toScreenY(ev.yp).toFixed(2)}`);
-    }
-    return [...topPts, ...botPts.reverse()].join(' ');
-  }, [preset, a, y0, transform]);
-
-  const clientToWorld = (clientX: number, clientY: number) => {
-    const svg = svgRef.current;
-    if (!svg) return { wx: tProbe, wy: y0 };
-    const rect = svg.getBoundingClientRect();
-    const sx = clamp(((clientX - rect.left) / rect.width) * SVG_WIDTH, 0, SVG_WIDTH);
-    const sy = clamp(((clientY - rect.top) / rect.height) * SVG_HEIGHT, 0, SVG_HEIGHT);
-    return { wx: transform.toWorldX(sx), wy: transform.toWorldY(sy) };
-  };
-
-  const handleHandlePointerDown =
-    (which: 'y0' | 'probe') => (event: React.PointerEvent<SVGGElement>) => {
-      event.stopPropagation();
-      event.currentTarget.setPointerCapture(event.pointerId);
-      setDragging(which);
-      setActivePromptId('');
-    };
-
-  const handleSvgPointerDown = (event: React.PointerEvent<SVGSVGElement>) => {
-    const { wx, wy } = clientToWorld(event.clientX, event.clientY);
-    event.currentTarget.setPointerCapture(event.pointerId);
-    setActivePromptId('');
-
-    if (wx < 0.85) {
-      setDragging('y0');
-      setY0(clamp(wy, Y0_MIN, Y0_MAX));
-    } else {
-      setDragging('probe');
-      setTProbe(clamp(wx, PROBE_T_MIN, PROBE_T_MAX));
-    }
-  };
-
-  const handleSvgPointerMove = (event: React.PointerEvent<SVGSVGElement>) => {
-    if (!dragging) return;
-    const { wx, wy } = clientToWorld(event.clientX, event.clientY);
-    if (dragging === 'y0') {
-      setY0(clamp(wy, Y0_MIN, Y0_MAX));
-    } else if (dragging === 'probe') {
-      setTProbe(clamp(wx, PROBE_T_MIN, PROBE_T_MAX));
-    }
-  };
-
-  const handleSvgPointerUp = () => setDragging(null);
-
-  const selectPreset = (nextPreset: ForcingPresetId) => {
-    setPreset(nextPreset);
-    setShowForcing(nextPreset === 'sine');
-    setActivePromptId('');
-  };
-
-  const applyPrompt = (prompt: DiscoveryPrompt) => {
-    setPreset(prompt.preset);
-    setA(prompt.a);
-    setY0(prompt.y0);
-    setTProbe(prompt.tProbe);
-    setShowForcing(prompt.showForcing);
-    setActivePromptId(prompt.id);
-  };
-
-  const zeroSx = transform.toScreenX(0);
-  const y0Sy = transform.toScreenY(y0);
-  const probeSx = transform.toScreenX(tProbe);
-  const probeYSy = clamp(transform.toScreenY(probeEval.y), 14, SVG_HEIGHT - 14);
-  const probeYpSy = clamp(transform.toScreenY(probeEval.yp), 14, SVG_HEIGHT - 14);
-  const probeMidSy = 0.5 * (probeYSy + probeYpSy);
-
-  const probeBadgeX =
-    probeSx > SVG_WIDTH - 200 ? probeSx - 176 : probeSx + 14;
-  const probeBadgeY = clamp(probeMidSy - 16, 20, SVG_HEIGHT - 46);
-
-  const intuitionMessage = useMemo(() => {
-    if (preset === 'sine') {
-      return `At damping a = ${formatNum(a, 2)}, the transient e^(−${formatNum(a, 2)}t) fades out and every path locks onto yₚ(t) with amplitude ${formatNum(sineResp.amplitude, 2)} and lag Δt ≈ ${formatNum(sineResp.timeLag, 2)} behind q(t).`;
-    }
-    if (preset === 'ramp') {
-      return `Every initial curve decays at rate e^(−${formatNum(a, 2)}t) onto the steady-state ramp yₚ(t) = ${formatNum(0.6 / a, 2)}t − ${formatNum(0.6 / (a * a), 2)}, trailing the input because of system inertia.`;
-    }
-    const halfLife = Math.LN2 / a;
-    return `Every seed y₀ splits into yₚ = 2.0 plus a transient C·e^(−${formatNum(a, 2)}t) that halves every ${formatNum(halfLife, 2)} time units—so by t = ${formatNum(tProbe, 2)}, |C|e^(−at) shrinks to ${formatNum(probeEval.absTransient, 3)}.`;
-  }, [preset, a, sineResp, tProbe, probeEval.absTransient]);
-
+    );
+  }
   return (
     <div className="viz-workspace">
       <div className="surface-card viz-stage-card">
         <div className="viz-toolbar">
-          <div className="preset-pills" role="group" aria-label="Choose forcing function q(t)">
-            {FORCING_PRESETS.map((item) => (
+          <div className="preset-pills" role="group" aria-label="Common forcing">
+            {forcings.map((f) => (
               <button
-                key={item.id}
-                type="button"
-                className={`btn btn-sm ${preset === item.id ? 'is-selected' : ''}`}
-                onClick={() => selectPreset(item.id)}
+                key={f.id}
+                className={`btn btn-sm ${id === f.id ? 'is-selected' : ''}`}
+                aria-pressed={id === f.id}
+                onClick={() => setId(f.id)}
               >
-                {item.label}
+                {f.label}
               </button>
             ))}
           </div>
-
-          <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              className={`btn btn-sm ${showForcing ? 'is-selected' : ''}`}
-              onClick={() => {
-                setShowForcing((prev) => !prev);
-                setActivePromptId('');
-              }}
-            >
-              {showForcing ? 'Hide q(t)' : 'Show q(t)'}
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => applyPrompt(DISCOVERY_PROMPTS[0])}
-            >
-              Reset
-            </button>
-          </div>
+          <MathTex tex={`y'+ay=${q.tex}`} />
         </div>
-
+        <div>
+          Drag the vertical line. Which multiplier will keep the gap at its starting length?
+        </div>
+        <div className="preset-pills" role="group" aria-label="Multiply the gap by">
+          <strong>Gap × </strong>
+          {factors.map((f) => (
+            <button
+              key={f.sign}
+              className={`btn btn-sm ${factor === f.sign ? 'is-selected' : ''}`}
+              aria-pressed={factor === f.sign}
+              onClick={() => setFactor(f.sign)}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
         <div className="svg-stage-wrap">
           <svg
-            ref={svgRef}
             className="viz-svg"
-            viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
-            onPointerDown={handleSvgPointerDown}
-            onPointerMove={handleSvgPointerMove}
-            onPointerUp={handleSvgPointerUp}
-            onPointerCancel={handleSvgPointerUp}
-            aria-label="Interactive first-order linear ODE transient and steady-state visualization"
+            viewBox="0 0 320 355"
+            style={{ aspectRatio: '320 / 355', maxWidth: 510, margin: 'auto', cursor: 'ew-resize' }}
+            role="img"
+            aria-label="Two solutions above. Their vertical gap copied to the same time below, with a dashed scaled gap."
+            onPointerDown={(e) => {
+              e.currentTarget.setPointerCapture(e.pointerId);
+              dragging.current = true;
+              move(e);
+            }}
+            onPointerMove={move}
+            onLostPointerCapture={() => (dragging.current = false)}
+            fill={axis}
+            fontSize={12}
           >
-            <defs>
-              <clipPath id={clipId}>
-                <rect x={0} y={0} width={SVG_WIDTH} height={SVG_HEIGHT} />
-              </clipPath>
-            </defs>
-
-            <PlotGrid transform={transform} xLabel="t" yLabel="y" />
-
-            <g clipPath={`url(#${clipId})`}>
-              {/* Shaded transient gap |y(t) - y_p(t)| = |C|e^(-at) */}
-              <polygon
-                points={transientGapPolygon}
-                fill="var(--math-delta-fill)"
+            <text x={12} y={15}>
+              y
+            </text>
+            <text x={32} y={15}>
+              Two starts, same forcing
+            </text>
+            {[-2, -1, 0, 1, 2, 3, 4].map((v) => (
+              <g key={v}>
+                <line
+                  x1={32}
+                  x2={300}
+                  y1={Y(v)}
+                  y2={Y(v)}
+                  stroke={v === 0 ? axis : 'var(--math-grid-major)'}
+                />
+                <text x={21} y={Y(v) + 4} textAnchor="end">
+                  {v}
+                </text>
+              </g>
+            ))}
+            {[0, 1, 2, 3, 4].map((v) => (
+              <g key={v}>
+                <path
+                  d={`M${X(v)} 22V182 M${X(v)} 228V331 M32 ${G(v)}H300`}
+                  stroke="var(--math-grid-major)"
+                  fill="none"
+                />
+                <text x={21} y={G(v) + 4} textAnchor="end">
+                  {v}
+                </text>
+                <text x={X(v)} y={348} textAnchor="middle">
+                  {v}
+                </text>
+              </g>
+            ))}
+            <text x={312} y={348}>
+              t
+            </text>
+            <polygon
+              points={upper.concat([...lower].reverse()).join(' ')}
+              fill={area}
+              opacity=".14"
+            />
+            <polygon points={`32,331 ${raw.join(' ')} 300,331`} fill={area} opacity=".14" />
+            <g fill="none" strokeWidth={2}>
+              <polyline points={upper.join(' ')} stroke={curve} />
+              <polyline points={lower.join(' ')} stroke={curve} />
+              <polyline points={raw.join(' ')} stroke={area} />
+              <line
+                x1={32}
+                x2={300}
+                y1={G(initialGap)}
+                y2={G(initialGap)}
+                stroke={initial}
+                strokeDasharray="2 4"
               />
-
-              {/* Faint ghost trajectories from y0 = -2, -1, 0, 1, 2, 3 */}
-              {ghostPaths.map((d, idx) => (
-                <path
-                  key={`ghost-${GHOST_Y0S[idx]}`}
-                  d={d}
-                  fill="none"
-                  stroke="var(--math-curve)"
-                  strokeWidth={1.35}
-                  opacity={0.26}
-                />
-              ))}
-
-              {/* Optional forcing curve q(t) */}
-              {showForcing && (
-                <path
-                  d={forcingPath}
-                  fill="none"
-                  stroke="var(--math-secant)"
-                  strokeWidth={1.8}
-                  strokeDasharray="3 4"
-                  opacity={0.75}
-                />
+              {factor !== 0 && (
+                <polyline points={adjusted.join(' ')} stroke={scaled} strokeDasharray="6 3" />
               )}
-
-              {/* Steady-state particular solution y_p(t) */}
-              <path
-                d={particularPath}
-                fill="none"
-                stroke="var(--math-area)"
-                strokeWidth={2.5}
-                strokeDasharray="7 5"
-              />
-
-              {/* Highlighted solution y(t) */}
-              <path
-                d={activePath}
-                fill="none"
-                stroke="var(--math-curve)"
-                strokeWidth="var(--math-curve-width)"
-                style={{ filter: 'var(--math-glow)' }}
-              />
-
-              {/* Vertical probe line & transient gap bar */}
-              <line
-                x1={probeSx}
-                y1={0}
-                x2={probeSx}
-                y2={SVG_HEIGHT}
-                stroke="var(--math-axis)"
-                strokeWidth={1}
-                strokeDasharray="4 4"
-                opacity={0.55}
-              />
-              <line
-                x1={probeSx}
-                y1={probeYpSy}
-                x2={probeSx}
-                y2={probeYSy}
-                stroke="var(--math-secant)"
-                strokeWidth={3}
-                strokeLinecap="round"
-              />
-              <circle
-                cx={probeSx}
-                cy={probeYpSy}
-                r={5.5}
-                fill="var(--math-area)"
-                stroke="var(--math-handle-ring)"
-                strokeWidth={2}
-              />
-
-              {/* Draggable probe handle */}
-              <g
-                onPointerDown={handleHandlePointerDown('probe')}
-                style={{ cursor: 'ew-resize' }}
-              >
-                <circle cx={probeSx} cy={probeYSy} r={22} fill="transparent" />
-                <circle
-                  cx={probeSx}
-                  cy={probeYSy}
-                  r={7.5}
-                  fill="var(--math-handle-q)"
-                  stroke="var(--math-handle-ring)"
-                  strokeWidth={2.2}
-                />
-              </g>
-
-              {/* Transient gap badge */}
-              <g transform={`translate(${probeBadgeX}, ${probeBadgeY})`}>
-                <rect
-                  width={162}
-                  height={32}
-                  rx={6}
-                  fill="var(--math-callout-bg)"
-                  stroke="var(--math-secant)"
-                  strokeWidth={1.2}
-                />
-                <text
-                  x={10}
-                  y={20}
-                  fontSize="11"
-                  fontWeight="700"
-                  fontFamily="var(--font-mono)"
-                  fill="var(--math-secant)"
-                >
-                  |transient| = {formatNum(probeEval.absTransient, 3)}
-                </text>
-              </g>
-
-              {/* Draggable y0 handle on t = 0 */}
-              <g
-                onPointerDown={handleHandlePointerDown('y0')}
-                style={{ cursor: 'ns-resize' }}
-              >
-                <circle cx={zeroSx + 4} cy={y0Sy} r={24} fill="transparent" />
-                <circle
-                  cx={zeroSx + 5}
-                  cy={y0Sy}
-                  r={8}
-                  fill="var(--math-handle-p)"
-                  stroke="var(--math-handle-ring)"
-                  strokeWidth={2.4}
-                />
-                <rect
-                  x={48}
-                  y={clamp(y0Sy - 13, 14, SVG_HEIGHT - 36)}
-                  width={98}
-                  height={24}
-                  rx={6}
-                  fill="var(--math-callout-bg)"
-                  stroke="var(--math-handle-p)"
-                  strokeWidth={1.3}
-                />
-                <text
-                  x={97}
-                  y={clamp(y0Sy + 3, 30, SVG_HEIGHT - 20)}
-                  textAnchor="middle"
-                  fontSize="11"
-                  fontWeight="700"
-                  fontFamily="var(--font-mono)"
-                  fill="var(--math-handle-p)"
-                >
-                  y₀ = {formatNum(y0, 2)}
-                </text>
-              </g>
             </g>
+            <path d={`M${X(t)} 22V182 M${X(t)} 228V331`} stroke={axis} strokeDasharray="3 2" />
+            <path
+              d={`M32 ${Y(-initialGap / 2)}V${Y(initialGap / 2)} M32 331V${G(initialGap)}`}
+              stroke={initial}
+              strokeWidth={4}
+            />
+            <path
+              d={`M${X(t)} ${Y(pair.lower)}V${Y(pair.upper)} M${X(t)} 331V${G(pair.gap)}`}
+              stroke={area}
+              strokeWidth={5}
+            />
+            {[Y(pair.lower), Y(pair.upper), 331, G(pair.gap)].map((cy, i) => (
+              <circle key={i} cx={X(t)} cy={cy} r={3.5} fill={area} />
+            ))}
+            {factor !== 0 && (
+              <path
+                d={`M${X(t) + 7} 331V${G(pair.scaled)}h-7`}
+                stroke={scaled}
+                strokeWidth={3}
+                fill="none"
+                strokeDasharray="5 2"
+              />
+            )}
+            <text x={30} y={209} fill={area}>
+              ━ Gap
+            </text>
+            <text x={115} y={209} fill={initial}>
+              ··· Start
+            </text>
+            {factor !== 0 && (
+              <text x={204} y={209} fill={scaled}>
+                ┄ Scaled gap
+              </text>
+            )}
           </svg>
         </div>
-
-        <div className="viz-legend">
-          <span className="legend-item">
-            <span className="legend-swatch" style={{ background: 'var(--math-curve)' }} />
-            Active <MathTex tex={String.raw`y(t) = y_p(t) + Ce^{-at}`} />
+        <div className="readout-row">
+          <strong>t = {t.toFixed(2)}</strong>
+          <span>
+            Gap {pair.gap.toPrecision(3)}{' '}
+            {factor !== 0 && (
+              <>
+                × {pair.multiplier.toPrecision(3)} ≈ {pair.scaled.toPrecision(3)}
+              </>
+            )}
           </span>
-          <span className="legend-item">
-            <span className="legend-swatch" style={{ background: 'var(--math-area)' }} />
-            Steady state <MathTex tex={presetMeta.particularTex} />
-          </span>
-          <span className="legend-item">
-            <span
-              className="legend-swatch"
-              style={{
-                background: 'var(--math-delta-stroke)',
-                height: '8px',
-                opacity: 0.55,
-              }}
-            />
-            Transient gap <MathTex tex={String.raw`|C|e^{-at}`} />
-          </span>
-          {showForcing && (
-            <span className="legend-item">
-              <span className="legend-swatch" style={{ background: 'var(--math-secant)' }} />
-              Forcing <MathTex tex={presetMeta.forcingTex} />
-            </span>
-          )}
         </div>
-
+        <label>
+          Time
+          <input
+            type="range"
+            className="range-slider"
+            min="0"
+            max="4"
+            step=".01"
+            value={t}
+            onChange={(e) => setT(+e.target.value)}
+          />
+        </label>
         <div className="viz-controls-row">
-          <label className="control-field">
-            <div className="control-label-row">
-              <span>Initial value y₀</span>
-              <span className="mono-val">{formatNum(y0, 2)}</span>
-            </div>
+          <label>
+            Start gap = {initialGap.toFixed(1)}
             <input
-              className="range-slider"
               type="range"
-              min={Y0_MIN}
-              max={Y0_MAX}
-              step={0.05}
-              value={y0}
-              onChange={(e) => {
-                setY0(Number(e.target.value));
-                setActivePromptId('');
-              }}
+              className="range-slider"
+              min="1"
+              max="4"
+              step=".1"
+              value={initialGap}
+              onChange={(e) => setInitialGap(+e.target.value)}
             />
           </label>
-
-          <label className="control-field">
-            <div className="control-label-row">
-              <span>Damping / rate a</span>
-              <span className="mono-val">{formatNum(a, 2)}</span>
-            </div>
+          <label>
+            a = {a.toFixed(2)}
             <input
-              className="range-slider"
               type="range"
-              min={A_MIN}
-              max={A_MAX}
-              step={0.05}
+              className="range-slider"
+              min=".25"
+              max="1"
+              step=".05"
               value={a}
-              onChange={(e) => {
-                setA(Number(e.target.value));
-                setActivePromptId('');
-              }}
-            />
-          </label>
-
-          <label className="control-field">
-            <div className="control-label-row">
-              <span>Inspect time t</span>
-              <span className="mono-val">{formatNum(tProbe, 2)}</span>
-            </div>
-            <input
-              className="range-slider"
-              type="range"
-              min={PROBE_T_MIN}
-              max={PROBE_T_MAX}
-              step={0.05}
-              value={tProbe}
-              onChange={(e) => {
-                setTProbe(Number(e.target.value));
-                setActivePromptId('');
-              }}
+              onChange={(e) => setA(+e.target.value)}
             />
           </label>
         </div>
       </div>
-
       <aside className="surface-card viz-guide-panel">
+        <span className="eyebrow">Explore → Notice → Connect</span>
+        <h2 className="panel-heading">Can you undo the shrinking?</h2>
         <div>
-          <span className="eyebrow">Explore → Notice → Connect</span>
-          <h2 className="panel-heading">Transient Decay Meets Steady Forcing</h2>
+          The solid bar between solutions is copied below at the same scale. The dotted line marks
+          the starting gap.
         </div>
-
-        <div className="math-readout-box">
-          <div className="readout-row">
-            <span>Linear ODE</span>
-            <MathTex
-              tex={String.raw`y' + ${formatNum(a, 2)}\,y = ${preset === 'constant' ? formatNum(2 * a, 2) : preset === 'sine' ? String.raw`2\sin(1.4t)` : String.raw`0.6t`}`}
-            />
-          </div>
-          <div className="readout-row">
-            <span>Transient coeff C</span>
-            <MathTex
-              tex={String.raw`y_0 - y_p(0) = ${formatNum(probeEval.constantC, 2)}`}
-            />
-          </div>
-          <div className="readout-row">
-            <span>Steady state at t = {formatNum(tProbe, 2)}</span>
-            <span className="mono-val" style={{ color: 'var(--math-area)' }}>
-              {formatNum(probeEval.yp, 3)}
-            </span>
-          </div>
-          <div className="readout-row">
-            <span>Transient at t = {formatNum(tProbe, 2)}</span>
-            <span className="mono-val" style={{ color: 'var(--math-secant)' }}>
-              {probeEval.transient >= 0 ? '+' : ''}
-              {formatNum(probeEval.transient, 3)}
-            </span>
-          </div>
-          <div className="readout-row">
-            <span>Total y({formatNum(tProbe, 2)})</span>
-            <span className="mono-val" style={{ color: 'var(--math-curve)' }}>
-              {formatNum(probeEval.y, 3)}
-            </span>
-          </div>
+        <div className="insight-callout">
+          {factor === 0 ? (
+            'Try the wave. When the paths turn around, will the gap start growing too?'
+          ) : factor === -1 ? (
+            'The negative exponent shrinks the gap again. Try the opposite sign.'
+          ) : (
+            <>
+              The dashed line stays level. Subtract the two equations and the common forcing
+              cancels, leaving <MathTex tex={String.raw`D'=-aD`} /> for the gap. Multiplying by{' '}
+              <MathTex tex="e^{at}" /> undoes its exponential decay.
+            </>
+          )}
         </div>
-
-        <div className="insight-callout">{intuitionMessage}</div>
-
-        <div>
-          <h3 className="panel-heading" style={{ fontSize: '1rem', marginBottom: '0.55rem' }}>
-            Try These Discoveries
-          </h3>
-          <div className="prompt-list">
-            {DISCOVERY_PROMPTS.map((prompt) => (
-              <button
-                key={prompt.id}
-                type="button"
-                className={`prompt-card ${activePromptId === prompt.id ? 'is-active' : ''}`}
-                onClick={() => applyPrompt(prompt)}
-              >
-                <span className="prompt-title">{prompt.title}</span>
-                <span className="prompt-desc">{prompt.description}</span>
-              </button>
-            ))}
-          </div>
-        </div>
+        {factor === 1 && (
+          <>
+            <h3 className="panel-heading">The product rule in reverse</h3>
+            <MathTex tex={String.raw`(e^{at}y)'=e^{at}(y'+ay)`} />
+            <div>
+              That same multiplier makes the left side a single derivative. Integrate the scaled
+              forcing and add the starting value.
+            </div>
+            <MathTex tex={String.raw`e^{at}y(t)=y(0)+\int_0^t e^{as}q(s)\,ds`} />
+            <MathTex tex={`q(t)=${q.tex}`} />
+          </>
+        )}
       </aside>
     </div>
   );

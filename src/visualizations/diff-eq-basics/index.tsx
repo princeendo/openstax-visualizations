@@ -10,6 +10,7 @@ import {
   buildSlopeFieldSegments,
   clampInitialPoint,
   trialPath,
+  sampleSolutionCurve,
   type DiffEqBasicsPresetMeta,
 } from './math';
 
@@ -26,6 +27,9 @@ export function DiffEqBasicsViz() {
   const drag = useRef(false);
   const { x0, y0 } = seed;
   const path = trialPath(meta.id, x0, y0, straight);
+  const trace = straight
+    ? [bounds.xMin, bounds.xMax].map((x) => ({ x, y: y0 + path[0].slope * (x - x0) }))
+    : sampleSolutionCurve(meta.id, x0, y0, bounds, 500);
   const origin = path.findIndex((p) => p.x === x0);
   const index = clamp(origin + offset, 0, path.length - 1);
   const p = path[index];
@@ -149,11 +153,23 @@ export function DiffEqBasicsViz() {
                 />
               ))}
             <path
-              d={buildPolylinePath(path, plot)}
+              d={buildPolylinePath(trace, plot)}
               stroke="var(--math-curve)"
               strokeWidth="2"
               fill="none"
             />
+            {meta.id === 'circle-slope' &&
+              !straight &&
+              [-1, 1].map((sign) => (
+                <circle
+                  key={sign}
+                  cx={X(sign * Math.hypot(x0, y0))}
+                  cy={Y(0)}
+                  r={3}
+                  stroke="var(--math-curve)"
+                  fill="var(--math-canvas-bg)"
+                />
+              ))}
             {meta.id === 'circle-slope' && !straight && (
               <line
                 x1={X(0)}

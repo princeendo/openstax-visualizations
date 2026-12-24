@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import {
   classifyRegime,
+  timeAtHeight,
+  tangentRun,
   computeInflectionInfo,
   evaluateLogisticRate,
   evaluateLogisticSolution,
@@ -30,8 +32,7 @@ describe('logistic-equation math', () => {
     const h = 1e-5;
     const y = evaluateLogisticSolution(y0, r, K, t);
     const numDeriv =
-      (evaluateLogisticSolution(y0, r, K, t + h) -
-        evaluateLogisticSolution(y0, r, K, t - h)) /
+      (evaluateLogisticSolution(y0, r, K, t + h) - evaluateLogisticSolution(y0, r, K, t - h)) /
       (2 * h);
     expect(numDeriv).toBeCloseTo(evaluateLogisticRate(y, r, K), 6);
   });
@@ -75,4 +76,17 @@ describe('logistic-equation math', () => {
     expect(classifyRegime(6.0, 6)).toBe('equilibrium');
     expect(classifyRegime(7.0, 6)).toBe('decay-above');
   });
+});
+
+test('dragging either branch recovers time and keeps the tangent rise in view', () => {
+  expect(timeAtHeight(6, 6, 1, 6)).toBeNull();
+  for (const start of [0.1, 2, 5, 7.5]) {
+    for (const t of [0, 0.5, 4, 10]) {
+      const y = evaluateLogisticSolution(start, 1.5, 3, t);
+      expect(timeAtHeight(y, start, 1.5, 3)).toBeCloseTo(t, 6);
+      expect(
+        Math.abs(evaluateLogisticRate(y, 1.5, 3) * tangentRun(start, 1.5, 3)),
+      ).toBeLessThanOrEqual(2);
+    }
+  }
 });
