@@ -226,3 +226,12 @@ Each chapter has its own color grammar and directions. Required changes per roun
 | `comparison-tests` | 0+1, 0+0, 0+0 | complete |
 | `alternating-series` | 0+1, 0+0, 0+0 | complete |
 | `ratio-root-tests` | 0+1, 0+0, 0+0 | complete |
+
+### [Calculus Volume 2, Chapter 6 — Power Series](insight-review/v2-ch6.md)
+
+| Exhibit | Rounds | Result |
+| --- | --- | --- |
+| `power-series-convergence` | 0+2, 0+0, 0+0 | complete |
+| `power-series-operations` | 0+1, 0+0, 0+0 | complete |
+| `taylor-polynomials` | 0+1, 0+0, 0+0 | complete |
+| `working-with-taylor-series` | 0+2, 0+0, 0+0 | complete |

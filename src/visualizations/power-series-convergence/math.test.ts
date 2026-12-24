@@ -56,3 +56,12 @@ describe('power-series-convergence math', () => {
     expect(segments[1].every((p) => p.x > 1)).toBe(true);
   });
 });
+
+test('singular traces cover the full range of displayed partial sums', () => {
+  const [left, right] = samplePowerTargetSegments('geometric', -1.25, 1.25);
+  expect(left.at(-1)!.y).toBeGreaterThan(1200);
+  expect(right[0].y).toBeLessThan(-1200);
+  const [log] = samplePowerTargetSegments('ln-series', -1.25, 1.25);
+  expect(log[0].y).toBeLessThan(-70);
+  expect(log.every((p) => Number.isFinite(p.y))).toBe(true);
+});

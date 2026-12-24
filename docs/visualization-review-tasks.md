@@ -119,10 +119,10 @@ For new teaching activities, prioritize ordinary limit laws (V1 §2.3), quotient
 
 ### Volume 2, chapter 6 · Power Series
 
-- [ ] **V2 §6.1 · [Power Series & Interval of Convergence](../src/visualizations/power-series-convergence/index.tsx)** — Make each endpoint of the logarithm’s interval selectable. Reveal the resulting numerical series and its partial sums at that endpoint so “open” and “closed” have an observable reason.
-- [ ] **V2 §6.2 · [Term-by-Term Power Series Operations](../src/visualizations/power-series-operations/index.tsx)** — Keep the parent and transformed endpoint markers in parallel rows. Scrubbing over x = −1 should show how integration changes endpoint behavior while the radius stays fixed.
-- [ ] **V2 §6.3 · [Taylor & Maclaurin Polynomial Approximations](../src/visualizations/taylor-polynomials/index.tsx)** — On the sine preset, select a derivative order and highlight the matching value for f and its polynomial at the expansion center. This explains what increasing degree buys before the curves visibly separate.
-- [ ] **V2 §6.4 · [Taylor Remainder & Non-Elementary Integrals](../src/visualizations/working-with-taylor-series/index.tsx)** — The “actual” maximum error is estimated at 161 sampled points; Taylor’s inequality supplies a bound on the whole interval. Label the first value “largest sampled error.” Put both on a common scale and ask which one certifies the tolerance.
+- [x] **V2 §6.1 · [Power Series & Interval of Convergence](../src/visualizations/power-series-convergence/index.tsx)** — Make each endpoint of the logarithm’s interval selectable. Reveal the resulting numerical series and its partial sums at that endpoint so “open” and “closed” have an observable reason.
+- [x] **V2 §6.2 · [Term-by-Term Power Series Operations](../src/visualizations/power-series-operations/index.tsx)** — Keep the parent and transformed endpoint markers in parallel rows. Scrubbing over x = −1 should show how integration changes endpoint behavior while the radius stays fixed.
+- [x] **V2 §6.3 · [Taylor & Maclaurin Polynomial Approximations](../src/visualizations/taylor-polynomials/index.tsx)** — On the sine preset, select a derivative order and highlight the matching value for f and its polynomial at the expansion center. This explains what increasing degree buys before the curves visibly separate.
+- [x] **V2 §6.4 · [Taylor Remainder & Non-Elementary Integrals](../src/visualizations/working-with-taylor-series/index.tsx)** — The “actual” maximum error is estimated at 161 sampled points; Taylor’s inequality supplies a bound on the whole interval. Label the first value “largest sampled error.” Put both on a common scale and ask which one certifies the tolerance.
 
 ### Volume 2, chapter 7 · Parametric Equations and Polar Coordinates
 

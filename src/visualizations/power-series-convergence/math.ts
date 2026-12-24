@@ -61,7 +61,8 @@ export const POWER_SERIES_PRESETS: PowerSeriesPresetMeta[] = [
     radius: 1,
     leftClosed: false,
     rightClosed: true,
-    description: 'Half-open interval (-1, 1]: converges at x = +1 (ln 2) but diverges at x = -1 (-∞).',
+    description:
+      'Half-open interval (-1, 1]: converges at x = +1 (ln 2) but diverges at x = -1 (-∞).',
   },
   {
     id: 'exp-entire',
@@ -73,7 +74,8 @@ export const POWER_SERIES_PRESETS: PowerSeriesPresetMeta[] = [
     radius: Number.POSITIVE_INFINITY,
     leftClosed: false,
     rightClosed: false,
-    description: 'Factorial denominators crush xⁿ for every real x, giving infinite radius of convergence.',
+    description:
+      'Factorial denominators crush xⁿ for every real x, giving infinite radius of convergence.',
   },
 ];
 
@@ -170,19 +172,19 @@ export function samplePowerTargetSegments(
   if (preset === 'geometric') {
     const left: Array<{ x: number; y: number }> = [];
     const right: Array<{ x: number; y: number }> = [];
-    const splitLeft = Math.min(xMax, 0.985);
-    const splitRight = Math.max(xMin, 1.015);
+    const splitLeft = Math.min(xMax, 0.9995);
+    const splitRight = Math.max(xMin, 1.0005);
     const halfSteps = Math.max(40, Math.floor(steps / 2));
 
     if (xMin < splitLeft) {
       for (let i = 0; i <= halfSteps; i += 1) {
-        const x = xMin + (i / halfSteps) * (splitLeft - xMin);
+        const x = splitLeft - (1 - i / halfSteps) ** 3 * (splitLeft - xMin);
         left.push({ x, y: 1 / (1 - x) });
       }
     }
     if (splitRight < xMax) {
       for (let i = 0; i <= halfSteps; i += 1) {
-        const x = splitRight + (i / halfSteps) * (xMax - splitRight);
+        const x = splitRight + (i / halfSteps) ** 3 * (xMax - splitRight);
         right.push({ x, y: 1 / (1 - x) });
       }
     }
@@ -190,12 +192,21 @@ export function samplePowerTargetSegments(
   }
 
   if (preset === 'ln-series') {
-    const start = Math.max(xMin, -0.992);
+    if (xMax <= -1) return [];
+    // Near the singularity the visible curve is nearly vertical. Sample
+    // the inverse there so we can trace below log(machine epsilon).
+    const start = Math.max(xMin, -0.99);
     const pts: Array<{ x: number; y: number }> = [];
-    for (let i = 0; i <= steps; i += 1) {
-      const x = start + (i / steps) * (xMax - start);
-      pts.push({ x, y: Math.log(1 + x) });
+    if (xMin < start) {
+      const lower = xMin <= -1 ? -100 : Math.log1p(xMin);
+      const upper = Math.log1p(Math.min(start, xMax));
+      for (let y = lower; y < upper; y += 0.25) pts.push({ x: Math.expm1(y), y });
     }
+    if (xMax >= start)
+      for (let i = 0; i <= steps; i++) {
+        const x = start + (i / steps) * (xMax - start);
+        pts.push({ x, y: Math.log1p(x) });
+      }
     return [pts];
   }
 

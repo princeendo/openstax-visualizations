@@ -52,7 +52,8 @@ export const POWER_OPS_PRESETS: PowerOpPresetMeta[] = [
     intervalTex: String.raw`[-1,\; 1),\; R = 1`,
     leftClosed: true,
     rightClosed: false,
-    description: 'Integrate 1/(1−t) term-by-term: R = 1 stays intact and endpoint x = −1 now converges to −ln 2!',
+    description:
+      'Integrate 1/(1−t) term-by-term: R = 1 stays intact and endpoint x = −1 now converges to −ln 2!',
   },
   {
     id: 'diff-sq',
@@ -63,7 +64,8 @@ export const POWER_OPS_PRESETS: PowerOpPresetMeta[] = [
     intervalTex: String.raw`(-1,\; 1),\; R = 1`,
     leftClosed: false,
     rightClosed: false,
-    description: 'Differentiate ∑ xⁿ term-by-term: R = 1 is preserved, though coefficients k grow and both endpoints diverge.',
+    description:
+      'Differentiate ∑ xⁿ term-by-term: R = 1 is preserved, though coefficients k grow and both endpoints diverge.',
   },
 ];
 
@@ -93,11 +95,7 @@ export function convergesPowerOpAt(mode: PowerOpModeId, x: number, eps = 5e-3): 
   return false;
 }
 
-export function evaluatePowerOpPartialSum(
-  mode: PowerOpModeId,
-  x: number,
-  N: number,
-): PowerOpEval {
+export function evaluatePowerOpPartialSum(mode: PowerOpModeId, x: number, N: number): PowerOpEval {
   const safeN = Math.max(1, Math.floor(N));
   let partialSum = 0;
 
@@ -197,4 +195,24 @@ export function samplePowerOpPartialSum(
     pts.push({ x, y: evalRes.partialSum });
   }
   return pts;
+}
+
+/** Row k includes precisely the images of 1, x, …, x^k. */
+export function operationRows(mode: PowerOpModeId, x: number) {
+  let parent = 0;
+  let result = 0;
+  return Array.from({ length: MAX_OPS_N + 1 }, (_, k) => {
+    const term = x ** k;
+    const image =
+      mode === 'diff-sq'
+        ? k === 0
+          ? 0
+          : k * x ** (k - 1)
+        : mode === 'integrate-ln'
+          ? x ** (k + 1) / (k + 1)
+          : ((-1) ** k * x ** (2 * k + 1)) / (2 * k + 1);
+    parent += term;
+    result += image;
+    return { k, term, image, parent, result };
+  });
 }

@@ -1,4 +1,4 @@
-import { clamp, formatNum, type ViewportBounds } from '../shared/plot';
+import { clamp } from '../shared/plot';
 
 export type TaylorPresetId = 'sine' | 'cosine' | 'exp' | 'runge';
 
@@ -12,13 +12,6 @@ export interface TaylorPresetMeta {
   fn: (x: number) => number;
 }
 
-export const TAYLOR_VIEWPORT: ViewportBounds = {
-  xMin: -4.2,
-  xMax: 4.2,
-  yMin: -2.6,
-  yMax: 3.0,
-};
-
 export const TAYLOR_MAX_DEGREE = 11;
 export const TAYLOR_A_MIN = -3.0;
 export const TAYLOR_A_MAX = 3.0;
@@ -31,8 +24,8 @@ export const TAYLOR_PRESETS: TaylorPresetMeta[] = [
     label: 'sin(x)',
     formulaTex: String.raw`f(x) = \sin(x)`,
     defaultA: 0,
-    defaultX: 2.2,
-    defaultDegree: 3,
+    defaultX: 1.7,
+    defaultDegree: 1,
     fn: (x) => Math.sin(x),
   },
   {
@@ -215,70 +208,16 @@ export function evaluateTaylorComparison(
   };
 }
 
-export function sampleTargetCurve(
-  preset: TaylorPresetId,
-  bounds: ViewportBounds = TAYLOR_VIEWPORT,
-  samples = 240,
-): Array<{ x: number; y: number }> {
-  const meta = getTaylorPreset(preset);
-  const pts: Array<{ x: number; y: number }> = [];
-  for (let i = 0; i <= samples; i++) {
-    const x = bounds.xMin + ((bounds.xMax - bounds.xMin) * i) / samples;
-    pts.push({ x, y: meta.fn(x) });
+/** Differentiating k times multiplies c_j by j(j−1)…(j−k+1). */
+export function derivativePair(ev: TaylorEvaluation, k: number, x: number) {
+  let factorial = 1;
+  for (let i = 2; i <= k; i++) factorial *= i;
+  const target = computeTaylorCoefficients(ev.preset, x, k)[k] * factorial;
+  let polynomial = 0;
+  let multiplier = factorial;
+  for (let j = k; j <= ev.degree; j++) {
+    polynomial += ev.coeffs[j] * multiplier * (x - ev.a) ** (j - k);
+    multiplier *= (j + 1) / (j + 1 - k);
   }
-  return pts;
-}
-
-export function sampleTaylorCurve(
-  coeffs: ReadonlyArray<number>,
-  a: number,
-  degree: number,
-  bounds: ViewportBounds = TAYLOR_VIEWPORT,
-  samples = 240,
-): Array<{ x: number; y: number }> {
-  const pts: Array<{ x: number; y: number }> = [];
-  for (let i = 0; i <= samples; i++) {
-    const x = bounds.xMin + ((bounds.xMax - bounds.xMin) * i) / samples;
-    const y = evaluateTaylorPolynomial(coeffs, a, degree, x);
-    // Guard extreme values outside the canvas so SVG path coordinates remain bounded
-    pts.push({ x, y: Math.abs(y) > 40 ? Number.NaN : y });
-  }
-  return pts;
-}
-
-/**
- * Formats the first few nonzero terms of T_n(x; a) as a concise KaTeX string.
- */
-export function buildTaylorPolynomialTex(
-  coeffs: ReadonlyArray<number>,
-  a: number,
-  degree: number,
-): string {
-  const maxShown = 3;
-  const terms: string[] = [];
-  let nonzeroCount = 0;
-  const aZero = Math.abs(a) < 0.015;
-  const factor = aZero
-    ? 'x'
-    : a > 0
-      ? `(x - ${formatNum(a, 2)})`
-      : `(x + ${formatNum(-a, 2)})`;
-
-  for (let k = 0; k <= degree; k++) {
-    const c = coeffs[k] ?? 0;
-    if (Math.abs(c) < 1e-6) continue;
-    nonzeroCount++;
-    if (terms.length >= maxShown) continue;
-
-    const absC = Math.abs(c);
-    const sign = c >= 0 ? (terms.length === 0 ? '' : ' + ') : terms.length === 0 ? '-' : ' - ';
-    const coeffStr =
-      k > 0 && Math.abs(absC - 1) < 1e-4 ? '' : formatNum(absC, absC < 0.05 ? 3 : 2);
-    const powStr = k === 0 ? '' : k === 1 ? factor : `${factor}^{${k}}`;
-    terms.push(`${sign}${coeffStr}${powStr}`);
-  }
-
-  if (terms.length === 0) return `T_{${degree}}(x) = 0`;
-  const suffix = nonzeroCount > maxShown ? String.raw` + \cdots` : '';
-  return `T_{${degree}}(x) = ${terms.join('')}${suffix}`;
+  return { target, polynomial };
 }

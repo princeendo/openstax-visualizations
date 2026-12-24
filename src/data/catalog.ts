@@ -462,22 +462,22 @@ export const CALCULUS_VOLUMES: VolumeSpec[] = [
         s('6.1', 'Power Series and Functions', '6-1-power-series-and-functions', {
           status: 'interactive',
           visualizationIds: ['power-series-convergence'],
-          intuitionPrompt: 'Probe interior, boundary, and exterior x values to feel the interval of convergence.',
+          intuitionPrompt: 'Test the two ends of the same interval. Which partial sums settle?',
         }),
         s('6.2', 'Properties of Power Series', '6-2-properties-of-power-series', {
           status: 'interactive',
           visualizationIds: ['power-series-operations'],
-          intuitionPrompt: 'Substitute, differentiate, and integrate 1/(1−x) term-by-term while preserving R.',
+          intuitionPrompt: 'Follow one power through integration or differentiation. What happens at the endpoints?',
         }),
         s('6.3', 'Taylor and Maclaurin Series', '6-3-taylor-and-maclaurin-series', {
           status: 'interactive',
           visualizationIds: ['taylor-polynomials'],
-          intuitionPrompt: 'Step degree n from 0 to 11 and drag center a to watch Tₙ(x) hug the curve.',
+          intuitionPrompt: 'Which derivative starts matching when you add the next Taylor term?',
         }),
         s('6.4', 'Working with Taylor Series', '6-4-working-with-taylor-series', {
           status: 'interactive',
           visualizationIds: ['working-with-taylor-series'],
-          intuitionPrompt: 'Design Taylor bounds to meet tolerance ε and integrate e^(−t²) term-by-term.',
+          intuitionPrompt: 'Can 161 samples certify an error tolerance everywhere? Compare the Taylor bound.',
         }),
       ]),
       ch(7, 'Parametric Equations and Polar Coordinates', [

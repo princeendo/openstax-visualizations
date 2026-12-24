@@ -1,13 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import {
   TAYLOR_MAX_DEGREE,
-  buildTaylorPolynomialTex,
+  derivativePair,
   clampTaylorInputs,
   computeTaylorCoefficients,
   evaluateTaylorComparison,
   evaluateTaylorPolynomial,
   getConvergenceRadius,
-  sampleTaylorCurve,
 } from './math';
 
 describe('taylor-polynomials math', () => {
@@ -87,14 +86,20 @@ describe('taylor-polynomials math', () => {
     expect(oddSine.isZeroTerm).toBe(false);
   });
 
-  test('sampleTaylorCurve guards extreme values and buildTaylorPolynomialTex formats cleanly', () => {
-    const coeffs = computeTaylorCoefficients('runge', 0, 10);
-    const pts = sampleTaylorCurve(coeffs, 0, 10);
-    const hasNaNAtEdge = pts.some((p) => Number.isNaN(p.y));
-    expect(hasNaNAtEdge).toBe(true);
-
-    const tex = buildTaylorPolynomialTex(coeffs, 0, 6);
-    expect(tex).toContain('T_{6}(x)');
-    expect(tex).toContain(String.raw`\cdots`);
+  test('sine tangent matches the second derivative at zero by coincidence but needs the cubic for the third', () => {
+    const ev = evaluateTaylorComparison('sine', 0, 1, 2);
+    expect(derivativePair(ev, 2, 0).target).toBeCloseTo(0);
+    expect(derivativePair(ev, 3, 0)).toEqual({ target: -1, polynomial: 0 });
+    expect(derivativePair({ ...ev, degree: 3 }, 3, 0)).toEqual({ target: -1, polynomial: -1 });
+    expect(derivativePair({ ...ev, degree: 3 }, 1, 2).polynomial).toBeCloseTo(-1);
+  });
+  test('all derivatives through the selected order match at a moving center', () => {
+    for (const preset of ['sine', 'cosine', 'runge', 'exp'] as const) {
+      const ev = evaluateTaylorComparison(preset, 0.7, 11, 1);
+      for (let k = 0; k <= 11; k++) {
+        const { target, polynomial } = derivativePair(ev, k, ev.a);
+        expect(polynomial).toBe(target);
+      }
+    }
   });
 });

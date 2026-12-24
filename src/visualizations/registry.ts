@@ -452,28 +452,28 @@ export const VISUALIZATION_REGISTRY: Record<string, VisualizationMeta> = {
     id: 'power-series-convergence',
     title: 'Power Series & Interval of Convergence',
     subtitle:
-      'Increase polynomial degree N while dragging x across the interval (a − R, a + R) to see convergence inside, divergence outside, and boundary drama.',
+      'Choose x and follow the sequence of partial sums. Can two points equally far from zero behave differently?',
     component: lazy(() => import('./power-series-convergence')),
   },
   'power-series-operations': {
     id: 'power-series-operations',
     title: 'Term-by-Term Power Series Operations',
     subtitle:
-      'Start from 1/(1−x) = ∑ xⁿ and watch substitution, differentiation, and integration generate arctan(x), ln(1−x), and 1/(1−x)².',
+      'Transform one geometric term at a time. Which endpoints survive the operation?',
     component: lazy(() => import('./power-series-operations')),
   },
   'taylor-polynomials': {
     id: 'taylor-polynomials',
     title: 'Taylor & Maclaurin Polynomial Approximations',
     subtitle:
-      'Add one derivative-matched term at a time (degree 0 → 11) and drag the expansion center a to watch Tₙ(x) hug the curve.',
+      'Choose a derivative and move the center. Which new Taylor term makes the two values match?',
     component: lazy(() => import('./taylor-polynomials')),
   },
   'working-with-taylor-series': {
     id: 'working-with-taylor-series',
     title: 'Taylor Remainder & Non-Elementary Integrals',
     subtitle:
-      'Design a polynomial meeting a target tolerance ε on [−M, M], or integrate e^(−t²) and sin(t)/t where no elementary antiderivative exists.',
+      'Compare 161 error samples with a bound for the whole interval, or integrate a Taylor polynomial term by term.',
     component: lazy(() => import('./working-with-taylor-series')),
   },
   'parametric-curves': {

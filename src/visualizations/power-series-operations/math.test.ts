@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
   convergesPowerOpAt,
+  operationRows,
   evaluatePowerOpPartialSum,
   evaluatePowerOpTarget,
   samplePowerOpTargetSegments,
@@ -53,4 +54,19 @@ describe('power-series-operations math', () => {
     expect(segs[0].every((p) => p.x < 1)).toBe(true);
     expect(segs[1].every((p) => p.x > 1)).toBe(true);
   });
+});
+
+test('one transformed term for each parent power, including the constant', () => {
+  for (const mode of ['sub-atan', 'integrate-ln', 'diff-sq'] as const) {
+    for (const x of [-1.2, -1, 0, 0.8, 1, 1.2]) {
+      for (const row of operationRows(mode, x)) {
+        if (row.k === 0) {
+          expect(row.result).toBe(mode === 'diff-sq' ? 0 : x);
+        } else {
+          const N = mode === 'integrate-ln' ? row.k + 1 : row.k;
+          expect(row.result).toBeCloseTo(evaluatePowerOpPartialSum(mode, x, N).partialSum, 8);
+        }
+      }
+    }
+  }
 });
