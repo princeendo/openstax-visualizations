@@ -215,3 +215,14 @@ Each chapter has its own color grammar and directions. Required changes per roun
 | `separable-equations` | 0+0, 0+0, 0+0 | complete |
 | `logistic-equation` | 0+1, 0+0, 0+0 | complete |
 | `first-order-linear` | 0+0, 0+0, 0+0 | complete |
+
+### [Calculus Volume 2, Chapter 5 — Sequences and Series](insight-review/v2-ch5.md)
+
+| Exhibit | Rounds | Result |
+| --- | --- | --- |
+| `sequences-convergence` | 0+1, 0+0, 0+0 | complete |
+| `infinite-series-partials` | 0+0, 0+0, 0+0 | complete |
+| `divergence-integral-tests` | 0+0, 0+0, 0+0 | complete |
+| `comparison-tests` | 0+1, 0+0, 0+0 | complete |
+| `alternating-series` | 0+1, 0+0, 0+0 | complete |
+| `ratio-root-tests` | 0+1, 0+0, 0+0 | complete |

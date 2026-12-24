@@ -1,4 +1,4 @@
-import { clamp, type ViewportBounds } from '../shared/plot';
+import { clamp } from '../shared/plot';
 
 export type SeriesPresetId = 'geometric' | 'telescoping' | 'harmonic';
 
@@ -10,7 +10,7 @@ export interface SeriesPresetMeta {
   description: string;
 }
 
-export const SERIES_MAX_N = 24;
+export const SERIES_MAX_N = 32;
 
 export const SERIES_PRESETS: SeriesPresetMeta[] = [
   {
@@ -123,39 +123,14 @@ export function computeSeriesSummary(
   };
 }
 
-export function computeSeriesViewport(summary: SeriesSummary): ViewportBounds {
-  const { preset, r, n, terms, limitSum } = summary;
-
-  if (preset === 'telescoping') {
-    return { xMin: -0.4, xMax: SERIES_MAX_N + 1.2, yMin: -0.08, yMax: 1.22 };
-  }
-
-  if (preset === 'harmonic') {
-    return { xMin: -0.4, xMax: SERIES_MAX_N + 1.2, yMin: -0.22, yMax: 4.25 };
-  }
-
-  // Geometric series
-  let minVal = 0;
-  let maxVal = 2.0;
-
-  const inspectLimit = r >= 1 ? n : terms.length;
-  for (let i = 0; i < inspectLimit; i += 1) {
-    minVal = Math.min(minVal, terms[i].term, terms[i].partialSum);
-    maxVal = Math.max(maxVal, terms[i].term, terms[i].partialSum);
-  }
-
-  if (limitSum !== null && Math.abs(limitSum) < 25) {
-    maxVal = Math.max(maxVal, limitSum);
-    minVal = Math.min(minVal, limitSum);
-  }
-
-  const yMax = Math.max(2.25, maxVal * 1.16);
-  const yMin = minVal < -0.02 ? Math.min(-0.95, minVal * 1.18) : -0.14;
-
-  return {
-    xMin: -0.4,
-    xMax: SERIES_MAX_N + 1.2,
-    yMin,
-    yMax,
-  };
+/** For harmonic blocks, every term from m + 1 through 2m is at least 1/(2m). */
+export function seriesSteps(preset: SeriesPresetId, r: number) {
+  const ends = preset === 'harmonic' ? [1, 2, 4, 8, 16, 32] : [1, 2, 3, 4, 5, 6, 7, 8];
+  const { terms } = computeSeriesSummary(preset, SERIES_MAX_N, r);
+  return ends.map((n, i) => {
+    const before = ends[i - 1] ?? 0;
+    const previous = before === 0 ? 0 : terms[before - 1].partialSum;
+    const total = terms[n - 1].partialSum;
+    return { n, previous, total, rise: total - previous, parts: terms.slice(before, n) };
+  });
 }

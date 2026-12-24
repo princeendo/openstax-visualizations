@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   SERIES_MAX_N,
   computeSeriesSummary,
-  computeSeriesViewport,
+  seriesSteps,
   evaluateSeriesTerm,
   getSeriesLimit,
 } from './math';
@@ -70,11 +70,16 @@ describe('infinite-series-partials math', () => {
     expect(s24.currentPartialSum).toBeGreaterThan(s16.currentPartialSum);
   });
 
-  test('viewport clamps and includes negative space when alternating', () => {
-    const negGeo = computeSeriesSummary('geometric', 12, -0.8);
-    const vp = computeSeriesViewport(negGeo);
-    expect(vp.yMin).toBeLessThan(-0.8);
-    expect(vp.yMax).toBeGreaterThan(1.2);
-    expect(vp.xMax).toBeGreaterThan(SERIES_MAX_N);
+  test('each harmonic block stacks onto the previous sum with a half-unit floor', () => {
+    const blocks = seriesSteps('harmonic', 0.5);
+    for (const block of blocks.slice(1)) {
+      expect(block.parts.length / block.n).toBe(0.5);
+      expect(block.rise).toBeGreaterThanOrEqual(0.5);
+      expect(block.parts.reduce((sum, p) => sum + p.term, block.previous)).toBeCloseTo(
+        block.total,
+        10,
+      );
+    }
+    expect(blocks.at(-1)?.n).toBe(32);
   });
 });

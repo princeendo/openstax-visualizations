@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
   RATIO_ROOT_PRESETS,
+  geometricWindow,
   computeRatioRootSequence,
   evaluateRatioAt,
   evaluateRatioRootTerm,
@@ -56,4 +57,15 @@ describe('ratio-root-tests math', () => {
     expect(last.compRoot).toBeGreaterThan(0.8);
     expect(last.compRoot).toBeLessThanOrEqual(1);
   });
+});
+
+test('crossing the guide corresponds to the selected ratio or root inequality', () => {
+  for (const m of RATIO_ROOT_PRESETS)
+    for (const n of [1, 4, 12, 32])
+      for (const q of [0.5, 0.8]) {
+        const ratio = geometricWindow(m.id, n, q, false, false)[1];
+        const root = geometricWindow(m.id, n, q, true, false)[0];
+        expect(ratio.actual / ratio.guide).toBeCloseTo(evaluateRatioAt(m.id, n) / q, 10);
+        expect((root.actual / root.guide) ** (1 / n)).toBeCloseTo(evaluateRootAt(m.id, n) / q, 10);
+      }
 });

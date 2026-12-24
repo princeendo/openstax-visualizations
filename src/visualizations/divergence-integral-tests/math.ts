@@ -1,40 +1,7 @@
-import { clamp, type ViewportBounds } from '../shared/plot';
+import { clamp } from '../shared/plot';
 
 export type IntegralTestPresetId = 'p-series' | 'div-test';
 export type StaircaseShiftMode = 'right' | 'left';
-
-export interface IntegralTestPresetMeta {
-  id: IntegralTestPresetId;
-  label: string;
-  seriesTex: string;
-  functionTex: string;
-}
-
-export const INTEGRAL_TEST_VIEWPORT: ViewportBounds = {
-  xMin: -0.35,
-  xMax: 11.2,
-  yMin: -0.14,
-  yMax: 1.35,
-};
-
-export const INTEGRAL_TEST_PRESETS: IntegralTestPresetMeta[] = [
-  {
-    id: 'p-series',
-    label: 'p-Series (x⁻ᵖ)',
-    seriesTex: String.raw`\sum_{n=1}^{\infty} \frac{1}{n^p}`,
-    functionTex: String.raw`f(x) = x^{-p}`,
-  },
-  {
-    id: 'div-test',
-    label: 'Divergence Test (n/(2n+1))',
-    seriesTex: String.raw`\sum_{n=1}^{\infty} \frac{n}{2n+1}`,
-    functionTex: String.raw`f(x) = \frac{x}{2x+1}`,
-  },
-];
-
-export function getIntegralTestPreset(id: IntegralTestPresetId): IntegralTestPresetMeta {
-  return INTEGRAL_TEST_PRESETS.find((item) => item.id === id) ?? INTEGRAL_TEST_PRESETS[0];
-}
 
 export function evaluateTerm(preset: IntegralTestPresetId, n: number, p: number): number {
   if (preset === 'p-series') {
@@ -133,8 +100,7 @@ export function computeIntegralTestSummary(
   const improperIntegralBound =
     preset === 'p-series' && clampedP > 1 + 1e-7 ? 1 / (clampedP - 1) : null;
 
-  const upperBoundS_N =
-    improperIntegralBound !== null ? a1 + improperIntegralBound : null;
+  const upperBoundS_N = improperIntegralBound !== null ? a1 + improperIntegralBound : null;
 
   const converges = preset === 'p-series' && clampedP > 1 + 1e-7;
   const termLimit = preset === 'p-series' ? 0 : 0.5;

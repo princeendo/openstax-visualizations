@@ -1,5 +1,3 @@
-import type { ViewportBounds } from '../shared/plot';
-
 export type RatioRootPresetId =
   | 'factorial-win'
   | 'exponential-blow'
@@ -29,15 +27,6 @@ export interface RatioRootPoint {
   compRoot?: number;
 }
 
-export const RATIO_ROOT_VIEWPORT: ViewportBounds = {
-  xMin: -0.6,
-  xMax: 19,
-  yMin: -0.14,
-  yMax: 2.2,
-};
-
-export const MAX_RATIO_N = 17;
-
 export const RATIO_ROOT_PRESETS: RatioRootPresetMeta[] = [
   {
     id: 'factorial-win',
@@ -48,7 +37,8 @@ export const RATIO_ROOT_PRESETS: RatioRootPresetMeta[] = [
     limitL: 0,
     limitTex: String.raw`L = 0 < 1`,
     verdict: 'converges',
-    description: 'Factorial growth crushes 3ⁿ: both ratio and root drop below L = 1 and head to 0.',
+    description:
+      'The ratio is 3/(n+1). It reaches 1, then falls toward 0. Eventually every step shrinks faster than any fixed positive q.',
   },
   {
     id: 'exponential-blow',
@@ -59,7 +49,8 @@ export const RATIO_ROOT_PRESETS: RatioRootPresetMeta[] = [
     limitL: 1.35,
     limitTex: String.raw`L = 1.35 > 1`,
     verdict: 'diverges',
-    description: 'Initially 1/n² pulls terms down, but exponential base 1.35 > 1 dominates past L = 1.',
+    description:
+      'Early terms shrink, but the ratio eventually exceeds 1. The terms grow and cannot approach zero.',
   },
   {
     id: 'root-power',
@@ -70,7 +61,8 @@ export const RATIO_ROOT_PRESETS: RatioRootPresetMeta[] = [
     limitL: 2 / 3,
     limitTex: String.raw`L = \frac{2}{3} < 1`,
     verdict: 'converges',
-    description: 'The n-th root peels off the outer exponent n immediately, exposing the limit 2/3 < 1.',
+    description:
+      'The n-th root peels off the outer exponent n immediately, exposing the limit 2/3 < 1.',
   },
   {
     id: 'inconclusive-p',
@@ -81,7 +73,8 @@ export const RATIO_ROOT_PRESETS: RatioRootPresetMeta[] = [
     limitL: 1,
     limitTex: String.raw`L = 1\text{ (inconclusive)}`,
     verdict: 'inconclusive',
-    description: 'Convergent 1/n² and divergent 1/n both approach L = 1, so Ratio & Root cannot decide.',
+    description:
+      'The factors approach 1 from below for both series. Every fixed q below 1 eventually fails. The integral test separates them. The sum of 1/n² converges and the sum of 1/n diverges.',
   },
 ];
 
@@ -119,7 +112,9 @@ export function evaluateRatioAt(preset: RatioRootPresetId, n: number): number {
     case 'exponential-blow':
       return 1.35 * Math.pow(safeN / (safeN + 1), 2);
     case 'root-power':
-      return evaluateRatioRootTerm('root-power', safeN + 1) / evaluateRatioRootTerm('root-power', safeN);
+      return (
+        evaluateRatioRootTerm('root-power', safeN + 1) / evaluateRatioRootTerm('root-power', safeN)
+      );
     case 'inconclusive-p':
       return Math.pow(safeN / (safeN + 1), 2);
   }
@@ -139,10 +134,7 @@ export function evaluateRootAt(preset: RatioRootPresetId, n: number): number {
   }
 }
 
-export function computeRatioRootSequence(
-  preset: RatioRootPresetId,
-  maxN = 18,
-): RatioRootPoint[] {
+export function computeRatioRootSequence(preset: RatioRootPresetId, maxN = 18): RatioRootPoint[] {
   const points: RatioRootPoint[] = [];
   for (let n = 1; n <= maxN; n += 1) {
     const point: RatioRootPoint = {
@@ -158,4 +150,21 @@ export function computeRatioRootSequence(
     points.push(point);
   }
   return points;
+}
+
+// Compare six adjacent terms with a geometric sequence. The ratio test
+// starts at a_n, while the root test compares a_k directly with q^k.
+export function geometricWindow(
+  id: RatioRootPresetId,
+  n: number,
+  q: number,
+  root: boolean,
+  harmonic: boolean,
+) {
+  const term = (k: number) => (harmonic ? 1 / k : evaluateRatioRootTerm(id, k));
+  return Array.from({ length: 6 }, (_, i) => ({
+    k: n + i,
+    actual: term(n + i),
+    guide: root ? q ** (n + i) : term(n) * q ** i,
+  }));
 }

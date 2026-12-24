@@ -1,7 +1,6 @@
-import { clamp, type ViewportBounds } from '../shared/plot';
+import { clamp } from '../shared/plot';
 
 export type ComparisonPresetId = 'direct-converge' | 'direct-diverge' | 'lct-rescue';
-export type ComparisonFocusMode = 'terms-inset' | 'ratio-full';
 
 export const COMPARISON_MAX_N = 20;
 
@@ -130,34 +129,5 @@ export function computeComparisonSummary(
     partialSumA,
     partialSumB,
     meta,
-  };
-}
-
-export function computeComparisonViewport(
-  summary: ComparisonSummary,
-  focusMode: ComparisonFocusMode,
-  tailZoom: boolean,
-): ViewportBounds {
-  if (focusMode === 'ratio-full') {
-    return {
-      xMin: 0,
-      xMax: COMPARISON_MAX_N + 1,
-      yMin: -0.1,
-      yMax: 2.25,
-    };
-  }
-
-  const startIdx = tailZoom ? 2 : 0; // index 2 corresponds to n = 3
-  let maxY = 0.05;
-  for (let i = startIdx; i < summary.rows.length; i += 1) {
-    maxY = Math.max(maxY, summary.rows[i].a, summary.rows[i].b);
-  }
-
-  const xMin = tailZoom ? 2.4 : 0;
-  return {
-    xMin,
-    xMax: COMPARISON_MAX_N + 0.9,
-    yMin: -maxY * 0.1,
-    yMax: maxY * 1.15,
   };
 }

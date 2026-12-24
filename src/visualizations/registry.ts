@@ -408,44 +408,44 @@ export const VISUALIZATION_REGISTRY: Record<string, VisualizationMeta> = {
   },
   'sequences-convergence': {
     id: 'sequences-convergence',
-    title: 'Sequences & The ε-Tail Corridor',
+    title: 'When does a sequence stay close?',
     subtitle:
-      'Tighten the horizontal ε-band around limit L and find threshold N beyond which every discrete term (n, aₙ) lives inside the band.',
+      'Choose a cutoff N. Test whether every later term stays strictly inside the band around L.',
     component: lazy(() => import('./sequences-convergence')),
   },
   'infinite-series-partials': {
     id: 'infinite-series-partials',
     title: 'Infinite Series: Terms aₙ vs. Partial Sums S_N',
     subtitle:
-      'Compare term size aₙ against running partial sums S_N—tile a unit square for geometric series, watch telescoping cancel, and see harmonic diverge.',
+      'Stack terms, then lift each stack onto the previous sum. How high does each new group take you?',
     component: lazy(() => import('./infinite-series-partials')),
   },
   'divergence-integral-tests': {
     id: 'divergence-integral-tests',
     title: 'Divergence & Integral Tests: Staircase Sandwich',
     subtitle:
-      'Slide rectangles left vs. right against ∫₁ᴺ x⁻ᵖ dx to trap the p-series sum between exact integrals—and spot non-zero tails.',
+      'Check the term limit. If it leaves the question open, turn the same terms into rectangles and compare them with an integral.',
     component: lazy(() => import('./divergence-integral-tests')),
   },
   'comparison-tests': {
     id: 'comparison-tests',
     title: 'Direct & Limit Comparison Tests',
     subtitle:
-      'Trap target terms aₙ beneath a convergent benchmark bₙ—or use Limit Comparison when Direct Comparison points the wrong way.',
+      'Choose which sum should set the bound. Then measure each term in units of its partner.',
     component: lazy(() => import('./comparison-tests')),
   },
   'alternating-series': {
     id: 'alternating-series',
-    title: 'Alternating Series & Ping-Pong Error Bounds',
+    title: 'Alternating series and error bounds',
     subtitle:
-      'Watch partial sums hop left and right by shrinking steps bₙ, trapping the true infinite sum inside [S₂ₖ, S₂ₖ₋₁].',
+      'How many terms guarantee the accuracy you want? Compare the next step with your tolerance.',
     component: lazy(() => import('./alternating-series')),
   },
   'ratio-root-tests': {
     id: 'ratio-root-tests',
-    title: 'Ratio & Root Tests: The L = 1 Threshold',
+    title: 'Ratio and root tests',
     subtitle:
-      'Plot |a_{n+1}/aₙ| and |aₙ|^(1/n) across n against the horizontal L = 1 line to see why factorials beat exponentials while p-series hit L = 1.',
+      'Test whether a single geometric decay factor can bound the rest of the series.',
     component: lazy(() => import('./ratio-root-tests')),
   },
   'power-series-convergence': {

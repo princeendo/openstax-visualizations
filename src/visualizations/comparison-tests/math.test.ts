@@ -2,7 +2,6 @@ import { describe, expect, test } from 'bun:test';
 import {
   COMPARISON_MAX_N,
   computeComparisonSummary,
-  computeComparisonViewport,
   evaluateComparisonPair,
 } from './math';
 
@@ -45,17 +44,5 @@ describe('comparison-tests math', () => {
     }
     expect(summary.rows[0].ratio).toBeCloseTo(2, 10);
     expect(summary.rows[19].ratio).toBeCloseTo(20 / 19.5, 10);
-  });
-
-  test('tail zoom reduces yMax to magnify n >= 3 differences', () => {
-    const summary = computeComparisonSummary('lct-rescue', 10);
-    const fullVp = computeComparisonViewport(summary, 'terms-inset', false);
-    const tailVp = computeComparisonViewport(summary, 'terms-inset', true);
-    expect(fullVp.yMax).toBeGreaterThan(2);
-    expect(tailVp.yMax).toBeLessThan(0.2);
-    expect(tailVp.xMin).toBeGreaterThan(2);
-
-    const ratioVp = computeComparisonViewport(summary, 'ratio-full', false);
-    expect(ratioVp.yMax).toBeCloseTo(2.25, 6);
   });
 });

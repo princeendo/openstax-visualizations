@@ -60,3 +60,14 @@ describe('divergence-integral-tests math', () => {
     expect(exact).toBeCloseTo(approx, 5);
   });
 });
+
+test('both placements keep the same terms and bracket every displayed partial sum', () => {
+  for (let i = 5; i <= 25; i++)
+    for (let n = 3; n <= 10; n++) {
+      const below = computeIntegralTestSummary('p-series', n, i / 10, 'right');
+      const above = computeIntegralTestSummary('p-series', n, i / 10, 'left');
+      expect(above.bars.slice(1).map((b) => b.height)).toEqual(below.bars.map((b) => b.height));
+      expect(above.integralValue).toBeLessThan(below.partialSum);
+      expect(above.partialSum).toBeLessThan(1 + below.integralValue);
+    }
+});

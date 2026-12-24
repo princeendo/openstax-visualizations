@@ -430,32 +430,32 @@ export const CALCULUS_VOLUMES: VolumeSpec[] = [
         s('5.1', 'Sequences', '5-1-sequences', {
           status: 'interactive',
           visualizationIds: ['sequences-convergence'],
-          intuitionPrompt: 'Tighten the ε-band around L and push N past every stray term.',
+          intuitionPrompt: 'Does the first term inside the band tell you where the whole tail stays inside?',
         }),
         s('5.2', 'Infinite Series', '5-2-infinite-series', {
           status: 'interactive',
           visualizationIds: ['infinite-series-partials'],
-          intuitionPrompt: 'Compare shrinking terms aₙ against running partial sums S_N for geometric, telescoping, and harmonic series.',
+          intuitionPrompt: 'Stack consecutive groups of harmonic terms. Can smaller terms still add up without bound?',
         }),
         s('5.3', 'The Divergence and Integral Tests', '5-3-the-divergence-and-integral-tests', {
           status: 'interactive',
           visualizationIds: ['divergence-integral-tests'],
-          intuitionPrompt: 'Sandwich p-series rectangles beneath and above ∫₁ᴺ x⁻ᵖ dx.',
+          intuitionPrompt: 'Which series can you rule out from its terms alone? Turn the others into rectangles.',
         }),
         s('5.4', 'Comparison Tests', '5-4-comparison-tests', {
           status: 'interactive',
           visualizationIds: ['comparison-tests'],
-          intuitionPrompt: 'Trap aₙ against benchmark bₙ—or use Limit Comparison when Direct Comparison points the wrong way.',
+          intuitionPrompt: 'Which sum needs to be larger for direct comparison to work?',
         }),
         s('5.5', 'Alternating Series', '5-5-alternating-series', {
           status: 'interactive',
           visualizationIds: ['alternating-series'],
-          intuitionPrompt: 'Watch ping-pong partial sums trap the infinite limit inside [S₂ₖ, S₂ₖ₋₁].',
+          intuitionPrompt: 'Choose the fewest terms that guarantee your tolerance using the next omitted term.',
         }),
         s('5.6', 'Ratio and Root Tests', '5-6-ratio-and-root-tests', {
           status: 'interactive',
           visualizationIds: ['ratio-root-tests'],
-          intuitionPrompt: 'Compare consecutive term ratios and nth roots against the L = 1 threshold.',
+          intuitionPrompt: 'Can a geometric series bound the whole tail? Try both ratios and roots.',
         }),
       ]),
       ch(6, 'Power Series', [

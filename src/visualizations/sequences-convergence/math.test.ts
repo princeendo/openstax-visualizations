@@ -1,9 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  evaluateSequenceTerm,
-  findSmallestValidN,
-  validateThresholdN,
-} from './math';
+import { evaluateSequenceTerm, findSmallestValidN, validateThresholdN } from './math';
 
 describe('sequences-convergence math', () => {
   test('harmonic sequence halves error and doubles required N when epsilon halves', () => {
@@ -46,4 +42,14 @@ describe('sequences-convergence math', () => {
     expect(check.isValid).toBe(false);
     expect(check.escapingTailCount).toBe(2); // n = 29 and n = 30 both escape
   });
+});
+
+test('the first dip is followed by escapes until n = 7', () => {
+  const trial = validateThresholdN('damped-osc', 0.4, 2);
+  expect(trial.terms.find((t) => t.inBand)?.n).toBe(2);
+  expect(trial.terms.filter((t) => t.status === 'tail-outside').map((t) => t.n)).toEqual([
+    3, 4, 6, 7,
+  ]);
+  expect(trial.smallestValidN).toBe(7);
+  expect(validateThresholdN('damped-osc', 0.4, 7).isValid).toBe(true);
 });

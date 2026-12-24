@@ -63,3 +63,18 @@ describe('alternating-series math', () => {
     expect(getAlternatingPreset('leibniz').trueSum).toBeCloseTo(Math.PI / 4, 12);
   });
 });
+
+test('the first guaranteed row can come after the first accurate sum', () => {
+  const rows = computeAlternatingSteps('alt-harmonic', 20);
+  expect(rows[7].absError).toBeLessThan(0.1);
+  expect(rows[7].nextBk).toBeGreaterThan(0.1);
+  expect(rows[8].nextBk).toBe(0.1);
+  for (const preset of ALTERNATING_PRESETS) {
+    const steps = computeAlternatingSteps(preset.id, 20);
+    for (const tolerance of [0.2, 0.1, 0.05]) {
+      const fit = steps.find((row) => row.nextBk <= tolerance)!;
+      expect(fit.absError).toBeLessThan(tolerance);
+      expect(fit.intervalMax - fit.intervalMin).toBeCloseTo(fit.nextBk, 12);
+    }
+  }
+});

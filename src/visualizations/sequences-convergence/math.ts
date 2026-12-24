@@ -1,5 +1,3 @@
-import type { ViewportBounds } from '../shared/plot';
-
 export type SequencePresetId = 'harmonic' | 'alt-decay' | 'damped-osc' | 'div-osc';
 
 export interface SequencePresetMeta {
@@ -8,54 +6,42 @@ export interface SequencePresetMeta {
   formulaTex: string;
   limitL: number;
   converges: boolean;
-  description: string;
 }
 
 export const N_MAX_TERMS = 30;
 export const EPSILON_MIN = 0.08;
 export const EPSILON_MAX = 1.5;
-export const THRESHOLD_MIN = 1;
+export const THRESHOLD_MIN = 0;
 export const THRESHOLD_MAX = 28;
-
-export const SEQUENCE_VIEWPORT: ViewportBounds = {
-  xMin: 0,
-  xMax: 31,
-  yMin: -1.2,
-  yMax: 4.2,
-};
 
 export const SEQUENCE_PRESETS: SequencePresetMeta[] = [
   {
     id: 'harmonic',
-    label: '2 + 1.8/n',
+    label: 'One side',
     formulaTex: String.raw`a_n = 2 + \frac{1.8}{n}`,
     limitL: 2.0,
     converges: true,
-    description: 'Monotonic 1/n decay: shrinking ε by half forces threshold N to double.',
   },
   {
     id: 'alt-decay',
-    label: '1.5 + 2.2(−1)ⁿ/n',
+    label: 'Alternating',
     formulaTex: String.raw`a_n = 1.5 + \frac{2.2(-1)^n}{n}`,
     limitL: 1.5,
     converges: true,
-    description: 'Alternates above and below L = 1.5 while steadily closing in.',
   },
   {
     id: 'damped-osc',
-    label: '1 + 2.2(0.82)ⁿcos(0.9n)',
+    label: 'Damped',
     formulaTex: String.raw`a_n = 1 + 2.2(0.82)^n\cos(0.9n)`,
     limitL: 1.0,
     converges: true,
-    description: 'Exponential damping pulls oscillating terms into the corridor rapidly—watch out for early dips that pop back out!',
   },
   {
     id: 'div-osc',
-    label: '1.5 + 1.4(−1)ⁿ (Divergent)',
+    label: 'Fixed bounce',
     formulaTex: String.raw`a_n = 1.5 + 1.4(-1)^n`,
     limitL: 1.5,
     converges: false,
-    description: 'Bounces forever between 0.1 and 2.9—for ε ≤ 1.4, no threshold N can trap the tail.',
   },
 ];
 
@@ -107,9 +93,7 @@ export function findSmallestValidN(preset: SequencePresetId, epsilon: number): n
     case 'damped-osc': {
       // For n > envBound, 2.2 * 0.82^n < epsilon guarantees |a_n - 1| < epsilon
       const envBound =
-        epsilon >= 2.2
-          ? 1
-          : Math.max(1, Math.ceil(Math.log(epsilon / 2.2) / Math.log(0.82)) + 2);
+        epsilon >= 2.2 ? 1 : Math.max(1, Math.ceil(Math.log(epsilon / 2.2) / Math.log(0.82)) + 2);
       const scanMax = Math.max(N_MAX_TERMS, envBound);
       for (let n = scanMax; n >= 1; n -= 1) {
         if (Math.abs(evaluateSequenceTerm('damped-osc', n) - 1.0) >= epsilon - 1e-12) {
