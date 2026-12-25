@@ -265,9 +265,9 @@ Each chapter has its own color grammar and directions. Required changes per roun
 | `multivariable-limits-paths` | 0+0, 0+0, 0+0 | complete |
 | `partial-derivatives-slices` | 0+0, 0+0, 0+0 | complete |
 | `tangent-plane-approx` | 0+0, 0+0, 0+0 | complete |
-| `multivariable-chain-rule` | 0+0, 0+0, 0+0 | complete |
+| `multivariable-chain-rule` | 0+0, 0+0, 0+0, 0+0, 0+0 | complete |
 | `directional-derivative-gradient` | 0+0, 0+0, 0+0, 0+0, 0+0 | complete |
 | `multivariable-extrema-saddle` | 0+0, 0+0, 0+0 | complete |
 | `lagrange-multipliers` | 0+0, 0+0, 0+0 | complete |
 
-An additional mobile check caught a clipped slope in §4.6 after round three. Both reviewers repeated their checks after the layout fix.
+Two extra rounds checked restored playback in §4.5. An additional mobile check caught a clipped slope in §4.6 after round three. Both reviewers repeated their checks after the layout fix.

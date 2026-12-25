@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { MathTex } from '../../components/MathTex';
 import { createPlotTransform, clamp } from '../shared/plot';
 import { ScreenArrow } from '../shared/ScreenArrow';
@@ -28,7 +28,31 @@ const X = map.toScreenX,
   Y = map.toScreenY;
 export function MultivariableChainRuleViz() {
   const [m, choose] = useState(CHAIN_RULE_PRESETS[1]);
-  const [t, set] = useState(m.defaultT);
+  const [t, setT] = useState(m.defaultT);
+  const [isPlaying, setIsPlaying] = useState(false);
+  function seek(time: number) {
+    setIsPlaying(false);
+    setT(time);
+  }
+  useEffect(() => {
+    if (!isPlaying) return;
+    let rafId = 0;
+    let lastTime = performance.now();
+
+    const step = (now: number) => {
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+      setT((prev) => {
+        const next = prev + dt * 0.85;
+        return next > T_MAX ? next - T_MAX : next;
+      });
+      rafId = requestAnimationFrame(step);
+    };
+
+    rafId = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(rafId);
+  }, [isPlaying]);
+
   const e = evaluateChainRule(m.id, t);
   const contours = useMemo(
     () => buildMarchingSquaresContours(m.fn, m.contourLevels, bounds, map, 80),
@@ -49,14 +73,14 @@ export function MultivariableChainRuleViz() {
           current={m}
           choose={(p) => {
             choose(p);
-            set(p.defaultT);
+            seek(p.defaultT);
           }}
         />
         <LinkedPlot
           height={461}
           label="Drag the path or the height graph. Add the two signed rates below."
           drag={(u, v, _, sy) =>
-            set(
+            seek(
               sy < 210
                 ? findNearestTOnPath(m.id, map.toWorldX(u), map.toWorldY(v))
                 : clamp((u - 24) / 272, 0, 1) * T_MAX,
@@ -138,7 +162,15 @@ export function MultivariableChainRuleViz() {
             Total slope dz/dt ≈ {num(e.dzdt)}
           </text>
         </LinkedPlot>
-        <Slider label="Time t" min={0} max={T_MAX} value={t} change={set} />
+        <div className="preset-pills">
+          <button className="btn btn-sm" onClick={() => setIsPlaying((p) => !p)}>
+            {isPlaying ? 'Pause' : 'Play'}
+          </button>
+          <button className="btn btn-sm" onClick={() => seek(0)}>
+            Rewind
+          </button>
+        </div>
+        <Slider label="Time t" min={0} max={T_MAX} value={t} change={seek} />
       </div>
       <aside className="surface-card viz-guide-panel">
         <h2 className="panel-heading">Can both coordinates change on level ground?</h2>
