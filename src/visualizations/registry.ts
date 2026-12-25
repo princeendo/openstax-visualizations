@@ -599,56 +599,56 @@ export const VISUALIZATION_REGISTRY: Record<string, VisualizationMeta> = {
     id: 'multivariable-surfaces-contours',
     title: 'Surfaces z = f(x, y) & Topographic Level Curves',
     subtitle:
-      'Sweep a horizontal plane z = c through a 3D terrain and watch its intersection slice light up live on the 2D contour map.',
+      'Cut the saddle at zero, then pin a second height and compare the two traces on the map.',
     component: lazy(() => import('./multivariable-surfaces-contours')),
   },
   'multivariable-limits-paths': {
     id: 'multivariable-limits-paths',
     title: '2D Limits: Why Path-Dependence Breaks a Limit',
     subtitle:
-      "Approach the origin along rays y = mx or parabolas y = kx² to discover why matching along every straight line still isn't enough.",
+      'Test a curved approach to the origin. Then shrink a disk to bound every path at once.',
     component: lazy(() => import('./multivariable-limits-paths')),
   },
   'partial-derivatives-slices': {
     id: 'partial-derivatives-slices',
     title: 'Partial Derivatives as Freeze-Frame Slope Slices',
     subtitle:
-      'Freeze y = y₀ to slice a 3D surface lengthwise and measure f_x, or freeze x = x₀ to slice sideways for f_y.',
+      'Turn the cutting plane and follow the held coordinate from the surface to the side graph.',
     component: lazy(() => import('./partial-derivatives-slices')),
   },
   'tangent-plane-approx': {
     id: 'tangent-plane-approx',
     title: 'Tangent Planes & Linear Approximation dz vs. Δz',
     subtitle:
-      'Compare exact surface jump Δz against tangent-plane prediction dz = f_x Δx + f_y Δy, then zoom in until curvature melts away.',
+      'Compare the rise predicted by the tangent plane with the actual rise along two directions.',
     component: lazy(() => import('./tangent-plane-approx')),
   },
   'multivariable-chain-rule': {
     id: 'multivariable-chain-rule',
     title: 'Multivariable Chain Rule Along a Moving Path',
     subtitle:
-      'Scrub parameter t along a path (x(t), y(t)) crossing level contours and split dz/dt into x-channel and y-channel contributions.',
+      'Follow a point along a path and add the two signed contributions to the slope of its height graph.',
     component: lazy(() => import('./multivariable-chain-rule')),
   },
   'directional-derivative-gradient': {
     id: 'directional-derivative-gradient',
     title: 'Directional Derivatives & Steepest Ascent (Gradient)',
     subtitle:
-      'Spin your compass heading u on the 2D contour map to slice the 3D terrain and feel why ∇f points straight up the steepest grade.',
+      'Compare two slopes at one point, then check your choice against the gradient.',
     component: lazy(() => import('./directional-derivative-gradient')),
   },
   'multivariable-extrema-saddle': {
     id: 'multivariable-extrema-saddle',
     title: 'Local Extrema, Saddle Points & Second Derivative Test D',
     subtitle:
-      'Inspect curvature along two axes and watch how D = f_xx f_yy − f_xy² classifies bowls, domes, and saddle passes.',
+      'Compare a monkey saddle and a quartic bowl. Probe nearby heights to see what a zero determinant leaves open.',
     component: lazy(() => import('./multivariable-extrema-saddle')),
   },
   'lagrange-multipliers': {
     id: 'lagrange-multipliers',
     title: 'Lagrange Multipliers: Tangent Contours & Collinear Gradients',
     subtitle:
-      'Slide point P directly along a constraint curve g(x,y) = k until level contours kiss the path tangentially and ∇f = λ∇g.',
+      'Drag along the constraint and follow the same point on a graph of the objective.',
     component: lazy(() => import('./lagrange-multipliers')),
   },
   'double-integral-rect': {

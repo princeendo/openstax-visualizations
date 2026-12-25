@@ -263,16 +263,12 @@ export function projectWorldToConstraintParam(
   }
 }
 
-export function sampleConstraintCurve(
-  presetId: LagrangePresetId,
-  steps = 120,
-): Point2[] {
+export function sampleConstraintCurve(presetId: LagrangePresetId, steps = 120): Point2[] {
   const meta = getLagrangePreset(presetId);
   const pts: Point2[] = [];
   const safeSteps = Math.max(8, Math.floor(steps));
   for (let i = 0; i <= safeSteps; i += 1) {
-    const param =
-      meta.paramMin + ((meta.paramMax - meta.paramMin) * i) / safeSteps;
+    const param = meta.paramMin + ((meta.paramMax - meta.paramMin) * i) / safeSteps;
     pts.push(pointOnConstraint(presetId, param));
   }
   return pts;
@@ -310,8 +306,7 @@ export function evaluateLagrangeAtParam(
   const lambdaProj = normG2 > 1e-12 ? (gradF.x * gradG.x + gradF.y * gradG.y) / normG2 : 0;
 
   const normF = Math.hypot(gradF.x, gradF.y);
-  const collinearity =
-    normF > 1e-12 ? clamp(Math.abs(normalComp) / normF, 0, 1) : 1;
+  const collinearity = normF > 1e-12 ? clamp(Math.abs(normalComp) / normF, 0, 1) : 1;
 
   const isExtremum = Math.abs(tangentComp) < TANGENCY_THRESHOLD;
 
@@ -410,11 +405,7 @@ export function computeContourSegments(
         continue;
       }
 
-      const code =
-        (v0 > 0 ? 1 : 0) |
-        (v1 > 0 ? 2 : 0) |
-        (v2 > 0 ? 4 : 0) |
-        (v3 > 0 ? 8 : 0);
+      const code = (v0 > 0 ? 1 : 0) | (v1 > 0 ? 2 : 0) | (v2 > 0 ? 4 : 0) | (v3 > 0 ? 8 : 0);
 
       if (code === 0 || code === 15) continue;
 
@@ -508,4 +499,12 @@ export function buildContourSvgPath(
     parts.push(`M ${ax.toFixed(2)} ${ay.toFixed(2)} L ${bx.toFixed(2)} ${by.toFixed(2)}`);
   }
   return parts.join(' ');
+}
+
+// The lower graph uses the constraint parameter, not arc length.
+export function traceSlope(id: LagrangePresetId, t: number) {
+  const p = pointOnConstraint(id, t);
+  const g = evalGradF(id, p.x, p.y);
+  if (id === 'line-distance') return g.x - g.y;
+  return -2 * Math.sin(t) * g.x + (id === 'ellipse-product' ? Math.SQRT2 : 2) * Math.cos(t) * g.y;
 }

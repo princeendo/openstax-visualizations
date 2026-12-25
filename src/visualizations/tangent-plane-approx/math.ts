@@ -97,9 +97,7 @@ export const TANGENT_PLANE_PRESETS: TangentPlanePreset[] = [
 ];
 
 export function getTangentPlanePreset(id: TangentPlanePresetId): TangentPlanePreset {
-  return (
-    TANGENT_PLANE_PRESETS.find((preset) => preset.id === id) ?? TANGENT_PLANE_PRESETS[0]
-  );
+  return TANGENT_PLANE_PRESETS.find((preset) => preset.id === id) ?? TANGENT_PLANE_PRESETS[0];
 }
 
 export function clampTangentPlaneInputs(
@@ -169,11 +167,7 @@ export function evaluateTangentPlane(
  * centered at P(x0, y0, z0), so magnifying zoom keeps tangent slopes invariant
  * while shrinking surface curvature as 1 / zoom.
  */
-export function worldToZoomedLocal(
-  point: Vec3,
-  base: Vec3,
-  zoom: number,
-): Vec3 {
+export function worldToZoomedLocal(point: Vec3, base: Vec3, zoom: number): Vec3 {
   return {
     x: (point.x - base.x) * zoom,
     y: (point.y - base.y) * zoom,
@@ -225,4 +219,22 @@ export function buildLocalSurfaceAndPlaneQuads(
   ).map((q) => ({ ...q, kind: 'plane' }));
 
   return sortByDepth([...surfaceQuads, ...planeQuads]);
+}
+
+/** Compare equal-length displacements, one along +x, the other turned through angle degrees. */
+export function directionPair(
+  id: TangentPlanePresetId,
+  x: number,
+  y: number,
+  r: number,
+  angle: number,
+) {
+  return [0, angle].map((deg) => {
+    const radians = (deg * Math.PI) / 180;
+    const dx = r * Math.cos(radians);
+    const dy = r * Math.sin(radians);
+    const full = evaluateTangentPlane(id, x, y, dx, dy);
+    const half = evaluateTangentPlane(id, x, y, dx / 2, dy / 2);
+    return { full, half };
+  });
 }

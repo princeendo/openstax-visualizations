@@ -41,7 +41,7 @@ export const SURFACE_PRESETS: SurfacePresetMeta[] = [
     cMax: 3.6,
     defaultC: 1.2,
     zRange: [-0.4, 4.5],
-    contourLevels: [0.2, 0.55, 0.95, 1.4, 1.9, 2.45, 3.0, 3.6, 4.2],
+    contourLevels: [0.4, 0.8, 1.2, 1.6, 2, 2.4, 2.8, 3.2, 3.6],
     note: 'Equally spaced height slices produce circles that crowd closer together as the paraboloid gets steeper.',
   },
   {
@@ -55,7 +55,7 @@ export const SURFACE_PRESETS: SurfacePresetMeta[] = [
     defaultC: 0.0,
     zRange: [-3.2, 3.2],
     contourLevels: [-2.4, -1.8, -1.2, -0.6, 0.0, 0.6, 1.2, 1.8, 2.4],
-    note: 'At c = 0, the level curve crosses itself along y = ±x. Above 0, hyperbolas open along x; below 0, along y.',
+    note: 'At c = 0, the level curve crosses itself along y = ±x. Above 0, hyperbolas open along x. Below 0, they open along y.',
   },
   {
     id: 'twin-peaks',
@@ -68,7 +68,7 @@ export const SURFACE_PRESETS: SurfacePresetMeta[] = [
     defaultC: 1.35,
     zRange: [-0.3, 3.0],
     contourLevels: [0.2, 0.5, 0.8, 1.1, 1.4, 1.7, 2.0, 2.3, 2.55],
-    note: 'High slices isolate two separate peak loops; lower slices merge around both summits into a single figure-eight.',
+    note: 'Try height 1.7, then 0.8. Two separate loops merge into one outline around both summits.',
   },
   {
     id: 'egg-crate',
@@ -194,10 +194,7 @@ export function extractContourSegments(
       }
 
       const mask =
-        (v0 > level ? 1 : 0) |
-        (v1 > level ? 2 : 0) |
-        (v2 > level ? 4 : 0) |
-        (v3 > level ? 8 : 0);
+        (v0 > level ? 1 : 0) | (v1 > level ? 2 : 0) | (v2 > level ? 4 : 0) | (v3 > level ? 8 : 0);
 
       if (mask === 0 || mask === 15) continue;
 
@@ -373,4 +370,23 @@ export function sampleHorizontalPlaneQuads(
     }
   }
   return sortByDepth(quads);
+}
+
+// Interpolation through an exact grid crossing can connect the wrong branches.
+// Use the factored equations at these two singular levels.
+export function levelSegments(id: SurfacePresetId, c: number): ContourSegment[] {
+  if (c === 0 && id === 'saddle')
+    return [-1, 1].map((s) => ({ x1: -2.5, y1: -2.5 * s, x2: 2.5, y2: 2.5 * s }));
+  if (c === 0 && id === 'egg-crate')
+    return [
+      { x1: 0, y1: -2.5, x2: 0, y2: 2.5 },
+      ...[-1, 1].map((s) => ({ x1: -2.5, y1: (s * Math.PI) / 2, x2: 2.5, y2: (s * Math.PI) / 2 })),
+    ];
+  return extractContourSegments(
+    (x, y) => evaluateSurface(id, x, y),
+    c,
+    [-2.5, 2.5],
+    [-2.5, 2.5],
+    72,
+  );
 }

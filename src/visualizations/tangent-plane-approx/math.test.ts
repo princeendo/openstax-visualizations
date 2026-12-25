@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   TANGENT_PLANE_PRESETS,
   buildLocalSurfaceAndPlaneQuads,
+  directionPair,
   clampTangentPlaneInputs,
   evaluateTangentPlane,
   worldToZoomedLocal,
@@ -59,12 +60,8 @@ describe('tangent-plane-approx math', () => {
     const fx0 = preset.fx(x0, y0);
     const fy0 = preset.fy(x0, y0);
 
-    const devAt1 = Math.abs(
-      (preset.fn(x0 + 1 / 1, y0 + 1 / 1) - z0) * 1 - (fx0 * 1 + fy0 * 1),
-    );
-    const devAt4 = Math.abs(
-      (preset.fn(x0 + 1 / 4, y0 + 1 / 4) - z0) * 4 - (fx0 * 1 + fy0 * 1),
-    );
+    const devAt1 = Math.abs((preset.fn(x0 + 1 / 1, y0 + 1 / 1) - z0) * 1 - (fx0 * 1 + fy0 * 1));
+    const devAt4 = Math.abs((preset.fn(x0 + 1 / 4, y0 + 1 / 4) - z0) * 4 - (fx0 * 1 + fy0 * 1));
     expect(devAt4).toBeLessThan(devAt1 * 0.35);
   });
 
@@ -90,4 +87,19 @@ describe('tangent-plane-approx math', () => {
       expect(quads[i].depth).toBeGreaterThanOrEqual(quads[i - 1].depth);
     }
   });
+});
+
+test('equal saddle steps can have quadratic error or no error at all', () => {
+  for (const angle of [45, 135, 225, 315]) {
+    const [axis, diagonal] = directionPair('saddle-sheet', 0.7, -0.5, 0.8, angle);
+    expect(axis.full.stepLength).toBeCloseTo(diagonal.full.stepLength, 12);
+    expect(axis.full.error).toBeCloseTo(0.45 * 0.8 ** 2, 12);
+    expect(axis.full.error).toBeCloseTo(4 * axis.half.error, 12);
+    expect(diagonal.full.error).toBeCloseTo(0, 12);
+    expect(diagonal.half.error).toBeCloseTo(0, 12);
+  }
+});
+test('sine at the origin has leading cubic error in the x direction', () => {
+  const [axis] = directionPair('sine-wave', 0, 0, 0.1, 45);
+  expect(axis.full.error / axis.half.error).toBeCloseTo(8, 2);
 });

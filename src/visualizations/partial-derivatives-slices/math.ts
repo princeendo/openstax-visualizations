@@ -204,3 +204,17 @@ export function sampleVerticalSlicePlaneQuads(
 
   return sortByDepth(quads);
 }
+
+/** Vertical section through the held point during a quarter turn. */
+export function rotatedSection(id: PartialPresetId, x: number, y: number, fraction: number) {
+  const ux = Math.cos((fraction * Math.PI) / 2),
+    uy = Math.sin((fraction * Math.PI) / 2);
+  const start = Math.max((-2.2 - x) / ux, (-2.2 - y) / uy);
+  const end = Math.min((2.2 - x) / ux, (2.2 - y) / uy);
+  return Array.from({ length: 81 }, (_, i) => {
+    const d = start + ((end - start) * i) / 80;
+    const a = x + ux * d,
+      b = y + uy * d;
+    return { x: a, y: b, z: evaluatePartialSurface(id, a, b) };
+  });
+}

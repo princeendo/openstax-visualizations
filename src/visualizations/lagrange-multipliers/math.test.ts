@@ -6,6 +6,7 @@ import {
   computeContourSegments,
   evalConstraint,
   evalObjective,
+  traceSlope,
   evaluateLagrangeAtParam,
   pointOnConstraint,
   projectWorldToConstraintParam,
@@ -21,8 +22,7 @@ describe('lagrange-multipliers math', () => {
 
     for (const preset of LAGRANGE_PRESETS) {
       for (let i = 0; i <= 16; i += 1) {
-        const param =
-          preset.paramMin + ((preset.paramMax - preset.paramMin) * i) / 16;
+        const param = preset.paramMin + ((preset.paramMax - preset.paramMin) * i) / 16;
         const pt = pointOnConstraint(preset.id, param);
         const g = evalConstraint(preset.id, pt.x, pt.y);
         expect(g).toBeCloseTo(expectedK[preset.id], 8);
@@ -65,8 +65,7 @@ describe('lagrange-multipliers math', () => {
         const ev = evaluateLagrangeAtParam(preset.id, param);
         expect(ev.normalVec.x + ev.tangentVec.x).toBeCloseTo(ev.gradF.x, 8);
         expect(ev.normalVec.y + ev.tangentVec.y).toBeCloseTo(ev.gradF.y, 8);
-        const orthoDot =
-          ev.normalVec.x * ev.tangentVec.x + ev.normalVec.y * ev.tangentVec.y;
+        const orthoDot = ev.normalVec.x * ev.tangentVec.x + ev.normalVec.y * ev.tangentVec.y;
         expect(orthoDot).toBeCloseTo(0, 8);
       }
     }
@@ -101,4 +100,20 @@ describe('lagrange-multipliers math', () => {
       expect(Math.hypot(p.x, p.y)).toBeCloseTo(2, 1);
     }
   });
+});
+
+test('the trace turns at every candidate and follows increasing parameter on the line', () => {
+  for (const m of LAGRANGE_PRESETS) {
+    const height = (t: number) => evaluateLagrangeAtParam(m.id, t).fVal;
+    for (const p of m.extrema) {
+      expect(traceSlope(m.id, p.param)).toBeCloseTo(0, 10);
+      for (const h of [-0.01, 0.01])
+        expect(height(p.param + h) > height(p.param)).toBe(p.kind === 'min');
+    }
+    for (const t of [-1, 0.2, 1])
+      expect(traceSlope(m.id, t)).toBeCloseTo(
+        (height(t + 0.00001) - height(t - 0.00001)) / 0.00002,
+        7,
+      );
+  }
 });

@@ -121,3 +121,17 @@ describe('multivariable-extrema-saddle math', () => {
     expect(path.includes(' L ')).toBe(true);
   });
 });
+
+test('zero Hessians leave both the strict quartic minimum and the monkey saddle undecided', () => {
+  for (const id of ['quartic', 'monkey-saddle'] as const) {
+    const [p] = getCriticalPoints(id);
+    expect([p.fxx, p.fxy, p.fyy, p.D]).toEqual([0, 0, 0, 0]);
+    expect(p.classification).toBe('inconclusive');
+  }
+  for (const r of [0.001, 0.1, 1]) {
+    expect(evalSurface('monkey-saddle', -r, 0)).toBeLessThan(0);
+    expect(evalSurface('monkey-saddle', r, 0)).toBeGreaterThan(0);
+    for (let i = 0; i < 36; i++)
+      expect(evalSurface('quartic', r * Math.cos(i), r * Math.sin(i))).toBeGreaterThan(0);
+  }
+});

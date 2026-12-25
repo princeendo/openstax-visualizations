@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
   computeTangentSegment3D,
+  rotatedSection,
   evaluatePartialDerivatives,
   evaluatePartialSurface,
   getPartialPreset,
@@ -81,4 +82,15 @@ describe('partial-derivatives-slices math', () => {
       expect(q.points.every((p) => p.y === 0.5)).toBe(true);
     }
   });
+});
+
+test('the plane turns through the same point and stays inside the square', () => {
+  for (const f of [0, 0.25, 0.5, 0.75, 1])
+    for (const p of rotatedSection('saddle', 1, -0.7, f)) {
+      expect(Math.abs(p.x)).toBeLessThanOrEqual(2.20001);
+      expect(Math.abs(p.y)).toBeLessThanOrEqual(2.20001);
+      expect(
+        (p.x - 1) * Math.sin((f * Math.PI) / 2) - (p.y + 0.7) * Math.cos((f * Math.PI) / 2),
+      ).toBeCloseTo(0, 10);
+    }
 });

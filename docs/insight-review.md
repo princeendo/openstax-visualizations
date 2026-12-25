@@ -256,3 +256,18 @@ Each chapter has its own color grammar and directions. Required changes per roun
 | `vector-func-calculus` | 0+0, 0+0, 0+0 | complete |
 | `curvature-osculating` | 1+0, 0+0, 0+1, 0+0, 0+0 | complete |
 | `motion-tnb-frame` | 1+1, 0+0, 0+0 | complete |
+
+### [Calculus Volume 3, Chapter 4 — Differentiation of Functions of Several Variables](insight-review/v3-ch4.md)
+
+| Exhibit | Rounds | Result |
+| --- | --- | --- |
+| `multivariable-surfaces-contours` | 0+0, 0+0, 0+0 | complete |
+| `multivariable-limits-paths` | 0+0, 0+0, 0+0 | complete |
+| `partial-derivatives-slices` | 0+0, 0+0, 0+0 | complete |
+| `tangent-plane-approx` | 0+0, 0+0, 0+0 | complete |
+| `multivariable-chain-rule` | 0+0, 0+0, 0+0 | complete |
+| `directional-derivative-gradient` | 0+0, 0+0, 0+0, 0+0, 0+0 | complete |
+| `multivariable-extrema-saddle` | 0+0, 0+0, 0+0 | complete |
+| `lagrange-multipliers` | 0+0, 0+0, 0+0 | complete |
+
+An additional mobile check caught a clipped slope in §4.6 after round three. Both reviewers repeated their checks after the layout fix.

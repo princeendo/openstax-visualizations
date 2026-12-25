@@ -5,6 +5,7 @@ import {
   evaluateSurface,
   evaluateSurfaceGradient,
   extractContourSegments,
+  levelSegments,
   getSurfacePreset,
   sampleHorizontalPlaneQuads,
   SURFACE_PRESETS,
@@ -108,4 +109,15 @@ describe('multivariable-surfaces-contours math', () => {
     expect(planeQuads.length).toBe(36);
     expect(planeQuads[0].zMid).toBe(1.0);
   });
+});
+test('both complete saddle diagonals have height zero, while separated levels miss the origin', () => {
+  const lines = levelSegments('saddle', 0);
+  expect(lines).toHaveLength(2);
+  for (const { x1, y1, x2, y2 } of lines)
+    for (const t of [0, 0.25, 0.5, 0.75, 1]) {
+      expect(evaluateSurface('saddle', x1 + (x2 - x1) * t, y1 + (y2 - y1) * t)).toBeCloseTo(0, 12);
+    }
+  for (const h of [-1, 1])
+    for (const p of levelSegments('saddle', h))
+      expect(evaluateSurface('saddle', p.x1, p.y1)).toBeCloseTo(h, 2);
 });

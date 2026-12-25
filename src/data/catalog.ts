@@ -639,19 +639,19 @@ export const CALCULUS_VOLUMES: VolumeSpec[] = [
           status: 'interactive',
           visualizationIds: ['multivariable-surfaces-contours'],
           intuitionPrompt:
-            'Sweep a horizontal plane z = c through a 3D surface and watch the matching 2D contour glow.',
+            'What must be true about the heights of two contours that cross?',
         }),
         s('4.2', 'Limits and Continuity', '4-2-limits-and-continuity', {
           status: 'interactive',
           visualizationIds: ['multivariable-limits-paths'],
           intuitionPrompt:
-            'Approach (0, 0) along straight lines vs. parabolas to expose path-dependent multivariable limits.',
+            'Can every straight path agree and still miss the limit? What would cover every approach?',
         }),
         s('4.3', 'Partial Derivatives', '4-3-partial-derivatives', {
           status: 'interactive',
           visualizationIds: ['partial-derivatives-slices'],
           intuitionPrompt:
-            'Freeze y or x to slice a 3D terrain into single-variable cross-section curves with tangent slopes.',
+            'If you change which coordinate stays fixed, will the slope keep its sign?',
         }),
         s(
           '4.4',
@@ -661,14 +661,14 @@ export const CALCULUS_VOLUMES: VolumeSpec[] = [
             status: 'interactive',
             visualizationIds: ['tangent-plane-approx'],
             intuitionPrompt:
-              'Compare Δz against tangent-plane prediction dz and zoom in until smooth curvature flattens.',
+              'Will halving two equal steps in different directions reduce both errors by the same factor?',
           },
         ),
         s('4.5', 'The Chain Rule', '4-5-the-chain-rule', {
           status: 'interactive',
           visualizationIds: ['multivariable-chain-rule'],
           intuitionPrompt:
-            'Follow a parametric path across contours to see dz/dt split into x- and y-channel contributions.',
+            'How can both coordinates change while height stays constant?',
         }),
         s(
           '4.6',
@@ -678,20 +678,20 @@ export const CALCULUS_VOLUMES: VolumeSpec[] = [
             status: 'interactive',
             visualizationIds: ['directional-derivative-gradient'],
             intuitionPrompt:
-              'Spin your compass heading on a 2D map to slice the 3D terrain and see why ∇f points steepest uphill.',
+              'Can you beat your first uphill heading? Pin it and turn a second unit arrow.',
           },
         ),
         s('4.7', 'Maxima/Minima Problems', '4-7-maxima-minima-problems', {
           status: 'interactive',
           visualizationIds: ['multivariable-extrema-saddle'],
           intuitionPrompt:
-            'Twist cross-curvature f_xy and watch D = f_xx f_yy − f_xy² carry a bowl through a saddle pass.',
+            'When all second partials vanish, can the surface still have a strict minimum?',
         }),
         s('4.8', 'Lagrange Multipliers', '4-8-lagrange-multipliers', {
           status: 'interactive',
           visualizationIds: ['lagrange-multipliers'],
           intuitionPrompt:
-            'Slide along a constraint path until level contours kiss tangentially and ∇f aligns with λ∇g.',
+            'When gradients line up, how can you tell a maximum from a minimum?',
         }),
       ]),
       ch(5, 'Multiple Integration', [

@@ -1,13 +1,9 @@
 import type { PlotTransform } from '../shared/plot';
 import type { Vec3 } from '../shared/projection3d';
 
-export type ExtremaPresetId = 'quadratic' | 'two-point' | 'monkey-saddle';
+export type ExtremaPresetId = 'quadratic' | 'two-point' | 'monkey-saddle' | 'quartic';
 
-export type ClassificationId =
-  | 'local-min'
-  | 'local-max'
-  | 'saddle'
-  | 'inconclusive';
+export type ClassificationId = 'local-min' | 'local-max' | 'saddle' | 'inconclusive';
 
 export interface QuadraticParams {
   a: number;
@@ -93,8 +89,14 @@ export const EXTREMA_PRESETS: ReadonlyArray<ExtremaPresetMeta> = [
     summary: 'A saddle point and a local minimum coexist side-by-side.',
   },
   {
+    id: 'quartic',
+    label: 'Quartic bowl',
+    formulaTex: 'f(x,y)=x^4+y^4',
+    summary: 'Both fourth powers are nonnegative. Only the origin makes both zero.',
+  },
+  {
     id: 'monkey-saddle',
-    label: 'Monkey Saddle (D = 0)',
+    label: 'Monkey saddle',
     formulaTex: String.raw`f(x,y) = 0.25(x^3 - 3 x y^2)`,
     summary: 'All second partials vanish at (0, 0), so D = 0 is inconclusive.',
   },
@@ -115,6 +117,8 @@ export function evalSurface(
       return 0.5 * (quad.a * x * x + 2 * quad.b * x * y + quad.c * y * y);
     case 'two-point':
       return 0.28 * x * x * x - 0.85 * x + 0.5 * y * y - 0.5 * y;
+    case 'quartic':
+      return x ** 4 + y ** 4;
     case 'monkey-saddle':
       return 0.25 * (x * x * x - 3 * x * y * y);
   }
@@ -146,6 +150,12 @@ export function evalPartialsAndHessian(
       fxx = 1.68 * x;
       fyy = 1;
       fxy = 0;
+      break;
+    case 'quartic':
+      fx = 4 * x ** 3;
+      fy = 4 * y ** 3;
+      fxx = 12 * x * x;
+      fyy = 12 * y * y;
       break;
     case 'monkey-saddle':
       fx = 0.75 * (x * x - y * y);
@@ -220,9 +230,7 @@ export function computePrincipalDirections(
   const k2 = 0.5 * (trace - disc);
 
   const angle =
-    Math.abs(fxy) < 1e-10 && Math.abs(diff) < 1e-10
-      ? 0
-      : 0.5 * Math.atan2(2 * fxy, diff);
+    Math.abs(fxy) < 1e-10 && Math.abs(diff) < 1e-10 ? 0 : 0.5 * Math.atan2(2 * fxy, diff);
 
   const c = Math.cos(angle);
   const s = Math.sin(angle);
@@ -282,6 +290,8 @@ export function getCriticalPoints(
         buildCriticalPoint('min', 'Local Min P2', presetId, xCrit, 0.5, quad),
       ];
     }
+    case 'quartic':
+      return [buildCriticalPoint('quartic', 'Origin (0, 0)', presetId, 0, 0, quad)];
     case 'monkey-saddle':
       return [buildCriticalPoint('monkey', 'Monkey Saddle (0, 0)', presetId, 0, 0, quad)];
   }
@@ -323,12 +333,7 @@ export function samplePrincipalRib(
   return pts;
 }
 
-function interpEdge(
-  p1: Point2,
-  v1: number,
-  p2: Point2,
-  v2: number,
-): Point2 {
+function interpEdge(p1: Point2, v1: number, p2: Point2, v2: number): Point2 {
   const denom = v2 - v1;
   if (Math.abs(denom) < 1e-12) {
     return { x: 0.5 * (p1.x + p2.x), y: 0.5 * (p1.y + p2.y) };
@@ -399,11 +404,7 @@ export function computeContourSegments(
         continue;
       }
 
-      const code =
-        (v0 > 0 ? 1 : 0) |
-        (v1 > 0 ? 2 : 0) |
-        (v2 > 0 ? 4 : 0) |
-        (v3 > 0 ? 8 : 0);
+      const code = (v0 > 0 ? 1 : 0) | (v1 > 0 ? 2 : 0) | (v2 > 0 ? 4 : 0) | (v3 > 0 ? 8 : 0);
 
       if (code === 0 || code === 15) continue;
 

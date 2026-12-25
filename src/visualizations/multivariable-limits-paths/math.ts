@@ -190,15 +190,24 @@ export function sampleLimitPolarMesh(
   );
 }
 
-export function paramFromDiskCoords(
-  pathType: ApproachPathType,
-  wx: number,
-  wy: number,
-): number {
+export function paramFromDiskCoords(pathType: ApproachPathType, wx: number, wy: number): number {
   if (pathType === 'ray') {
     const safeX = Math.abs(wx) < 0.08 ? (wx >= 0 ? 0.08 : -0.08) : wx;
     return clamp(Math.round((wy / safeX) * 20) / 20, -3, 3);
   }
   const safeX2 = Math.max(0.06, wx * wx);
   return clamp(Math.round((wy / safeX2) * 20) / 20, -2.5, 2.5);
+}
+
+/** Invert r² = x² + k²x⁴ without cancellation, including k = 0. */
+export function onCircle(path: ApproachPathType, k: number, r: number) {
+  if (path === 'ray') return evaluateApproachPoint(path, k, r);
+  const x = r * Math.sqrt(2 / (1 + Math.sqrt(1 + 4 * k * k * r * r)));
+  return evaluateApproachPoint(path, k, x);
+}
+
+export function diskBound(radius: number, epsilon: number) {
+  const bound = 3 * radius;
+  // Slider steps are hundredths. Equality does not meet the strict test.
+  return { bound, inside: bound < epsilon - 1e-12 };
 }

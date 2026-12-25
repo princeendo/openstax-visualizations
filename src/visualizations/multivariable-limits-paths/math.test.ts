@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import {
   buildLiftedPath3D,
+  onCircle,
+  diskBound,
   computePathLimit,
   evaluateApproachPoint,
   evaluateLimitSurface,
@@ -77,4 +79,18 @@ describe('multivariable-limits-paths math', () => {
     expect(paramFromDiskCoords('ray', 1, 1.5)).toBeCloseTo(1.5, 4);
     expect(paramFromDiskCoords('parabola', 1, 1)).toBeCloseTo(1, 4);
   });
+});
+
+test('rays and parabolas meet the same disk boundary', () => {
+  for (const r of [0.01, 0.2, 1])
+    for (const k of [-2, 0, 1, 2])
+      for (const path of ['ray', 'parabola'] as const) {
+        const p = onCircle(path, k, r);
+        expect(Math.hypot(p.x, p.y)).toBeCloseTo(r, 10);
+        expect(Math.abs(evaluateLimitSurface('true-zero', p.x, p.y))).toBeLessThanOrEqual(3 * r);
+      }
+});
+test('strict certificate excludes equality, even with roundoff', () => {
+  expect(diskBound(0.29, 0.87).inside).toBe(false);
+  expect(diskBound(0.28, 0.87).inside).toBe(true);
 });
