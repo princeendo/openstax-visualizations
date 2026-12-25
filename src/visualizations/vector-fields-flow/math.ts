@@ -5,12 +5,7 @@ export interface Vec2 {
   y: number;
 }
 
-export type VectorFieldPresetId =
-  | 'source'
-  | 'vortex'
-  | 'saddle'
-  | 'swirl'
-  | 'shear';
+export type VectorFieldPresetId = 'source' | 'vortex' | 'saddle' | 'swirl' | 'shear';
 
 export interface VectorFieldPresetMeta {
   id: VectorFieldPresetId;
@@ -78,7 +73,8 @@ export const VECTOR_FIELD_PRESETS: VectorFieldPresetMeta[] = [
     shortLabel: 'Hyperbolic Saddle',
     formulaTex: String.raw`\vec{F}(x,y)=\langle x,\,-y\rangle`,
     hintLabel: 'Hyperbolic streamlines (xy = c)',
-    description: 'Compresses vertically along y while stretching horizontally along x (div = 0, curl = 0).',
+    description:
+      'Compresses vertically along y while stretching horizontally along x (div = 0, curl = 0).',
   },
   {
     id: 'swirl',
@@ -94,24 +90,19 @@ export const VECTOR_FIELD_PRESETS: VectorFieldPresetMeta[] = [
     shortLabel: 'Shear Wind',
     formulaTex: String.raw`\vec{F}(x,y)=\langle y,\,0.25\sin x\rangle`,
     hintLabel: 'Hamiltonian contours (½y² + ¼cos x = c)',
-    description: 'Horizontal shear driven by y coupled with sinusoidal vertical restoring/tipping force.',
+    description:
+      'Horizontal shear driven by y coupled with sinusoidal vertical restoring/tipping force.',
   },
 ];
 
 export function getVectorFieldPreset(id: VectorFieldPresetId): VectorFieldPresetMeta {
-  return (
-    VECTOR_FIELD_PRESETS.find((preset) => preset.id === id) ?? VECTOR_FIELD_PRESETS[0]
-  );
+  return VECTOR_FIELD_PRESETS.find((preset) => preset.id === id) ?? VECTOR_FIELD_PRESETS[0];
 }
 
 /**
  * Evaluates the 2D vector field F(x, y) = <P(x, y), Q(x, y)>.
  */
-export function evalVectorField(
-  presetId: VectorFieldPresetId,
-  x: number,
-  y: number,
-): Vec2 {
+export function evalVectorField(presetId: VectorFieldPresetId, x: number, y: number): Vec2 {
   switch (presetId) {
     case 'source':
       return { x, y };
@@ -287,10 +278,7 @@ export function getPresetSeedPoints(presetId: VectorFieldPresetId): Vec2[] {
   }
 }
 
-export function createSeedTracers(
-  presetId: VectorFieldPresetId,
-  startId = 1,
-): TracerParticle[] {
+export function createSeedTracers(presetId: VectorFieldPresetId, startId = 1): TracerParticle[] {
   return getPresetSeedPoints(presetId).map((pt, idx) => ({
     id: startId + idx,
     x: pt.x,
@@ -334,9 +322,7 @@ export function advanceTracers(
 
     const last = particle.trail[particle.trail.length - 1];
     const moved = !last || Math.hypot(next.x - last.x, next.y - last.y) > 0.035;
-    const nextTrail = moved
-      ? [...particle.trail, next].slice(-maxTrailLength)
-      : particle.trail;
+    const nextTrail = moved ? [...particle.trail, next].slice(-maxTrailLength) : particle.trail;
 
     return {
       ...particle,
@@ -348,12 +334,7 @@ export function advanceTracers(
   });
 }
 
-function interpolateZero(
-  p1: Vec2,
-  p2: Vec2,
-  v1: number,
-  v2: number,
-): Vec2 | null {
+function interpolateZero(p1: Vec2, p2: Vec2, v1: number, v2: number): Vec2 | null {
   const dv = v2 - v1;
   if (Math.abs(dv) < 1e-12) return null;
   const t = clamp(-v1 / dv, 0, 1);
@@ -408,19 +389,19 @@ export function extractContourSegments(
         const vTL = values[i][j + 1] - level;
 
         const crossings: Vec2[] = [];
-        if ((vBL < 0) !== (vBR < 0)) {
+        if (vBL < 0 !== vBR < 0) {
           const pt = interpolateZero(pBL, pBR, vBL, vBR);
           if (pt) crossings.push(pt);
         }
-        if ((vBR < 0) !== (vTR < 0)) {
+        if (vBR < 0 !== vTR < 0) {
           const pt = interpolateZero(pBR, pTR, vBR, vTR);
           if (pt) crossings.push(pt);
         }
-        if ((vTR < 0) !== (vTL < 0)) {
+        if (vTR < 0 !== vTL < 0) {
           const pt = interpolateZero(pTR, pTL, vTR, vTL);
           if (pt) crossings.push(pt);
         }
-        if ((vTL < 0) !== (vBL < 0)) {
+        if (vTL < 0 !== vBL < 0) {
           const pt = interpolateZero(pTL, pBL, vTL, vBL);
           if (pt) crossings.push(pt);
         }
@@ -490,4 +471,23 @@ export function buildPresetHintCurves(
     bounds,
   );
   return { polylines: [], segments };
+}
+
+// Eight substeps per clock mark. Stop on exit, never join a reset to its trail.
+export const MARK_INTERVAL = Math.PI / 8;
+export function timedTrail(id: VectorFieldPresetId, start: Vec2, ticks: number) {
+  const points = [start];
+  let distance = 0,
+    exited = false;
+  for (let k = 1; k <= ticks; k++) {
+    const p = points[k - 1];
+    const q = stepTracerRK4(id, p.x, p.y, MARK_INTERVAL / 8);
+    distance += Math.hypot(q.x - p.x, q.y - p.y);
+    points.push(q);
+    if (!isInsideFieldBounds(q.x, q.y, VECTOR_FIELD_BOUNDS, 0)) {
+      exited = true;
+      break;
+    }
+  }
+  return { points, exited, distance, marks: points.filter((_, i) => i % 8 === 0) };
 }

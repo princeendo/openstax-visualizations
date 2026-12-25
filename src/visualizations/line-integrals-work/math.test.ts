@@ -84,3 +84,18 @@ describe('line-integrals-work math', () => {
     expect(atZero.work).toBe(0);
   });
 });
+
+test('density integrates against unsigned length on reversal', () => {
+  const a = { x: 2, y: 0 },
+    m = { x: 0, y: 2 },
+    b = { x: -1, y: 0 };
+  const f = computeWorkIntegralSummary('vortex', a, m, b, 0.5);
+  const r = computeWorkIntegralSummary('vortex', a, m, b, 0.5, true);
+  expect(f.totalMass).toBeCloseTo(r.totalMass, 10);
+  expect(f.totalWork).toBeCloseTo(-r.totalWork, 10);
+  expect(f.particle.cumulativeMass + r.particle.cumulativeMass).toBeCloseTo(f.totalMass, 10);
+  const line = computeWorkIntegralSummary('constant', a, { x: 0.5, y: 0 }, b, 1);
+  expect(line.totalMass).toBeCloseTo(3.3, 10);
+  expect(line.particle.cumulativeMass).toBeCloseTo(line.totalMass, 10);
+  expect(computeWorkIntegralSummary('vortex', a, a, a, 0.5).totalMass).toBe(0);
+});

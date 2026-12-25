@@ -773,49 +773,49 @@ export const CALCULUS_VOLUMES: VolumeSpec[] = [
           status: 'interactive',
           visualizationIds: ['vector-fields-flow'],
           intuitionPrompt:
-            'Drop animated tracer particles anywhere in F(x, y) to reveal sources, vortices, saddles, and sinks.',
+            'How far do two particles travel in the same time? Compare the spacing of their trail marks.',
         }),
         s('6.2', 'Line Integrals', '6-2-line-integrals', {
           status: 'interactive',
           visualizationIds: ['line-integrals-work'],
           intuitionPrompt:
-            'Bend a path from A to B through a vector field and track positive tailwind vs. negative headwind work.',
+            'When you reverse a path, which changes sign, the work or the mass of the wire?',
         }),
         s('6.3', 'Conservative Vector Fields', '6-3-conservative-vector-fields', {
           status: 'interactive',
           visualizationIds: ['conservative-fields-potential'],
           intuitionPrompt:
-            'Pull two paths into wildly different detours to test path independence φ(B) − φ(A) vs. swirl loops.',
+            'Can a field have zero curl everywhere in its domain and still do work around a loop?',
         }),
         s('6.4', 'Green’s Theorem', '6-4-greens-theorem', {
           status: 'interactive',
           visualizationIds: ['greens-theorem-circulation'],
           intuitionPrompt:
-            'Subdivide a region into CCW micro-cells and watch shared interior walls cancel down to boundary ∂D.',
+            'When adjacent cells share an edge, what happens to their two trips along it?',
         }),
         s('6.5', 'Divergence and Curl', '6-5-divergence-and-curl', {
           status: 'interactive',
           visualizationIds: ['divergence-curl-probe'],
           intuitionPrompt:
-            'Drag an expanding ring and spinning paddlewheel across sources, sinks, vortices, and shear flows.',
+            'Can the paddlewheel spin while the surrounding ring keeps its area?',
         }),
         s('6.6', 'Surface Integrals', '6-6-surface-integrals', {
           status: 'interactive',
           visualizationIds: ['surface-integrals-flux'],
           intuitionPrompt:
-            'Tilt a 3D vector flow against surface normals n to see outward vs. inward patch alignment sum into flux.',
+            'How much wind crosses a surface when you change its angle or reverse the normal?',
         }),
         s('6.7', 'Stokes’ Theorem', '6-7-stokes-theorem', {
           status: 'interactive',
           visualizationIds: ['stokes-theorem-curl-loop'],
           intuitionPrompt:
-            'Inflate a flat disk into a tall dome above a fixed loop C while ∬ (curl F)·dS stays locked to ∮ F·dr.',
+            'Will a taller dome collect more curl flux if its rim stays fixed?',
         }),
         s('6.8', 'The Divergence Theorem', '6-8-the-divergence-theorem', {
           status: 'interactive',
           visualizationIds: ['divergence-theorem-flux'],
           intuitionPrompt:
-            'Expand a closed cube or sphere in a 3D field to watch outward shell flux equal interior divergence volume.',
+            'What happens to total flux when you split a cube and count the new faces?',
         }),
       ]),
       ch(7, 'Second-Order Differential Equations', [

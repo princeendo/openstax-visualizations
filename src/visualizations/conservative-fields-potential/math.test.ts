@@ -53,9 +53,7 @@ describe('conservative-fields-potential math', () => {
     const wide = analyzeCompetingPaths('nonconservative-vortex', a, m1, m2, b);
 
     expect(wide.potentialDiff).toBeNull();
-    expect(Math.abs(wide.loopCirculation)).toBeGreaterThan(
-      Math.abs(narrow.loopCirculation),
-    );
+    expect(Math.abs(wide.loopCirculation)).toBeGreaterThan(Math.abs(narrow.loopCirculation));
     // curl(F) = 1 - (-1) = 2 everywhere -> loopCirculation === 2 * signedLoopArea
     expect(wide.loopCirculation).toBeCloseTo(2 * wide.signedLoopArea, 7);
     expect(narrow.loopCirculation).toBeCloseTo(2 * narrow.signedLoopArea, 7);
@@ -72,4 +70,22 @@ describe('conservative-fields-potential math', () => {
       buildPotentialContours('nonconservative-vortex', undefined, CONSERVATIVE_BOUNDS),
     ).toEqual([]);
   });
+});
+
+import { angularField, puncturedLoop } from './math';
+test('zero local curl admits clockwise circulation around a puncture', () => {
+  expect(angularField(0, 0)).toBeNull();
+  expect(puncturedLoop(1).loopCirculation).toBeNull();
+  for (const h of [0, 0.5, 1.5, 2]) {
+    const loop = puncturedLoop(h);
+    expect(loop.loopCirculation).toBeCloseTo(h < 1 ? -2 * Math.PI : 0, 10);
+    for (const [k, path] of [loop.c1Points, loop.c2Points].entries()) {
+      const sum = path.slice(1).reduce((s, b, i) => {
+        const a = path[i],
+          f = angularField((a.x + b.x) / 2, (a.y + b.y) / 2)!;
+        return s + f.x * (b.x - a.x) + f.y * (b.y - a.y);
+      }, 0);
+      expect(sum).toBeCloseTo(k ? loop.workC2! : loop.workC1, 2);
+    }
+  }
 });

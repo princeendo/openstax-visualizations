@@ -100,11 +100,7 @@ export const FLUX_FIELDS: FluxFieldPreset[] = [
   },
 ];
 
-export function evaluateFluxField(
-  fieldId: FluxFieldId,
-  p: Vec3,
-  windAngleDeg: number,
-): Vec3 {
+export function evaluateFluxField(fieldId: FluxFieldId, p: Vec3, windAngleDeg: number): Vec3 {
   if (fieldId === 'angled-wind') {
     const rad = (windAngleDeg * Math.PI) / 180;
     return { x: Math.sin(rad), y: 0, z: Math.cos(rad) };
@@ -255,14 +251,10 @@ export function evaluateSurfaceFlux(
         { x: c.proj.x, y: c.proj.y },
         { x: d.proj.x, y: d.proj.y },
       ];
-      const svgPoints = screenPoints
-        .map((pt) => `${pt.x.toFixed(2)},${pt.y.toFixed(2)}`)
-        .join(' ');
+      const svgPoints = screenPoints.map((pt) => `${pt.x.toFixed(2)},${pt.y.toFixed(2)}`).join(' ');
 
       const showVectorPair =
-        surfaceId === 'tilted-plane'
-          ? i % 3 === 1 && j % 3 === 1
-          : i % 3 === 1 && j % 2 === 0;
+        surfaceId === 'tilted-plane' ? i % 3 === 1 && j % 3 === 1 : i % 3 === 1 && j % 2 === 0;
 
       quads.push({
         i,
@@ -293,4 +285,11 @@ export function evaluateSurfaceFlux(
     averageAlignment: totalArea > 1e-9 ? totalFlux / totalArea : 0,
     maxAbsFluxDensity,
   };
+}
+
+// On z=0 the radial field has no z component. Both wind fields are constant.
+export function diskFlux(radius: number, field: FluxFieldId, angle: number, orientation: 1 | -1) {
+  return (
+    orientation * Math.PI * radius ** 2 * evaluateFluxField(field, { x: 0, y: 0, z: 0 }, angle).z
+  );
 }

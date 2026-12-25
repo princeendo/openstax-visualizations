@@ -283,3 +283,18 @@ Two extra rounds checked restored playback in §4.5. An additional mobile check 
 | `triple-integral-cyl-sph` | 0+1, 0+0, 0+0 | complete |
 | `center-of-mass-3d` | 0+0, 0+0, 0+0 | complete |
 | `jacobian-change-of-vars` | 0+0, 0+0, 0+0 | complete |
+
+### [Calculus Volume 3, Chapter 6 — Vector Calculus](insight-review/v3-ch6.md)
+
+| Exhibit | Rounds | Result |
+| --- | --- | --- |
+| `vector-fields-flow` | 0+0, 0+0, 0+0 | complete |
+| `line-integrals-work` | 0+0, 0+0, 0+0 | complete |
+| `conservative-fields-potential` | 0+0, 0+0, 0+0 | complete |
+| `greens-theorem-circulation` | 0+0, 0+0, 0+0, 0+0, 0+0 | complete |
+| `divergence-curl-probe` | 0+0, 0+0, 0+0 | complete |
+| `surface-integrals-flux` | 2+1, 0+0, 0+0 | complete |
+| `stokes-theorem-curl-loop` | 0+0, 0+0, 0+0, 0+0, 0+0 | complete |
+| `divergence-theorem-flux` | 0+0, 0+0, 0+0 | complete |
+
+In §6.6 the first round identified prompts that disclosed results, a missing disk comparison and small projection labels. Both reviewers repeated their checks after the revisions. Extra rounds verified the magnified shared edges in §6.4 and the closed-form area readout in §6.7.

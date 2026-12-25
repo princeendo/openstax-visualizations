@@ -188,3 +188,23 @@ export function sampleRingFlux(
     averageNormalFluxDensity: fluxIntegral / area,
   };
 }
+
+// Hold the velocity gradient at the probe fixed. For J = aI + B, trace B = 0,
+// so B² is scalar and exp(tJ) has only two matrix terms.
+export function localFlow(e: FieldEvaluation, t: number) {
+  const a = e.divergence / 2,
+    b = (e.px - e.qy) / 2,
+    d = b * b + e.py * e.qx;
+  const w = Math.sqrt(Math.abs(d)),
+    scale = Math.exp(a * t);
+  const c = d > 0 ? Math.cosh(w * t) : Math.cos(w * t);
+  const s = w < 1e-10 ? t : (d > 0 ? Math.sinh(w * t) : Math.sin(w * t)) / w;
+  return {
+    xx: scale * (c + s * b),
+    xy: scale * s * e.py,
+    yx: scale * s * e.qx,
+    yy: scale * (c - s * b),
+    areaRatio: scale ** 2,
+    wheelAngle: (e.curl * t) / 2,
+  };
+}

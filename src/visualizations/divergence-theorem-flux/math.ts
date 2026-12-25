@@ -177,11 +177,23 @@ export function computeDivergenceEvaluation(
       pointAt: (u: number, v: number) => Vec3;
     }> = [
       { label: '+x', normal: { x: 1, y: 0, z: 0 }, pointAt: (u, v) => ({ x: radius, y: u, z: v }) },
-      { label: '-x', normal: { x: -1, y: 0, z: 0 }, pointAt: (u, v) => ({ x: -radius, y: u, z: v }) },
+      {
+        label: '-x',
+        normal: { x: -1, y: 0, z: 0 },
+        pointAt: (u, v) => ({ x: -radius, y: u, z: v }),
+      },
       { label: '+y', normal: { x: 0, y: 1, z: 0 }, pointAt: (u, v) => ({ x: u, y: radius, z: v }) },
-      { label: '-y', normal: { x: 0, y: -1, z: 0 }, pointAt: (u, v) => ({ x: u, y: -radius, z: v }) },
+      {
+        label: '-y',
+        normal: { x: 0, y: -1, z: 0 },
+        pointAt: (u, v) => ({ x: u, y: -radius, z: v }),
+      },
       { label: '+z', normal: { x: 0, y: 0, z: 1 }, pointAt: (u, v) => ({ x: u, y: v, z: radius }) },
-      { label: '-z', normal: { x: 0, y: 0, z: -1 }, pointAt: (u, v) => ({ x: u, y: v, z: -radius }) },
+      {
+        label: '-z',
+        normal: { x: 0, y: 0, z: -1 },
+        pointAt: (u, v) => ({ x: u, y: v, z: -radius }),
+      },
     ];
 
     let surfaceFlux = 0;
@@ -342,9 +354,7 @@ export function sampleShellQuads(
           const center = face.pointAt((u0 + u1) / 2, (v0 + v1) / 2);
           const normalFlux = dot3(evalDivField(fieldId, center), face.normal);
 
-          const svgPoints = proj
-            .map((pt) => `${pt.x.toFixed(1)},${pt.y.toFixed(1)}`)
-            .join(' ');
+          const svgPoints = proj.map((pt) => `${pt.x.toFixed(1)},${pt.y.toFixed(1)}`).join(' ');
           quads.push({ svgPoints, depth, shade, normalFlux });
         }
       }
@@ -422,9 +432,18 @@ export function sampleCubeEdges(radius: number, camera: Camera3D): EdgeSegment3D
     { x: -r, y: r, z: r },
   ];
   const pairs: Array<[number, number]> = [
-    [0, 1], [1, 2], [2, 3], [3, 0],
-    [4, 5], [5, 6], [6, 7], [7, 4],
-    [0, 4], [1, 5], [2, 6], [3, 7],
+    [0, 1],
+    [1, 2],
+    [2, 3],
+    [3, 0],
+    [4, 5],
+    [5, 6],
+    [6, 7],
+    [7, 4],
+    [0, 4],
+    [1, 5],
+    [2, 6],
+    [3, 7],
   ];
   return pairs.map(([i, j]) => {
     const a = corners[i];
@@ -504,4 +523,30 @@ export function sampleShellArrows(
   });
 
   return sortByDepth(arrows);
+}
+
+// The three fields have z-independent side flux densities. Along a horizontal
+// cut F_z is constant, so one sample gives the exact common-face integral.
+export function splitCube(field: DivFieldId, cube: DivergenceEvaluation, cut: number) {
+  if (cube.shape !== 'cube' || Math.abs(cut) >= cube.radius)
+    throw new RangeError('Cut must lie inside the cube');
+  const r = cube.radius,
+    area = 4 * r * r;
+  const endpoints = cube.cubeFaces.filter((f) => f.label.endsWith('z'));
+  const sides = cube.cubeFaces
+    .filter((f) => !f.label.endsWith('z'))
+    .reduce((s, f) => s + f.flux, 0);
+  const shared = area * evalDivField(field, { x: 0, y: 0, z: cut }).z;
+  return [1, -1].map((sign) => {
+    const depth = r + sign * cut;
+    const outer =
+      (sides * depth) / (2 * r) +
+      endpoints.find((f) => f.label === (sign === 1 ? '-z' : '+z'))!.flux;
+    return {
+      outer,
+      shared: sign * shared,
+      source: area * depth * cube.divergenceValue,
+      volume: area * depth,
+    };
+  });
 }

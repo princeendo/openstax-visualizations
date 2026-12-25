@@ -704,56 +704,56 @@ export const VISUALIZATION_REGISTRY: Record<string, VisualizationMeta> = {
     id: 'vector-fields-flow',
     title: '2D Vector Fields & Interactive Flowline Tracers',
     subtitle:
-      'Click anywhere in a vector field to release tracer particles riding F(x, y) and reveal sources, vortices, saddles, and gradients.',
+      'Place two particles and compare equal-time marks in a vortex, a saddle or a source.',
     component: lazy(() => import('./vector-fields-flow')),
   },
   'line-integrals-work': {
     id: 'line-integrals-work',
-    title: 'Line Integrals ∫ F · dr as Cumulative Tailwind vs. Headwind',
+    title: 'Line Integrals for Work and Wire Mass',
     subtitle:
-      'Shape a path C from A to B through a force field and watch where F helps (F·T > 0) versus fights (F·T < 0) motion.',
+      'Trace one curve in both directions to compare signed work with the mass of a wire.',
     component: lazy(() => import('./line-integrals-work')),
   },
   'conservative-fields-potential': {
     id: 'conservative-fields-potential',
     title: 'Conservative Fields: Path Independence & Potential φ(B) − φ(A)',
     subtitle:
-      'Bend two competing paths between A and B: work stays locked at φ(B) − φ(A) in conservative fields, but diverges in a vortex.',
+      'Bend paths between fixed endpoints, then move a loop around a missing point.',
     component: lazy(() => import('./conservative-fields-potential')),
   },
   'greens-theorem-circulation': {
     id: 'greens-theorem-circulation',
     title: "Green's Theorem: Canceling Interior Loops → Boundary Circulation",
     subtitle:
-      'Subdivide a region into N × N counter-clockwise micro-cells and watch shared interior edges cancel pair-for-pair until only ∂D remains.',
+      'Cancel shared edges one at a time and follow the circulation that remains on the boundary.',
     component: lazy(() => import('./greens-theorem-circulation')),
   },
   'divergence-curl-probe': {
     id: 'divergence-curl-probe',
     title: 'Divergence & Curl Interactive Probe Lab',
     subtitle:
-      'Drag a tiny ring and spinning paddlewheel across sources, sinks, vortices, and shear flows to measure local outflow and spin.',
+      'Pause the local flow and compare area change with rotation at the same point.',
     component: lazy(() => import('./divergence-curl-probe')),
   },
   'surface-integrals-flux': {
     id: 'surface-integrals-flux',
     title: 'Surface Integrals & Oriented Flux Across 3D Surfaces',
     subtitle:
-      'Tilt wind F or curve a 3D surface patch and inspect every normal n · F tile to see how alignment drives total flux.',
+      'Inspect the normal projection of a wind vector, then compare a curved cap with a flat disk.',
     component: lazy(() => import('./surface-integrals-flux')),
   },
   'stokes-theorem-curl-loop': {
     id: 'stokes-theorem-curl-loop',
     title: "Stokes' Theorem: Morph the Dome, Keep the Boundary Fixed",
     subtitle:
-      'Inflate a flat disk into a tall dome above a fixed boundary loop C and watch ∬ (curl F)·dS stay locked to ∮ F·dr.',
+      'Drag the apex and compare the dome and disk spanning the same oriented boundary.',
     component: lazy(() => import('./stokes-theorem-curl-loop')),
   },
   'divergence-theorem-flux': {
     id: 'divergence-theorem-flux',
     title: 'Divergence Theorem: Boundary Shell Flux = Interior Source Sum',
     subtitle:
-      'Expand a closed 3D cube or sphere inside a vector field and watch net outward shell flux match the volume integral of div F.',
+      'Compare signed face totals and track the opposing normals on a shared face.',
     component: lazy(() => import('./divergence-theorem-flux')),
   },
   'second-order-homogeneous': {

@@ -25,6 +25,7 @@ export interface PathSampleSegment {
   force: Vec2;
   fDotT: number;
   deltaWork: number;
+  deltaMass: number;
 }
 
 export interface ParticleState {
@@ -35,10 +36,12 @@ export interface ParticleState {
   fDotT: number;
   projForce: Vec2;
   cumulativeWork: number;
+  cumulativeMass: number;
 }
 
 export interface WorkIntegralSummary {
   totalWork: number;
+  totalMass: number;
   positiveWork: number;
   negativeWork: number;
   arcLength: number;
@@ -79,16 +82,10 @@ export const WORK_FIELD_PRESETS: WorkFieldPresetMeta[] = [
 ];
 
 export function getWorkFieldPreset(id: WorkFieldPresetId): WorkFieldPresetMeta {
-  return (
-    WORK_FIELD_PRESETS.find((preset) => preset.id === id) ?? WORK_FIELD_PRESETS[0]
-  );
+  return WORK_FIELD_PRESETS.find((preset) => preset.id === id) ?? WORK_FIELD_PRESETS[0];
 }
 
-export function evalWorkField(
-  presetId: WorkFieldPresetId,
-  x: number,
-  y: number,
-): Vec2 {
+export function evalWorkField(presetId: WorkFieldPresetId, x: number, y: number): Vec2 {
   switch (presetId) {
     case 'constant':
       return { x: 1.2, y: 0.5 };
@@ -99,10 +96,7 @@ export function evalWorkField(
   }
 }
 
-export function clampHandlePoint(
-  pt: Vec2,
-  bounds: ViewportBounds = WORK_VIEWPORT_BOUNDS,
-): Vec2 {
+export function clampHandlePoint(pt: Vec2, bounds: ViewportBounds = WORK_VIEWPORT_BOUNDS): Vec2 {
   return {
     x: clamp(pt.x, bounds.xMin + 0.2, bounds.xMax - 0.2),
     y: clamp(pt.y, bounds.yMin + 0.2, bounds.yMax - 0.2),
@@ -152,18 +146,14 @@ export function evalOrientedBezier(
   };
 }
 
+export const density = (p: Vec2) => 1 + p.x / 5;
+
 // 4-point Gauss-Legendre nodes and weights on [-1, 1]
 const GL4_NODES = [
-  -0.8611363115940526,
-  -0.3399810435848563,
-  0.3399810435848563,
-  0.8611363115940526,
+  -0.8611363115940526, -0.3399810435848563, 0.3399810435848563, 0.8611363115940526,
 ];
 const GL4_WEIGHTS = [
-  0.3478548451374538,
-  0.6521451548625461,
-  0.6521451548625461,
-  0.3478548451374538,
+  0.3478548451374538, 0.6521451548625461, 0.6521451548625461, 0.3478548451374538,
 ];
 
 /**
@@ -178,14 +168,15 @@ export function integrateWorkInterval(
   u1: number,
   reversed = false,
   subintervals = 4,
-): { work: number; length: number } {
+): { work: number; mass: number; length: number } {
   if (Math.abs(u1 - u0) < 1e-12) {
-    return { work: 0, length: 0 };
+    return { work: 0, mass: 0, length: 0 };
   }
   const n = Math.max(1, Math.floor(subintervals));
   const h = (u1 - u0) / n;
   let work = 0;
-  let length = 0;
+  let length = 0,
+    mass = 0;
 
   for (let i = 0; i < n; i += 1) {
     const left = u0 + i * h;
@@ -197,11 +188,13 @@ export function integrateWorkInterval(
       const { pos, deriv } = evalOrientedBezier(a, m, b, u, reversed);
       const force = evalWorkField(presetId, pos.x, pos.y);
       work += w * (force.x * deriv.x + force.y * deriv.y);
-      length += w * Math.hypot(deriv.x, deriv.y);
+      const ds = w * Math.hypot(deriv.x, deriv.y);
+      length += ds;
+      mass += density(pos) * ds;
     }
   }
 
-  return { work, length };
+  return { work, length, mass };
 }
 
 /**
@@ -219,7 +212,8 @@ export function computeWorkIntegralSummary(
 ): WorkIntegralSummary {
   const safeCount = Math.max(8, Math.floor(segmentCount));
   const segments: PathSampleSegment[] = [];
-  let totalWork = 0;
+  let totalWork = 0,
+    totalMass = 0;
   let positiveWork = 0;
   let negativeWork = 0;
   let arcLength = 0;
@@ -236,21 +230,17 @@ export function computeWorkIntegralSummary(
     const tangent: Vec2 =
       speed > 1e-8
         ? { x: midSample.deriv.x / speed, y: midSample.deriv.y / speed }
-        : { x: 1, y: 0 };
+        : { x: 0, y: 0 };
     const force = evalWorkField(presetId, midSample.pos.x, midSample.pos.y);
     const fDotT = force.x * tangent.x + force.y * tangent.y;
-    const { work: deltaWork, length: segLen } = integrateWorkInterval(
-      presetId,
-      a,
-      m,
-      b,
-      t0,
-      t1,
-      reversed,
-      2,
-    );
+    const {
+      work: deltaWork,
+      mass: deltaMass,
+      length: segLen,
+    } = integrateWorkInterval(presetId, a, m, b, t0, t1, reversed, 2);
 
     totalWork += deltaWork;
+    totalMass += deltaMass;
     arcLength += segLen;
     if (deltaWork >= 0) {
       positiveWork += deltaWork;
@@ -272,6 +262,7 @@ export function computeWorkIntegralSummary(
       force,
       fDotT,
       deltaWork,
+      deltaMass,
     });
   }
 
@@ -279,16 +270,14 @@ export function computeWorkIntegralSummary(
   const pEval = evalOrientedBezier(a, m, b, clampedT, reversed);
   const pSpeed = Math.hypot(pEval.deriv.x, pEval.deriv.y);
   const pTangent: Vec2 =
-    pSpeed > 1e-8
-      ? { x: pEval.deriv.x / pSpeed, y: pEval.deriv.y / pSpeed }
-      : { x: 1, y: 0 };
+    pSpeed > 1e-8 ? { x: pEval.deriv.x / pSpeed, y: pEval.deriv.y / pSpeed } : { x: 0, y: 0 };
   const pForce = evalWorkField(presetId, pEval.pos.x, pEval.pos.y);
   const pFDotT = pForce.x * pTangent.x + pForce.y * pTangent.y;
   const pProjForce: Vec2 = {
     x: pFDotT * pTangent.x,
     y: pFDotT * pTangent.y,
   };
-  const cumulativeWork = integrateWorkInterval(
+  const { work: cumulativeWork, mass: cumulativeMass } = integrateWorkInterval(
     presetId,
     a,
     m,
@@ -296,11 +285,12 @@ export function computeWorkIntegralSummary(
     0,
     clampedT,
     reversed,
-    16,
-  ).work;
+    safeCount * 2,
+  );
 
   return {
     totalWork,
+    totalMass,
     positiveWork,
     negativeWork,
     arcLength,
@@ -314,6 +304,7 @@ export function computeWorkIntegralSummary(
       fDotT: pFDotT,
       projForce: pProjForce,
       cumulativeWork,
+      cumulativeMass,
     },
   };
 }

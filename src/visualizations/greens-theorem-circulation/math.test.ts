@@ -73,3 +73,20 @@ describe('greens-theorem-circulation math', () => {
     }
   });
 });
+
+import { sharedWall } from './math';
+test('every removable wall belongs to two distinct neighbors with opposite integrals', () => {
+  for (const region of GREENS_REGIONS) {
+    const grid = evaluateGreensTheorem(region.id, 'shear', 4);
+    const pairs = new Set<string>();
+    for (const a of grid.cells)
+      for (const b of grid.cells) {
+        const wall = sharedWall(a, b);
+        expect(!!wall).toBe(Math.abs(a.i - b.i) + Math.abs(a.j - b.j) === 1);
+        if (!wall) continue;
+        pairs.add(wall.key);
+        expect(wall.first + wall.second).toBeCloseTo(0, 11);
+      }
+    expect(pairs.size).toBe(grid.interiorPairs.length);
+  }
+});

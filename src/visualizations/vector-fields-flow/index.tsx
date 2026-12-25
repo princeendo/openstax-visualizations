@@ -1,592 +1,382 @@
-import {
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-  type PointerEvent,
-} from 'react';
+import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import { MathTex } from '../../components/MathTex';
-import { PlotGrid } from '../shared/PlotGrid';
 import { clamp, createPlotTransform, formatNum } from '../shared/plot';
 import { arrowHead2D } from '../shared/projection3d';
 import {
   VECTOR_FIELD_BOUNDS,
   VECTOR_FIELD_PRESETS,
   advanceTracers,
+  timedTrail,
+  MARK_INTERVAL,
   buildFieldArrowGrid,
   buildPresetHintCurves,
   createSeedTracers,
   evalDivergenceAndCurl,
   evalVectorField,
   getVectorFieldPreset,
-  type TracerParticle,
   type Vec2,
   type VectorFieldPresetId,
 } from './math';
 
-const SVG_WIDTH = 800;
-const SVG_HEIGHT = 550;
-
-interface DiscoveryPrompt {
-  id: string;
-  title: string;
-  description: string;
-  preset: VectorFieldPresetId;
-  showHints: boolean;
-  probe: Vec2;
-  extraSeed?: Vec2;
+const {
+  toScreenX: X,
+  toScreenY: Y,
+  toWorldX: wx,
+  toWorldY: wy,
+} = createPlotTransform(VECTOR_FIELD_BOUNDS, 385, 352);
+const colors = ['var(--math-parameter)', 'var(--math-secant)'];
+const ink = 'var(--math-axis-label)',
+  field = 'var(--math-curve)';
+const points = (ps: Vec2[]) => ps.map((p) => X(p.x) + ',' + Y(p.y)).join(' ');
+const btn = (active: boolean) => 'btn btn-sm ' + (active ? 'is-selected' : '');
+const fmt = (n: number) => formatNum(n, 2);
+function starts(id: VectorFieldPresetId) {
+  if (id === 'source' || id === 'saddle')
+    return [
+      { x: 0.35, y: 0.35 },
+      { x: 0.7, y: 0.7 },
+    ];
+  if (id === 'shear')
+    return [
+      { x: -1.6, y: 0.3 },
+      { x: -1.6, y: 0.9 },
+    ];
+  return [
+    { x: 1.2, y: 0 },
+    { x: 2, y: 0 },
+  ];
 }
 
-const DISCOVERY_PROMPTS: DiscoveryPrompt[] = [
-  {
-    id: 'vortex-closed-orbits',
-    title: '1. Vortex spins forever without outward radial drift',
-    description:
-      'In ⟨−y, x⟩, every arrow is perpendicular to the radial vector ⟨x, y⟩ (r · F = 0). Tracers orbit on exact circles with ∇·F = 0 and curl = 2.',
-    preset: 'vortex',
-    showHints: true,
-    probe: { x: 1.5, y: 0 },
-    extraSeed: { x: 1.5, y: 0 },
-  },
-  {
-    id: 'saddle-hyperbolic-flow',
-    title: '2. Saddle compresses along y while stretching along x',
-    description:
-      'In ⟨x, −y⟩, tracers drop down near the y-axis and flare outward along the x-axis along hyperbolas xy = c. Both divergence and curl vanish (0).',
-    preset: 'saddle',
-    showHints: true,
-    probe: { x: 0.9, y: 1.6 },
-    extraSeed: { x: 0.55, y: 2.3 },
-  },
-  {
-    id: 'swirl-sink-balance',
-    title: '3. Swirl spiral balances inward sink with rotation',
-    description:
-      'Adding −0.4⟨x, y⟩ to ⟨−y, x⟩ creates negative divergence (∇·F = −0.8) while keeping curl = 2, pulling circular orbits into inward logarithmic spirals.',
-    preset: 'swirl',
-    showHints: true,
-    probe: { x: 2.0, y: 0.8 },
-    extraSeed: { x: 2.2, y: 1.4 },
-  },
-];
-
 export function VectorFieldsFlowViz() {
-  const uid = useId().replace(/:/g, '');
-  const clipId = `vff-clip-${uid}`;
-
-  const [presetId, setPresetId] = useState<VectorFieldPresetId>('vortex');
-  const [showHints, setShowHints] = useState(true);
-  const [isPlaying, setIsPlaying] = useState(true);
-  const [arrowScale, setArrowScale] = useState(1.0);
-  const [gridCols, setGridCols] = useState(13);
-  const [flowSpeed, setFlowSpeed] = useState(1.0);
-  const [tracers, setTracers] = useState<TracerParticle[]>(() =>
-    createSeedTracers('vortex', 1),
-  );
-  const [probe, setProbe] = useState<Vec2>({ x: 1.5, y: 0 });
-  const [activePromptId, setActivePromptId] = useState<string>(
-    'vortex-closed-orbits',
-  );
-
-  const nextIdRef = useRef(100);
-  const svgRef = useRef<SVGSVGElement | null>(null);
-
-  const transform = useMemo(
-    () => createPlotTransform(VECTOR_FIELD_BOUNDS, SVG_WIDTH, SVG_HEIGHT),
-    [],
-  );
-
-  const meta = getVectorFieldPreset(presetId);
-
-  const gridRows = useMemo(
-    () => Math.max(7, Math.round((gridCols * 11) / 13)),
-    [gridCols],
-  );
-
+  const [id, setId] = useState<VectorFieldPresetId>('vortex');
+  const [seeds, setSeeds] = useState(() => starts(id)),
+    [active, setActive] = useState(1);
+  const [tick, setTick] = useState(48),
+    [play, setPlay] = useState(false);
+  const [scale, setScale] = useState(1),
+    [density, setDensity] = useState(11),
+    [speed, setSpeed] = useState(1);
+  const [hints, setHints] = useState(false),
+    [free, setFree] = useState(false);
+  const [tracers, setTracers] = useState(() => createSeedTracers(id));
+  const dragged = useRef(1),
+    next = useRef(100);
+  const meta = getVectorFieldPreset(id);
+  const probe = seeds[active],
+    v = evalVectorField(id, probe.x, probe.y),
+    { div, curl } = evalDivergenceAndCurl(id, probe.x, probe.y);
+  const trails = seeds.map((p) => timedTrail(id, p, tick));
   const arrows = useMemo(
-    () =>
-      buildFieldArrowGrid(
-        presetId,
-        gridCols,
-        gridRows,
-        arrowScale,
-        VECTOR_FIELD_BOUNDS,
-      ),
-    [presetId, gridCols, gridRows, arrowScale],
+    () => buildFieldArrowGrid(id, density, density - 2, scale),
+    [id, density, scale],
   );
-
-  const hintCurves = useMemo(
-    () => buildPresetHintCurves(presetId, VECTOR_FIELD_BOUNDS),
-    [presetId],
-  );
-
+  const curves = useMemo(() => buildPresetHintCurves(id), [id]);
   useEffect(() => {
-    if (!isPlaying) return undefined;
-    let rafId = 0;
-    let lastTime = performance.now();
-
-    const tick = (now: number) => {
-      const rawDt = (now - lastTime) / 1000;
-      lastTime = now;
-      const dt = clamp(rawDt, 0.004, 0.04) * 0.65 * flowSpeed;
-      setTracers((prev) => advanceTracers(prev, presetId, dt, 28, VECTOR_FIELD_BOUNDS));
-      rafId = requestAnimationFrame(tick);
-    };
-
-    rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
-  }, [isPlaying, presetId, flowSpeed]);
-
-  const handleSelectPreset = (nextId: VectorFieldPresetId) => {
-    setPresetId(nextId);
-    setTracers(createSeedTracers(nextId, 1));
-    setProbe({ x: 1.2, y: 0.8 });
-    setActivePromptId('');
-  };
-
-  const handleClearReseed = () => {
-    setTracers(createSeedTracers(presetId, 1));
-    setActivePromptId('');
-  };
-
-  const applyPrompt = (prompt: DiscoveryPrompt) => {
-    setPresetId(prompt.preset);
-    setShowHints(prompt.showHints);
-    setProbe(prompt.probe);
-    const baseSeeds = createSeedTracers(prompt.preset, 1);
-    if (prompt.extraSeed) {
-      const id = nextIdRef.current++;
-      baseSeeds.push({
-        id,
-        x: prompt.extraSeed.x,
-        y: prompt.extraSeed.y,
-        seedX: prompt.extraSeed.x,
-        seedY: prompt.extraSeed.y,
-        trail: [{ x: prompt.extraSeed.x, y: prompt.extraSeed.y }],
-        isUser: true,
-        stepsAlive: 0,
-      });
+    if (!play) return;
+    let raf = 0,
+      last = performance.now(),
+      time = 0;
+    function step(now: number) {
+      const dt = Math.min(0.06, (now - last) / 1000) * speed;
+      last = now;
+      if (free) setTracers((ts) => advanceTracers(ts, id, dt, 28));
+      else {
+        time += (dt * 8) / MARK_INTERVAL;
+        if (time >= 1) {
+          const n = Math.floor(time);
+          time -= n;
+          setTick((k) => Math.min(128, k + n));
+        }
+      }
+      raf = requestAnimationFrame(step);
     }
-    setTracers(baseSeeds);
-    setIsPlaying(true);
-    setActivePromptId(prompt.id);
-  };
-
-  const handleCanvasPointerDown = (event: PointerEvent<SVGSVGElement>) => {
-    const svg = svgRef.current;
-    if (!svg) return;
-    const rect = svg.getBoundingClientRect();
-    const sx = ((event.clientX - rect.left) / rect.width) * SVG_WIDTH;
-    const sy = ((event.clientY - rect.top) / rect.height) * SVG_HEIGHT;
-    const wx = clamp(
-      transform.toWorldX(sx),
-      VECTOR_FIELD_BOUNDS.xMin + 0.12,
-      VECTOR_FIELD_BOUNDS.xMax - 0.12,
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [id, play, speed, free]);
+  useEffect(() => {
+    if (tick === 128 && !free) setPlay(false);
+  }, [tick, free]);
+  function reset(q: VectorFieldPresetId) {
+    setId(q);
+    setSeeds(starts(q));
+    setActive(1);
+    setTracers(createSeedTracers(q));
+    setTick(q === 'source' || q === 'saddle' ? 24 : 48);
+    setPlay(free);
+  }
+  function place(i: number, p: Vec2) {
+    setSeeds((prev) => prev.map((q, j) => (j === i ? p : q)));
+  }
+  function drop(p: Vec2) {
+    const key = next.current++;
+    setTracers((ts) => [
+      ...ts.slice(-25),
+      { ...p, seedX: p.x, seedY: p.y, trail: [p], stepsAlive: 0, id: key, isUser: true },
+    ]);
+  }
+  function move(e: PointerEvent<SVGSVGElement>) {
+    const down = e.type === 'pointerdown';
+    if (!down && (free || !e.currentTarget.hasPointerCapture(e.pointerId))) return;
+    const s = new DOMPoint(e.clientX, e.clientY).matrixTransform(
+      e.currentTarget.getScreenCTM()!.inverse(),
     );
-    const wy = clamp(
-      transform.toWorldY(sy),
-      VECTOR_FIELD_BOUNDS.yMin + 0.12,
-      VECTOR_FIELD_BOUNDS.yMax - 0.12,
-    );
-
-    const id = nextIdRef.current++;
-    setProbe({ x: wx, y: wy });
-    setActivePromptId('');
-    setTracers((prev) => {
-      const capped = prev.length >= 26 ? prev.slice(prev.length - 25) : prev;
-      return [
-        ...capped,
-        {
-          id,
-          x: wx,
-          y: wy,
-          seedX: wx,
-          seedY: wy,
-          trail: [{ x: wx, y: wy }],
-          isUser: true,
-          stepsAlive: 0,
-        },
-      ];
-    });
-  };
-
-  const probeF = useMemo(
-    () => evalVectorField(presetId, probe.x, probe.y),
-    [presetId, probe.x, probe.y],
-  );
-  const probeMag = Math.hypot(probeF.x, probeF.y);
-  const probeDivCurl = useMemo(
-    () => evalDivergenceAndCurl(presetId, probe.x, probe.y),
-    [presetId, probe.x, probe.y],
-  );
-
-  const hintBadgeText = `Click anywhere to drop tracer  •  ${tracers.length} active`;
-  const hintBadgeW = 312;
-
+    const p = {
+      x: clamp(Math.round(wx(s.x) * 20) / 20, -3.25, 3.25),
+      y: clamp(Math.round(wy(s.y) * 20) / 20, -3, 3),
+    };
+    if (free) {
+      place(active, p);
+      drop(p);
+      return;
+    }
+    if (down) {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      const near = seeds.findIndex((q) => Math.hypot(q.x - p.x, q.y - p.y) < 0.26);
+      dragged.current = near < 0 ? active : near;
+      setActive(dragged.current);
+      setPlay(false);
+    }
+    place(dragged.current, p);
+  }
+  const sliders = [
+    { name: 'Arrow scale', v: scale, min: 0.5, max: 1.6, step: 0.05, set: setScale },
+    { name: 'Grid columns', v: density, min: 9, max: 17, step: 2, set: setDensity },
+    { name: 'Playback', v: speed, min: 0.25, max: 2, step: 0.25, set: setSpeed },
+  ];
   return (
     <div className="viz-workspace">
       <div className="surface-card viz-stage-card">
-        <div className="viz-toolbar">
-          <div className="preset-pills" role="group" aria-label="Vector field presets">
-            {VECTOR_FIELD_PRESETS.map((p) => {
-              const active = presetId === p.id;
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  className={`btn btn-sm preset-chip ${active ? 'is-selected is-active' : ''}`}
-                  onClick={() => handleSelectPreset(p.id)}
-                >
-                  {p.label}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="preset-pills">
+        <div className="preset-pills">
+          {VECTOR_FIELD_PRESETS.map((q) => (
             <button
-              type="button"
-              className={`btn btn-sm preset-chip ${showHints ? 'is-selected is-active' : ''}`}
-              onClick={() => setShowHints((v) => !v)}
+              key={q.id}
+              className={btn(q.id === id)}
+              aria-pressed={q.id === id}
+              onClick={() => reset(q.id)}
             >
-              {showHints ? 'Hide Stream Hints' : 'Show Equipotential / Stream Hints'}
+              {q.shortLabel}
             </button>
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => setIsPlaying((p) => !p)}
-            >
-              {isPlaying ? 'Pause' : 'Play'}
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={handleClearReseed}
-            >
-              Clear / Reseed
-            </button>
-          </div>
+          ))}
         </div>
-
+        <p>
+          {free
+            ? 'Tap to drop a tracer.'
+            : id === 'vortex'
+              ? 'Which particle travels farther in the same time?'
+              : 'Which trail will spread its time marks farther apart?'}
+        </p>
+        <div className="preset-pills">
+          {!free &&
+            ['● A', '■ B'].map((s, i) => (
+              <button
+                key={s}
+                className={btn(i === active)}
+                aria-pressed={i === active}
+                onClick={() => setActive(i)}
+              >
+                Place {s}
+              </button>
+            ))}
+          <button
+            className="btn btn-sm"
+            onClick={() => {
+              setPlay(!free);
+              setFree(!free);
+              setTracers(createSeedTracers(id));
+            }}
+          >
+            {free ? 'Compare two' : 'Free flow'}
+          </button>
+        </div>
         <div className="svg-stage-wrap">
           <svg
-            ref={svgRef}
             className="viz-svg"
-            viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
-            role="img"
-            aria-label="Interactive 2D vector field with flowline tracer particles"
-            style={{ cursor: 'crosshair' }}
-            onPointerDown={handleCanvasPointerDown}
+            viewBox="0 0 385 352"
+            style={{ aspectRatio: '385 / 352', touchAction: 'none', cursor: 'crosshair' }}
+            onPointerDown={move}
+            onPointerMove={move}
           >
-            <defs>
-              <clipPath id={clipId}>
-                <rect x={0} y={0} width={SVG_WIDTH} height={SVG_HEIGHT} />
-              </clipPath>
-            </defs>
-
-            <PlotGrid transform={transform} xLabel="x" yLabel="y" />
-
-            <g clipPath={`url(#${clipId})`}>
-              {/* Optional equipotential / streamline hint curves */}
-              {showHints && (
-                <g opacity={0.55}>
-                  {hintCurves.polylines.map((poly, idx) => {
-                    const d = poly
-                      .map((pt, k) => {
-                        const sx = transform.toScreenX(pt.x);
-                        const sy = transform.toScreenY(pt.y);
-                        return `${k === 0 ? 'M' : 'L'} ${sx.toFixed(1)} ${sy.toFixed(1)}`;
-                      })
-                      .join(' ');
-                    return (
-                      <path
-                        key={`poly-${idx}`}
-                        d={d}
-                        fill="none"
-                        stroke="var(--math-axis)"
-                        strokeWidth={1.3}
-                        strokeDasharray="5 5"
-                      />
-                    );
-                  })}
-                  {hintCurves.segments.map((seg, idx) => (
-                    <line
-                      key={`seg-${idx}`}
-                      x1={transform.toScreenX(seg.a.x)}
-                      y1={transform.toScreenY(seg.a.y)}
-                      x2={transform.toScreenX(seg.b.x)}
-                      y2={transform.toScreenY(seg.b.y)}
-                      stroke="var(--math-axis)"
-                      strokeWidth={1.3}
-                      strokeDasharray="5 5"
+            <path d="M0 176H385M192.5 0V352" stroke={ink} opacity={0.4} />
+            {hints && (
+              <g stroke={ink} strokeDasharray="4 4" fill="none" opacity={0.55}>
+                {[...curves.polylines, ...curves.segments.map((s) => [s.a, s.b])].map((ps, i) => (
+                  <polyline key={i} points={points(ps)} />
+                ))}
+              </g>
+            )}
+            <g fill={field} opacity={0.6}>
+              {arrows.map((a, i) => {
+                const p = { x: X(a.x), y: Y(a.y) },
+                  q = { x: X(a.endX), y: Y(a.endY) },
+                  head = arrowHead2D(p, q, 4.5);
+                return (
+                  <g key={i}>
+                    <line x1={p.x} x2={q.x} y1={p.y} y2={q.y} stroke={field} strokeWidth={1.4} />
+                    {head && <polygon points={head} />}
+                  </g>
+                );
+              })}
+            </g>
+            {free
+              ? tracers.map((t) => (
+                  <g key={t.id} fill={t.isUser ? colors[active] : 'var(--math-area)'}>
+                    <polyline
+                      points={points(t.trail)}
+                      stroke={t.isUser ? colors[active] : 'var(--math-area)'}
+                      strokeWidth={2}
+                      fill="none"
                     />
-                  ))}
-                </g>
-              )}
-
-              {/* Vector field arrow grid */}
-              <g>
-                {arrows.map((arrow, idx) => {
-                  const p1 = {
-                    x: transform.toScreenX(arrow.x),
-                    y: transform.toScreenY(arrow.y),
-                  };
-                  const p2 = {
-                    x: transform.toScreenX(arrow.endX),
-                    y: transform.toScreenY(arrow.endY),
-                  };
-                  const dx = p2.x - p1.x;
-                  const dy = p2.y - p1.y;
-                  const len = Math.hypot(dx, dy);
-                  if (len < 3) return null;
-                  const headSize = clamp(5.5 + 3 * arrow.strengthNorm, 5.5, 9);
-                  const trim = Math.min(headSize * 0.72, len * 0.38);
-                  const lineEndX = p2.x - (dx / len) * trim;
-                  const lineEndY = p2.y - (dy / len) * trim;
-                  const head = arrowHead2D(p1, p2, headSize);
-                  const opacity = 0.42 + 0.5 * arrow.strengthNorm;
-
+                    <circle cx={X(t.x)} cy={Y(t.y)} r={4} />
+                  </g>
+                ))
+              : trails.map(({ points: ps, marks, exited }, i) => {
+                  const p = ps[0],
+                    q = ps[ps.length - 1];
                   return (
-                    <g key={`arr-${idx}`} opacity={opacity}>
-                      <line
-                        x1={p1.x}
-                        y1={p1.y}
-                        x2={lineEndX}
-                        y2={lineEndY}
-                        stroke="var(--math-curve)"
-                        strokeWidth={1.7}
-                        strokeLinecap="round"
+                    <g key={i} fill={colors[i]}>
+                      {id === 'vortex' && (
+                        <line
+                          x1={X(0)}
+                          y1={Y(0)}
+                          x2={X(q.x)}
+                          y2={Y(q.y)}
+                          stroke={colors[i]}
+                          strokeDasharray="4 3"
+                        />
+                      )}
+                      <polyline
+                        points={points(ps)}
+                        fill="none"
+                        stroke={colors[i]}
+                        strokeWidth={2}
                       />
-                      {head && <polygon points={head} fill="var(--math-curve)" />}
-                    </g>
-                  );
-                })}
-              </g>
-
-              {/* Fading tracer ribbons & glowing heads */}
-              <g>
-                {tracers.map((particle) => {
-                  const color = particle.isUser
-                    ? 'var(--math-tangent)'
-                    : 'var(--math-area)';
-                  const nPts = particle.trail.length;
-                  const headSx = transform.toScreenX(particle.x);
-                  const headSy = transform.toScreenY(particle.y);
-
-                  return (
-                    <g key={`tr-${particle.id}`}>
-                      {particle.trail.map((pt, k) => {
-                        if (k === 0) return null;
-                        const prev = particle.trail[k - 1];
-                        const frac = k / Math.max(1, nPts - 1);
-                        return (
-                          <line
-                            key={`seg-${k}`}
-                            x1={transform.toScreenX(prev.x)}
-                            y1={transform.toScreenY(prev.y)}
-                            x2={transform.toScreenX(pt.x)}
-                            y2={transform.toScreenY(pt.y)}
-                            stroke={color}
-                            strokeWidth={1.4 + 2.1 * frac}
-                            strokeOpacity={0.14 + 0.82 * frac}
-                            strokeLinecap="round"
-                          />
-                        );
-                      })}
+                      {marks.map((s, j) =>
+                        i ? (
+                          <rect key={j} x={X(s.x) - 3.5} y={Y(s.y) - 3.5} width={7} height={7} />
+                        ) : (
+                          <circle key={j} cx={X(s.x)} cy={Y(s.y)} r={3.8} />
+                        ),
+                      )}
+                      {!exited && (
+                        <circle cx={X(q.x)} cy={Y(q.y)} r={7} stroke={ink} strokeWidth={1.5} />
+                      )}
                       <circle
-                        cx={headSx}
-                        cy={headSy}
-                        r={particle.isUser ? 6.2 : 5.2}
-                        fill={color}
-                        fillOpacity={0.28}
-                      />
-                      <circle
-                        cx={headSx}
-                        cy={headSy}
-                        r={particle.isUser ? 3.8 : 3.2}
-                        fill={color}
-                        stroke="var(--math-handle-ring)"
-                        strokeWidth={1.3}
+                        cx={X(p.x)}
+                        cy={Y(p.y)}
+                        r={10}
+                        fill="none"
+                        stroke={colors[i]}
+                        strokeWidth={i === active ? 3 : 1.5}
                       />
                     </g>
                   );
                 })}
-              </g>
-
-              {/* Probe crosshair */}
-              <g pointerEvents="none">
-                <circle
-                  cx={transform.toScreenX(probe.x)}
-                  cy={transform.toScreenY(probe.y)}
-                  r={7}
-                  fill="none"
-                  stroke="var(--math-secant)"
-                  strokeWidth={1.6}
-                  strokeDasharray="3 2"
-                />
-              </g>
-            </g>
-
-            {/* Top-left instruction pill clear of axes */}
-            <g pointerEvents="none">
-              <rect
-                x={14}
-                y={12}
-                width={hintBadgeW}
-                height={28}
-                rx={7}
-                fill="var(--math-callout-bg)"
-                stroke="var(--math-callout-border)"
-                strokeWidth={1}
-              />
-              <text
-                x={26}
-                y={30}
-                fill="var(--text-primary)"
-                fontSize="12"
-                fontWeight="600"
-                fontFamily="var(--font-mono)"
-              >
-                {hintBadgeText}
-              </text>
-            </g>
           </svg>
         </div>
-
-        <div className="viz-legend">
-          <span className="legend-item">
-            <span className="legend-swatch" style={{ background: 'var(--math-curve)' }} />
-            Field <MathTex tex={String.raw`\vec{F}(x,y)`} />
-          </span>
-          <span className="legend-item">
-            <span className="legend-swatch" style={{ background: 'var(--math-area)' }} />
-            Seeded Flowlines
-          </span>
-          <span className="legend-item">
-            <span className="legend-swatch" style={{ background: 'var(--math-tangent)' }} />
-            Dropped Tracers
-          </span>
-          <span className="legend-item">
-            <span
-              className="legend-swatch"
-              style={{ background: 'var(--math-axis)', opacity: 0.65 }}
-            />
-            {meta.hintLabel}
-          </span>
+        {!free && (
+          <>
+            <p>Drag the start rings. Each mark takes π/8 time units.</p>
+            <label>
+              Time {fmt((tick * MARK_INTERVAL) / 8)}
+              <input
+                className="range-slider"
+                type="range"
+                min={0}
+                max={128}
+                value={tick}
+                onChange={(e) => {
+                  setPlay(false);
+                  setTick(+e.target.value);
+                }}
+              />
+            </label>
+            <div className="math-readout-box">
+              {trails.map((t, i) => (
+                <span key={i} style={{ color: colors[i] }}>
+                  {i ? '■ B' : '● A'} ·{' '}
+                  {t.exited ? 'left the grid' : 'distance ≈ ' + fmt(t.distance)}
+                </span>
+              ))}
+            </div>
+          </>
+        )}
+        <div className="preset-pills">
+          <button
+            className="btn btn-sm"
+            onClick={() => {
+              if (!free && tick === 128) setTick(0);
+              setPlay(!play);
+            }}
+          >
+            {play ? 'Pause' : tick === 128 && !free ? 'Replay' : 'Play'}
+          </button>
+          <button className="btn btn-sm" onClick={() => reset(id)}>
+            Reseed
+          </button>
+          <button className={btn(hints)} aria-pressed={hints} onClick={() => setHints(!hints)}>
+            Guide curves
+          </button>
+          {free && (
+            <button className="btn btn-sm" onClick={() => drop(probe)}>
+              Drop here
+            </button>
+          )}
         </div>
-
-        <div className="viz-controls-row">
-          <label className="control-field">
-            <span className="control-label-row">
-              <span>Vector Scale</span>
-              <span className="mono-val">{formatNum(arrowScale, 2)}×</span>
-            </span>
-            <input
-              className="range-slider"
-              type="range"
-              min={0.5}
-              max={1.6}
-              step={0.05}
-              value={arrowScale}
-              onChange={(e) => setArrowScale(Number(e.target.value))}
-            />
-          </label>
-
-          <label className="control-field">
-            <span className="control-label-row">
-              <span>Grid Density</span>
-              <span className="mono-val">
-                {gridCols} × {gridRows}
-              </span>
-            </span>
-            <input
-              className="range-slider"
-              type="range"
-              min={9}
-              max={17}
-              step={2}
-              value={gridCols}
-              onChange={(e) => setGridCols(Number(e.target.value))}
-            />
-          </label>
-
-          <label className="control-field">
-            <span className="control-label-row">
-              <span>Tracer Speed</span>
-              <span className="mono-val">{formatNum(flowSpeed, 2)}×</span>
-            </span>
-            <input
-              className="range-slider"
-              type="range"
-              min={0.25}
-              max={2.0}
-              step={0.05}
-              value={flowSpeed}
-              onChange={(e) => setFlowSpeed(Number(e.target.value))}
-            />
-          </label>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+          {(['x', 'y'] as const).map((key) => (
+            <label key={key}>
+              {free ? 'Probe' : active ? 'B' : 'A'} · {key} {fmt(probe[key])}
+              <input
+                className="range-slider"
+                type="range"
+                min={key === 'x' ? -3.25 : -3}
+                max={key === 'x' ? 3.25 : 3}
+                step={0.05}
+                value={probe[key]}
+                onChange={(e) => place(active, { ...probe, [key]: +e.target.value })}
+              />
+            </label>
+          ))}
         </div>
       </div>
-
       <aside className="surface-card viz-guide-panel">
-        <div>
-          <span className="eyebrow">Explore -&gt; Notice -&gt; Connect</span>
-          <h2 className="panel-heading">Vector Fields &amp; Flowlines</h2>
-        </div>
-
+        <span className="eyebrow">Explore → Notice → Connect</span>
+        <h2 className="panel-heading">Read speed from spacing</h2>
+        <MathTex tex={meta.formulaTex} />
+        <p>
+          Arrows are scaled to fit. Change their scale and check whether the particles move
+          differently.
+        </p>
         <div className="math-readout-box">
-          <div className="readout-row">
-            <span>Field</span>
-            <MathTex tex={meta.formulaTex} />
-          </div>
-          <div className="readout-row">
-            <span>Probe (x, y)</span>
-            <span className="mono-val">
-              ({formatNum(probe.x, 2)}, {formatNum(probe.y, 2)})
-            </span>
-          </div>
-          <div className="readout-row">
-            <span>
-              <MathTex tex={String.raw`\vec{F}(x,y)`} />
-            </span>
-            <span className="mono-val">
-              ⟨{formatNum(probeF.x, 2)}, {formatNum(probeF.y, 2)}⟩ (|F| ={' '}
-              {formatNum(probeMag, 2)})
-            </span>
-          </div>
-          <div className="readout-row">
-            <span>
-              <MathTex tex={String.raw`\nabla\cdot\vec{F}\;/\;\operatorname{curl}\vec{F}`} />
-            </span>
-            <span className="mono-val">
-              div = {formatNum(probeDivCurl.div, 2)}, curl ={' '}
-              {formatNum(probeDivCurl.curl, 2)}
-            </span>
-          </div>
+          <span>
+            {free ? 'Probe' : active ? 'Start B' : 'Start A'} · F = ⟨{fmt(v.x)}, {fmt(v.y)}⟩
+          </span>
+          <span>
+            Speed {fmt(Math.hypot(v.x, v.y))} · div {fmt(div)} · curl {fmt(curl)}
+          </span>
         </div>
-
-        <div className="insight-callout">{meta.description}</div>
-
-        <div className="prompt-list">
-          {DISCOVERY_PROMPTS.map((prompt) => {
-            const isActive = activePromptId === prompt.id;
-            return (
-              <button
-                key={prompt.id}
-                type="button"
-                className={`prompt-card ${isActive ? 'is-active' : ''}`}
-                onClick={() => applyPrompt(prompt)}
-              >
-                <span className="prompt-title">{prompt.title}</span>
-                <span className="prompt-desc">{prompt.description}</span>
-              </button>
-            );
-          })}
+        <div className="insight-callout">
+          {id === 'vortex'
+            ? 'Away from the center every particle sweeps the same angle in the same time. Compare the arcs at two radii. What happens at the center?'
+            : meta.description}
         </div>
+        {hints && <p>{meta.hintLabel}</p>}
+        {sliders.map((s) => (
+          <label key={s.name}>
+            {s.name} {s.v}
+            <input
+              className="range-slider"
+              type="range"
+              min={s.min}
+              max={s.max}
+              step={s.step}
+              value={s.v}
+              onChange={(e) => s.set(+e.target.value)}
+            />
+          </label>
+        ))}
       </aside>
     </div>
   );
 }
-
 export default VectorFieldsFlowViz;

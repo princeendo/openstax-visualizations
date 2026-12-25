@@ -23,6 +23,7 @@ export interface GreensRegionPreset {
 }
 
 export interface CellEdge {
+  key: string;
   points: Vec2[];
   circulation: number;
   isBoundary: boolean;
@@ -67,21 +68,13 @@ export interface GreensEvaluation {
 
 // 6-point Gauss-Legendre nodes and weights mapped to [0, 1]
 const GL_NODES_01 = [
-  0.03376524289842399,
-  0.16939530676686774,
-  0.38069040695840155,
-  0.6193095930415985,
-  0.8306046932331323,
-  0.966234757101576,
+  0.03376524289842399, 0.16939530676686774, 0.38069040695840155, 0.6193095930415985,
+  0.8306046932331323, 0.966234757101576,
 ];
 
 const GL_WEIGHTS_01 = [
-  0.08566224618958517,
-  0.1803807865240693,
-  0.23395696728634552,
-  0.23395696728634552,
-  0.1803807865240693,
-  0.08566224618958517,
+  0.08566224618958517, 0.1803807865240693, 0.23395696728634552, 0.23395696728634552,
+  0.1803807865240693, 0.08566224618958517,
 ];
 
 export const GREENS_REGIONS: GreensRegionPreset[] = [
@@ -301,7 +294,12 @@ export function evaluateGreensTheorem(
         for (const def of edgeDefs) {
           const circ = integrateLineSegment(field, def.gamma, def.dGamma);
           const pts = sampleCurvePoints(def.gamma, def.samples);
-          const edge: CellEdge = { points: pts, circulation: circ, isBoundary: def.isBoundary };
+          const edge: CellEdge = {
+            key: def.key,
+            points: pts,
+            circulation: circ,
+            isBoundary: def.isBoundary,
+          };
           edges.push(edge);
           cellCirc += circ;
 
@@ -441,11 +439,14 @@ export function evaluateGreensTheorem(
         let cellCirc = 0;
 
         for (const def of edgeDefs) {
-          const circ = def.isDegenerate
-            ? 0
-            : integrateLineSegment(field, def.gamma, def.dGamma);
+          const circ = def.isDegenerate ? 0 : integrateLineSegment(field, def.gamma, def.dGamma);
           const pts = sampleCurvePoints(def.gamma, def.samples);
-          const edge: CellEdge = { points: pts, circulation: circ, isBoundary: def.isBoundary };
+          const edge: CellEdge = {
+            key: def.key,
+            points: pts,
+            circulation: circ,
+            isBoundary: def.isBoundary,
+          };
           edges.push(edge);
           cellCirc += circ;
 
@@ -535,4 +536,14 @@ export function evaluateGreensTheorem(
     interiorCancellationSum,
     maxAbsCurl,
   };
+}
+
+export function sharedWall(a: MicroCell, b: MicroCell) {
+  if (a === b) return null;
+  for (const first of a.edges) {
+    if (first.isBoundary) continue;
+    const second = b.edges.find((edge) => edge.key === first.key);
+    if (second) return { key: first.key, first: first.circulation, second: second.circulation };
+  }
+  return null;
 }

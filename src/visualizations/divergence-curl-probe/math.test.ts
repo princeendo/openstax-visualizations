@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { getProbeField, PROBE_FIELDS, sampleRingFlux } from './math';
+import { localFlow, getProbeField, PROBE_FIELDS, sampleRingFlux } from './math';
 
 describe('divergence-curl-probe math', () => {
   test('analytical partial derivatives match central finite differences across all fields', () => {
@@ -71,4 +71,18 @@ describe('divergence-curl-probe math', () => {
       expect(smallRing.averageNormalFluxDensity).toBeCloseTo(ev.divergence, 1);
     }
   });
+});
+
+test('local shear tilts a circle without area change and turns the wheel clockwise', () => {
+  const f = localFlow(getProbeField('shear').evaluate(0, 1), 1);
+  expect([f.xx, f.xy, f.yx, f.yy]).toEqual([1, 1, 0, 1]);
+  expect(f.areaRatio).toBe(1);
+  expect(f.wheelAngle).toBe(-0.5);
+});
+test('local ring area follows divergence in every field', () => {
+  for (const m of PROBE_FIELDS) {
+    const e = m.evaluate(m.defaultPos.x, m.defaultPos.y);
+    const f = localFlow(e, 0.2);
+    expect(f.xx * f.yy - f.xy * f.yx).toBeCloseTo(Math.exp(e.divergence * 0.2), 10);
+  }
 });

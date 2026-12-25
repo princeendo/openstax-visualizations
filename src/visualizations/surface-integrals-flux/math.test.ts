@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { type Camera3D } from '../shared/projection3d';
-import { evaluateSurfaceFlux, type FluxFieldId, type FluxSurfaceId } from './math';
+import { diskFlux, evaluateSurfaceFlux, type FluxFieldId, type FluxSurfaceId } from './math';
 
 const TEST_CAMERA: Camera3D = {
   yaw: 0.65,
@@ -119,4 +119,22 @@ describe('surface-integrals-flux math', () => {
     expect(hemi.totalFlux).toBeCloseTo(1.2 * Math.PI * R * R * R, 5);
     expect(hemi.averageAlignment).toBeCloseTo(0.6 * R, 6);
   });
+});
+
+test('flat comparison uses the same rim and orientation, and distinguishes radial outflow', () => {
+  for (const orientation of [1, -1] as const) {
+    for (const field of ['angled-wind', 'updraft', 'radial'] as const) {
+      const cap = evaluateSurfaceFlux(
+        'paraboloid',
+        field,
+        { tilt: 0, windAngleDeg: 40, orientation, steps: 10 },
+        TEST_CAMERA,
+      );
+      const disk = diskFlux(2, field, 40, orientation);
+      if (field === 'radial') {
+        expect(disk === 0).toBe(true);
+        expect(cap.totalFlux * orientation).toBeGreaterThan(0);
+      } else expect(cap.totalFlux).toBeCloseTo(disk, 7);
+    }
+  }
 });

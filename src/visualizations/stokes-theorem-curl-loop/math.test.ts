@@ -127,3 +127,17 @@ describe('stokes-theorem-curl-loop math', () => {
     }
   });
 });
+
+test('the dome rim coincides with the same oriented disk boundary at every height', () => {
+  for (const h of [0, 0.2, 1.35, 2.4]) {
+    for (const p of sampleBoundaryCircle(16)) {
+      const q = evalDomePoint(BOUNDARY_RADIUS, Math.atan2(p.y, p.x), h);
+      expect(Math.hypot(q.x - p.x, q.y - p.y, q.z)).toBeLessThan(1e-10);
+    }
+    for (const orientation of ['cw', 'ccw'] as const) {
+      const value = (height: number) =>
+        computeStokesEvaluation('tilted-circulation', height, orientation);
+      expect(value(h).surfaceCurlFlux).toBeCloseTo(value(0).surfaceCurlFlux, 9);
+    }
+  }
+});

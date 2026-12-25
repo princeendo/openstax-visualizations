@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { type Camera3D, type Vec3 } from '../shared/projection3d';
 import {
   DIV_FIELDS,
+  splitCube,
   computeDivergenceEvaluation,
   evalDivField,
   evalDivergenceScalar,
@@ -32,10 +33,7 @@ describe('divergence-theorem-flux math', () => {
   test('analytical divergence matches numerical finite differences for all presets', () => {
     const pt: Vec3 = { x: 0.9, y: -1.3, z: 0.7 };
     for (const preset of DIV_FIELDS) {
-      expect(evalDivergenceScalar(preset.id, pt)).toBeCloseTo(
-        finiteDiffDiv(preset.id, pt),
-        6,
-      );
+      expect(evalDivergenceScalar(preset.id, pt)).toBeCloseTo(finiteDiffDiv(preset.id, pt), 6);
     }
   });
 
@@ -100,4 +98,18 @@ describe('divergence-theorem-flux math', () => {
       }
     }
   });
+});
+
+test('each sub-box balances independently and opposite shared-face fluxes cancel', () => {
+  for (const field of DIV_FIELDS) {
+    const cube = computeDivergenceEvaluation(field.id, 'cube', 1.6);
+    for (const z of [-1, 0, 0.6]) {
+      const [below, above] = splitCube(field.id, cube, z);
+      expect(below.shared + above.shared).toBe(0);
+      expect(below.outer + above.outer).toBeCloseTo(cube.surfaceFlux, 9);
+      for (const part of [below, above])
+        expect(part.outer + part.shared).toBeCloseTo(part.source, 9);
+      if (z !== 0) expect(Math.abs(below.shared)).toBeGreaterThan(0);
+    }
+  }
 });

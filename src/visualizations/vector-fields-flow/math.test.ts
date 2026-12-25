@@ -109,3 +109,17 @@ describe('vector-fields-flow math', () => {
     }
   });
 });
+
+import { timedTrail } from './math';
+test('vortex equal clock marks have equal angles and radii scale travel', () => {
+  const a = timedTrail('vortex', { x: 1, y: 0 }, 128),
+    b = timedTrail('vortex', { x: 2, y: 0 }, 128);
+  expect(a.marks.length).toBe(17);
+  expect(b.distance / a.distance).toBeCloseTo(2, 10);
+  a.marks.forEach((p, i) => {
+    expect(p.x).toBeCloseTo(Math.cos((i * Math.PI) / 8), 5);
+    expect(p.y).toBeCloseTo(Math.sin((i * Math.PI) / 8), 5);
+  });
+  expect(timedTrail('source', { x: 1, y: 0 }, 128).exited).toBe(true);
+  expect(timedTrail('vortex', { x: 0, y: 0 }, 128).distance).toBe(0);
+});

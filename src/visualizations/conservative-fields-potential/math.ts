@@ -72,16 +72,10 @@ export const CONSERVATIVE_PRESETS: ConservativePresetMeta[] = [
 ];
 
 export function getConservativePreset(id: ConservativePresetId): ConservativePresetMeta {
-  return (
-    CONSERVATIVE_PRESETS.find((p) => p.id === id) ?? CONSERVATIVE_PRESETS[0]
-  );
+  return CONSERVATIVE_PRESETS.find((p) => p.id === id) ?? CONSERVATIVE_PRESETS[0];
 }
 
-export function evalPotential(
-  presetId: ConservativePresetId,
-  x: number,
-  y: number,
-): number | null {
+export function evalPotential(presetId: ConservativePresetId, x: number, y: number): number | null {
   switch (presetId) {
     case 'saddle-grad':
       return 0.5 * (x * x - y * y) + 0.6 * x;
@@ -92,11 +86,7 @@ export function evalPotential(
   }
 }
 
-export function evalConservativeField(
-  presetId: ConservativePresetId,
-  x: number,
-  y: number,
-): Vec2 {
+export function evalConservativeField(presetId: ConservativePresetId, x: number, y: number): Vec2 {
   switch (presetId) {
     case 'saddle-grad':
       return { x: x + 0.6, y: -y };
@@ -145,16 +135,10 @@ export function evalQuadraticThroughMid(
 
 // 4-point Gauss-Legendre nodes and weights on [-1, 1]
 const GL4_NODES = [
-  -0.8611363115940526,
-  -0.3399810435848563,
-  0.3399810435848563,
-  0.8611363115940526,
+  -0.8611363115940526, -0.3399810435848563, 0.3399810435848563, 0.8611363115940526,
 ];
 const GL4_WEIGHTS = [
-  0.3478548451374538,
-  0.6521451548625461,
-  0.6521451548625461,
-  0.3478548451374538,
+  0.3478548451374538, 0.6521451548625461, 0.6521451548625461, 0.3478548451374538,
 ];
 
 /**
@@ -218,12 +202,7 @@ export function computeSignedLoopArea(
   return 0.5 * integral;
 }
 
-export function sampleCurvePolyline(
-  a: Vec2,
-  m: Vec2,
-  b: Vec2,
-  steps = 44,
-): Vec2[] {
+export function sampleCurvePolyline(a: Vec2, m: Vec2, b: Vec2, steps = 44): Vec2[] {
   const pts: Vec2[] = [];
   for (let i = 0; i <= steps; i += 1) {
     pts.push(evalQuadraticThroughMid(a, m, b, i / steps).pos);
@@ -322,19 +301,19 @@ export function buildPotentialContours(
         const vTL = values[i][j + 1] - level;
 
         const crossings: Vec2[] = [];
-        if ((vBL < 0) !== (vBR < 0)) {
+        if (vBL < 0 !== vBR < 0) {
           const pt = interpolateZero(pBL, pBR, vBL, vBR);
           if (pt) crossings.push(pt);
         }
-        if ((vBR < 0) !== (vTR < 0)) {
+        if (vBR < 0 !== vTR < 0) {
           const pt = interpolateZero(pBR, pTR, vBR, vTR);
           if (pt) crossings.push(pt);
         }
-        if ((vTR < 0) !== (vTL < 0)) {
+        if (vTR < 0 !== vTL < 0) {
           const pt = interpolateZero(pTR, pTL, vTR, vTL);
           if (pt) crossings.push(pt);
         }
-        if ((vTL < 0) !== (vBL < 0)) {
+        if (vTL < 0 !== vBL < 0) {
           const pt = interpolateZero(pTL, pBL, vTL, vBL);
           if (pt) crossings.push(pt);
         }
@@ -350,4 +329,29 @@ export function buildPotentialContours(
   }
 
   return segments;
+}
+
+export function angularField(x: number, y: number): Vec2 | null {
+  const d = x * x + y * y;
+  return d === 0 ? null : { x: -y / d, y: x / d };
+}
+
+// Two unit semicircles from (-1,h) to (1,h). F·dr is dθ, so the
+// lower arc picks up an extra turn only when the origin is inside.
+export function puncturedLoop(height: number) {
+  const h = clamp(height, 0, 2);
+  const arc = (sign: number) =>
+    Array.from({ length: 65 }, (_, k) => {
+      const t = (k * Math.PI) / 64;
+      return { x: -Math.cos(t), y: h + sign * Math.sin(t) };
+    });
+  const workC1 = 2 * Math.atan(h) - Math.PI;
+  const workC2 = h === 1 ? null : h < 1 ? workC1 + 2 * Math.PI : workC1;
+  return {
+    c1Points: arc(1),
+    c2Points: arc(-1),
+    workC1,
+    workC2,
+    loopCirculation: workC2 === null ? null : workC1 - workC2,
+  };
 }
