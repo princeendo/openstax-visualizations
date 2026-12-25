@@ -247,3 +247,12 @@ Each chapter has its own color grammar and directions. Required changes per roun
 | `lines-planes-3d` | 0+0, 0+0, 0+0 | complete |
 | `quadric-surfaces` | 0+0, 0+0, 0+0 | complete |
 | `cylindrical-spherical-coords` | 0+1, 0+0, 0+0 | complete |
+
+### [Calculus Volume 3, Chapter 3 — Vector-Valued Functions](insight-review/v3-ch3.md)
+
+| Exhibit | Rounds | Result |
+| --- | --- | --- |
+| `space-curves-3d` | 0+0, 0+0, 0+0 | complete |
+| `vector-func-calculus` | 0+0, 0+0, 0+0 | complete |
+| `curvature-osculating` | 1+0, 0+0, 0+1, 0+0, 0+0 | complete |
+| `motion-tnb-frame` | 1+1, 0+0, 0+0 | complete |

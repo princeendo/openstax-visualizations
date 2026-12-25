@@ -1,11 +1,7 @@
 import { clamp } from '../shared/plot';
 import { norm3, type Vec3 } from '../shared/projection3d';
 
-export type SpaceCurvePresetId =
-  | 'helix'
-  | 'twisted-cubic'
-  | 'toroidal-coil'
-  | 'cylinder-ellipse';
+export type SpaceCurvePresetId = 'helix' | 'twisted-cubic' | 'toroidal-coil' | 'cylinder-ellipse';
 
 export interface SpaceCurvePreset {
   id: SpaceCurvePresetId;
@@ -35,7 +31,7 @@ export interface SpaceCurveSample {
 }
 
 export const DEFAULT_SHADOW_PLANES: ShadowPlanes = {
-  floorZ: -3.0,
+  floorZ: -3.2,
   wallY: -3.2,
   wallX: -3.2,
 };
@@ -206,4 +202,31 @@ export function projectShadowPoints(
   planes: ShadowPlanes = DEFAULT_SHADOW_PLANES,
 ): Vec3[] {
   return points.map((pt) => projectToShadowPlane(pt, plane, planes));
+}
+
+export const planes = ['xy', 'xz', 'yz'] as const;
+export type Plane = (typeof planes)[number];
+export function coordinates(p: Vec3, plane: Plane) {
+  return { u: plane === 'yz' ? p.y : p.x, v: plane === 'xy' ? p.y : p.z };
+}
+
+// Repeated turns of the helix have the same floor shadow. Keep the turn
+// closest to the current parameter rather than jumping back to the first.
+export function closestTime(meta: SpaceCurvePreset, plane: Plane, u: number, v: number, t: number) {
+  let best = t,
+    distance = Infinity;
+  const count = meta.sampleSteps * 6;
+  for (let i = 0; i <= count; i++) {
+    const time = meta.tMin + ((meta.tMax - meta.tMin) * i) / count;
+    const p = coordinates(evaluateSpaceCurvePoint(meta.id, time), plane);
+    const d = (p.u - u) ** 2 + (p.v - v) ** 2;
+    if (
+      d < distance - 1e-10 ||
+      (Math.abs(d - distance) < 1e-10 && Math.abs(time - t) < Math.abs(best - t))
+    ) {
+      best = time;
+      distance = d;
+    }
+  }
+  return best;
 }

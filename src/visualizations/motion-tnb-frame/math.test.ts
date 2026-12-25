@@ -1,10 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { add3, cross3, dot3, norm3 } from '../shared/projection3d';
-import {
-  MOTION_PRESETS,
-  buildOsculatingPlaneCorners,
-  evaluateMotionTnb,
-} from './math';
+import { MOTION_PRESETS, buildOsculatingPlaneCorners, evaluateMotionTnb } from './math';
 
 describe('motion-tnb-frame math', () => {
   test('Frenet frame {T, N, B} is right-handed orthonormal across all presets', () => {
@@ -61,10 +57,9 @@ describe('motion-tnb-frame math', () => {
     expect(late.aT).toBeGreaterThan(0);
   });
 
-  test('elliptical orbit flips sign of tangential acceleration as it speeds up and slows down', () => {
+  test('wavy orbit flips sign of tangential acceleration as it speeds up and slows down', () => {
     const speedingUp = evaluateMotionTnb('orbit', Math.PI / 4);
     const slowingDown = evaluateMotionTnb('orbit', (3 * Math.PI) / 4);
-    // At t = pi/4 moving from x=2.6 toward y=1.4: radius shrinks? Wait: v_x=-2.6sin, v_y=1.4cos
     // Let's check exact sign: a_T changes sign between pi/4 and 3pi/4
     expect(speedingUp.aT * slowingDown.aT).toBeLessThan(0);
   });
@@ -82,4 +77,17 @@ describe('motion-tnb-frame math', () => {
       expect(dot3(offset, ev.B)).toBeCloseTo(0, 8);
     }
   });
+});
+
+test('the signed projection on velocity gives the slope of the speed graph', () => {
+  for (const preset of MOTION_PRESETS) {
+    for (const fraction of [0.1, 0.25, 0.63, 0.89]) {
+      const t = preset.tMax * fraction;
+      const h = 1e-5;
+      const slope =
+        (evaluateMotionTnb(preset.id, t + h).speed - evaluateMotionTnb(preset.id, t - h).speed) /
+        (2 * h);
+      expect(slope).toBeCloseTo(evaluateMotionTnb(preset.id, t).aT, 7);
+    }
+  }
 });

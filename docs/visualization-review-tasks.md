@@ -146,10 +146,10 @@ Reworked in the [insight review](insight-review.md) pilot.
 
 ### Volume 3, chapter 3 · Vector-Valued Functions
 
-- [ ] **V3 §3.1 · [Space Curves & Coordinate-Plane Shadows](../src/visualizations/space-curves-3d/index.tsx)** — Give the wall projections individual toggles. Start the helix with the floor trace alone, add the vertical component, and then reveal the remaining projections on demand.
-- [ ] **V3 §3.2 · [Calculus of Vector-Valued Functions: Secant Chord → Tangent](../src/visualizations/vector-func-calculus/index.tsx)** — For the shrinking-secant activity, anchor Δr and Δr/Δt side by side. Keep a common scale visible so students can see why one vector shrinks while the other approaches velocity.
-- [ ] **V3 §3.3 · [Arc Length & Curvature: The Osculating Circle](../src/visualizations/curvature-osculating/index.tsx)** — Include a dimensioned arc-length increment on the curve and the corresponding tangent turning angle. Their ratio connects the osculating circle’s radius to the definition of curvature.
-- [ ] **V3 §3.4 · [Motion in Space: Tangential vs. Normal Acceleration](../src/visualizations/motion-tnb-frame/index.tsx)** — Start the constant-speed helix with just velocity and acceleration. Let students reveal T, N and B in order, keeping the zero tangential component next to the velocity arrow.
+- [x] **V3 §3.1 · [Space Curves & Coordinate-Plane Shadows](../src/visualizations/space-curves-3d/index.tsx)** — Give the wall projections individual toggles. Start the helix with the floor trace alone, add the vertical component, and then reveal the remaining projections on demand.
+- [x] **V3 §3.2 · [Calculus of Vector-Valued Functions: Secant Chord → Tangent](../src/visualizations/vector-func-calculus/index.tsx)** — For the shrinking-secant activity, anchor Δr and Δr/Δt side by side. Keep a common scale visible so students can see why one vector shrinks while the other approaches velocity.
+- [x] **V3 §3.3 · [Arc Length & Curvature: The Osculating Circle](../src/visualizations/curvature-osculating/index.tsx)** — Include a dimensioned arc-length increment on the curve and the corresponding tangent turning angle. Their ratio connects the osculating circle’s radius to the definition of curvature.
+- [x] **V3 §3.4 · [Motion in Space: Tangential vs. Normal Acceleration](../src/visualizations/motion-tnb-frame/index.tsx)** — Start the constant-speed helix with just velocity and acceleration. Let students reveal T, N and B in order, keeping the zero tangential component next to the velocity arrow.
 
 ### Volume 3, chapter 4 · Differentiation of Functions of Several Variables
 

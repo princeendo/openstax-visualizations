@@ -607,7 +607,7 @@ export const CALCULUS_VOLUMES: VolumeSpec[] = [
             status: 'interactive',
             visualizationIds: ['space-curves-3d'],
             intuitionPrompt:
-              'Trace helices and twisted cubics alongside their xy, xz, and yz coordinate shadows.',
+              'After one turn of a helix, which shadows return to their starting points?',
           },
         ),
         s(
@@ -618,20 +618,20 @@ export const CALCULUS_VOLUMES: VolumeSpec[] = [
             status: 'interactive',
             visualizationIds: ['vector-func-calculus'],
             intuitionPrompt:
-              'Shrink Δt → 0 along a 3D curve and watch (r(t+Δt) − r(t))/Δt lock onto velocity r′(t).',
+              'Shrink the time step. What happens to displacement and to displacement divided by time?',
           },
         ),
         s('3.3', 'Arc Length and Curvature', '3-3-arc-length-and-curvature', {
           status: 'interactive',
           visualizationIds: ['curvature-osculating'],
           intuitionPrompt:
-            'Slide along curves to feel sharp bends shrink the kissing osculating circle radius R = 1/κ.',
+            'Walk equal distances along an ellipse. Where does the tangent turn through a larger angle?',
         }),
         s('3.4', 'Motion in Space', '3-4-motion-in-space', {
           status: 'interactive',
           visualizationIds: ['motion-tnb-frame'],
           intuitionPrompt:
-            'Split acceleration into speed-changing tangential a_T T and curve-bending normal a_N N.',
+            'Can a particle accelerate while its speed stays constant? Compare the arrows with the speed graph.',
         }),
       ]),
       ch(4, 'Differentiation of Functions of Several Variables', [

@@ -42,7 +42,6 @@ export const CURVATURE_VIEWPORT: ViewportBounds = {
 };
 
 export const MAX_RENDERED_RADIUS = 20;
-export const MIN_RENDERED_KAPPA = 0.04;
 
 export const CURVATURE_PRESETS: CurvaturePreset[] = [
   {
@@ -148,10 +147,7 @@ export function computeArcLength(
   return (sum * dt) / 3;
 }
 
-export function evaluateCurvature(
-  preset: CurvaturePresetId,
-  rawT: number,
-): CurvatureEvaluation {
+export function evaluateCurvature(preset: CurvaturePresetId, rawT: number): CurvatureEvaluation {
   const meta = getCurvaturePreset(preset);
   const t = clamp(rawT, meta.tMin, meta.tMax);
   const k = evaluateCurveKinematics(preset, t);
@@ -168,8 +164,8 @@ export function evaluateCurvature(
   const nx = -sign * ty;
   const ny = sign * tx;
 
-  const isInflection = kappa < MIN_RENDERED_KAPPA;
-  const radius = kappa > 1e-9 ? 1 / kappa : Infinity;
+  const isInflection = kappa < 1e-12;
+  const radius = !isInflection ? 1 / kappa : Infinity;
   const center =
     !isInflection && radius <= MAX_RENDERED_RADIUS
       ? { x: k.x + radius * nx, y: k.y + radius * ny }
@@ -255,4 +251,23 @@ export function findNearestCurvatureT(
   }
 
   return bestT;
+}
+
+// Every preset has speed >= 1, so length bounds the parameter increment.
+// Closed curves can continue through the seam without clamping the endpoint.
+export function measureTurn(id: CurvaturePresetId, t: number, length: number) {
+  let lo = t,
+    hi = t + length;
+  for (let i = 0; i < 36; i++) {
+    const mid = (lo + hi) / 2;
+    if (computeArcLength(id, t, mid) < length) lo = mid;
+    else hi = mid;
+  }
+  const start = evaluateCurveKinematics(id, t),
+    end = evaluateCurveKinematics(id, hi);
+  const angle = Math.atan2(
+    start.dx * end.dy - start.dy * end.dx,
+    start.dx * end.dx + start.dy * end.dy,
+  );
+  return { endT: hi, end, angle, rate: Math.abs(angle) / length };
 }

@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import {
   DEFAULT_SHADOW_PLANES,
+  closestTime,
+  coordinates,
+  getSpaceCurvePreset,
   SPACE_CURVE_PRESETS,
   evaluateSpaceCurve,
   evaluateSpaceCurvePoint,
@@ -95,4 +98,17 @@ describe('space-curves-3d math', () => {
       }
     }
   });
+});
+
+test('a full turn preserves the floor dot while changing both wall heights', () => {
+  const t = 0.8;
+  const p = evaluateSpaceCurvePoint('helix', t);
+  const q = evaluateSpaceCurvePoint('helix', t + 2 * Math.PI);
+  expect(p.x).toBeCloseTo(q.x, 10);
+  expect(p.y).toBeCloseTo(q.y, 10);
+  expect(coordinates(q, 'xz').v - coordinates(p, 'yz').v).toBeCloseTo(0.64 * Math.PI, 10);
+  expect(closestTime(getSpaceCurvePreset('helix'), 'xy', p.x, p.y, 7)).toBeCloseTo(
+    t + 2 * Math.PI,
+    1,
+  );
 });

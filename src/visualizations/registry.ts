@@ -571,28 +571,28 @@ export const VISUALIZATION_REGISTRY: Record<string, VisualizationMeta> = {
     id: 'space-curves-3d',
     title: 'Space Curves & Coordinate-Plane Shadows',
     subtitle:
-      'Trace a 3D space curve r(t) while projecting its shadows onto the floor (xy) and walls (xz, yz) to see 1D harmonics weave into 3D.',
+      'Start with a shadow on the floor. Add height and compare the two wall views.',
     component: lazy(() => import('./space-curves-3d')),
   },
   'vector-func-calculus': {
     id: 'vector-func-calculus',
     title: 'Calculus of Vector-Valued Functions: Secant Chord → Tangent',
     subtitle:
-      "Shrink Δt toward 0 along a space curve and watch the scaled chord (r(t+Δt) − r(t))/Δt align with velocity r'(t).",
+      "Compare displacement and average velocity on matching rulers as the time step shrinks.",
     component: lazy(() => import('./vector-func-calculus')),
   },
   'curvature-osculating': {
     id: 'curvature-osculating',
     title: 'Arc Length & Curvature: The Osculating Circle',
     subtitle:
-      'Slide along curves to feel tight bends shrink the kissing osculating circle radius R = 1/κ while straight stretches send R → ∞.',
+      'Compare the turn over equal distances, then shorten the arc to measure curvature at a point.',
     component: lazy(() => import('./curvature-osculating')),
   },
   'motion-tnb-frame': {
     id: 'motion-tnb-frame',
     title: 'Motion in Space: Tangential vs. Normal Acceleration',
     subtitle:
-      'Watch a moving particle split total acceleration a into speed-changing a_T T and path-bending a_N N inside its Frenet TNB frame.',
+      'Compare the changing direction of velocity with the slope of the speed graph. Reveal the moving frame one direction at a time.',
     component: lazy(() => import('./motion-tnb-frame')),
   },
   'multivariable-surfaces-contours': {

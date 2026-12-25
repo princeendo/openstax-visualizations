@@ -19,7 +19,6 @@ export interface MotionPreset {
   tMin: number;
   tMax: number;
   defaultT: number;
-  accelScale: number;
   sampleSteps: number;
 }
 
@@ -47,27 +46,24 @@ export const MOTION_PRESETS: MotionPreset[] = [
     tMin: 0,
     tMax: 3 * Math.PI,
     defaultT: 1.8,
-    accelScale: 0.72,
     sampleSteps: 220,
   },
   {
     id: 'spiral',
-    label: 'Accelerating Spiral',
+    label: 'Spiral',
     formulaTex: String.raw`\vec{r}(t) = \langle (1+0.14t)\cos t,\; (1+0.14t)\sin t,\; 0.25t - 1.0 \rangle`,
     tMin: 0,
     tMax: 3 * Math.PI,
     defaultT: 4.1,
-    accelScale: 0.56,
     sampleSteps: 240,
   },
   {
     id: 'orbit',
-    label: 'Elliptical Orbit',
+    label: 'Wavy orbit',
     formulaTex: String.raw`\vec{r}(t) = \langle 2.6\cos t,\; 1.4\sin t,\; 0.5\sin 2t \rangle`,
     tMin: 0,
     tMax: 2 * Math.PI,
     defaultT: 0.85,
-    accelScale: 0.52,
     sampleSteps: 200,
   },
 ];
@@ -76,7 +72,10 @@ export function getMotionPreset(id: MotionPresetId): MotionPreset {
   return MOTION_PRESETS.find((p) => p.id === id) ?? MOTION_PRESETS[0];
 }
 
-export function evaluateMotionKinematics(preset: MotionPresetId, t: number): {
+export function evaluateMotionKinematics(
+  preset: MotionPresetId,
+  t: number,
+): {
   position: Vec3;
   velocity: Vec3;
   acceleration: Vec3;
@@ -144,10 +143,7 @@ export function evaluateMotionKinematics(preset: MotionPresetId, t: number): {
   }
 }
 
-export function evaluateMotionTnb(
-  preset: MotionPresetId,
-  rawT: number,
-): MotionTnbEvaluation {
+export function evaluateMotionTnb(preset: MotionPresetId, rawT: number): MotionTnbEvaluation {
   const meta = getMotionPreset(preset);
   const t = clamp(rawT, meta.tMin, meta.tMax);
   const { position, velocity, acceleration } = evaluateMotionKinematics(preset, t);

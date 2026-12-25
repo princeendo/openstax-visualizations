@@ -3,6 +3,7 @@ import {
   CURVATURE_PRESETS,
   CURVATURE_VIEWPORT,
   computeArcLength,
+  measureTurn,
   evaluateCurvature,
   findNearestCurvatureT,
 } from './math';
@@ -69,4 +70,23 @@ describe('curvature-osculating math', () => {
       expect(Number.isFinite(ev.arcLength)).toBe(true);
     }
   });
+});
+
+test('fixed distance crosses the circle seam at constant turn per unit length', () => {
+  const t = 2 * Math.PI - 0.05;
+  const m = measureTurn('circle', t, 0.8);
+  expect(m.endT).toBeGreaterThan(2 * Math.PI);
+  expect(m.rate).toBeCloseTo(1 / 2.2, 9);
+});
+test('equal arcs turn more at the sharp end and approach local curvature as they shrink', () => {
+  const m = measureTurn('ellipse', 0, 0.8);
+  expect(computeArcLength('ellipse', 0, m.endT)).toBeCloseTo(0.8, 9);
+  expect(m.rate).toBeGreaterThan(measureTurn('ellipse', Math.PI / 2, 0.8).rate);
+  expect(measureTurn('ellipse', 0, 0.001).rate).toBeCloseTo(3 / 1.4 ** 2, 5);
+});
+test('a large finite circle near an inflection can exceed the rendering limit', () => {
+  const e = evaluateCurvature('sine', 0.01);
+  expect(e.center).toBeNull();
+  expect(e.isInflection).toBe(false);
+  expect(Number.isFinite(e.radius)).toBe(true);
 });

@@ -1,654 +1,376 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { MathTex } from '../../components/MathTex';
-import { Axes3D } from '../shared/Axes3D';
-import { clamp, formatNum } from '../shared/plot';
-import {
-  add3,
-  arrowHead2D,
-  build3DPolylinePath,
-  project3D,
-  scale3,
-  type Camera3D,
-} from '../shared/projection3d';
+import { clamp } from '../shared/plot';
+import { add3, build3DPolylinePath, project3D, type Vec3 } from '../shared/projection3d';
+import { fitOrbit } from '../shared/fitOrbit';
+import { ScreenArrow } from '../shared/ScreenArrow';
 import { useOrbitCamera } from '../shared/useOrbitCamera';
 import {
   MOTION_PRESETS,
   buildOsculatingPlaneCorners,
   evaluateMotionTnb,
-  getMotionPreset,
   sampleMotionCurve,
-  type MotionPresetId,
 } from './math';
 
-const SVG_WIDTH = 800;
-const SVG_HEIGHT = 550;
-
-interface DiscoveryPrompt {
-  id: string;
-  title: string;
-  description: string;
-  preset: MotionPresetId;
-  t: number;
-  showB: boolean;
-}
-
-const DISCOVERY_PROMPTS: DiscoveryPrompt[] = [
-  {
-    id: 'helix-zero-at',
-    title: '1. Uniform helix has a_T = 0 (a ⊥ v)',
-    description:
-      'On the Helix, speed |v| never changes, so tangential acceleration a_T = 0! All acceleration points straight inward along N (centripetal bending a = a_N N).',
-    preset: 'helix',
-    t: 2.1,
-    showB: true,
-  },
-  {
-    id: 'spiral-speed-up',
-    title: '2. Speeding up aligns a_T with T',
-    description:
-      'On the Accelerating Spiral, the outward-widening path forces the particle faster and faster, creating a forward a_T T leg that tilts total acceleration a ahead of N.',
-    preset: 'spiral',
-    t: 4.8,
-    showB: true,
-  },
-  {
-    id: 'orbit-tight-bend',
-    title: '3. Tight bends boost a_N = κv²',
-    description:
-      'Compare the sharp end of the Elliptical Orbit (t ≈ π) against its flatter middle: high curvature κ and speed combine to spike normal acceleration a_N = κ|v|².',
-    preset: 'orbit',
-    t: 2.95,
-    showB: false,
-  },
-];
-
+const axis = 'var(--math-axis-label)';
+const curve = 'var(--math-curve)';
+const active = 'var(--math-parameter)';
+const velocity = 'var(--math-tangent)';
+const accel = 'var(--math-secant)';
+const binormal = 'var(--math-area)';
+const fmt = (v: number) => Number(v.toFixed(3));
+const base = { x: 269, y: 130 };
+const unit = 32;
+const formulas = {
+  helix: ['x=2.1\\cos t', 'y=2.1\\sin t', 'z=0.35t-1.2'],
+  spiral: ['x=(1+0.14t)\\cos t', 'y=(1+0.14t)\\sin t', 'z=0.25t-1'],
+  orbit: ['x=2.6\\cos t', 'y=1.4\\sin t', 'z=0.5\\sin(2t)'],
+};
 export function MotionTnbFrameViz() {
-  const [preset, setPreset] = useState<MotionPresetId>('helix');
-  const [t, setT] = useState<number>(1.8);
-  const [showB, setShowB] = useState<boolean>(true);
-  const [isPlaying, setIsPlaying] = useState<boolean>(false);
-  const [activePromptId, setActivePromptId] = useState<string>('');
-
-  const { yaw, pitch, resetView, isOrbiting, orbitHandlers } = useOrbitCamera({
-    yaw: 0.68,
-    pitch: 0.44,
-  });
-
-  const lastTimeRef = useRef<number | null>(null);
-  const presetMeta = getMotionPreset(preset);
-  const ev = useMemo(() => evaluateMotionTnb(preset, t), [preset, t]);
-
-  const camera: Camera3D = useMemo(
-    () => ({
-      yaw,
-      pitch,
-      scale: 65,
-      cx: 400,
-      cy: 290,
-      distance: 18,
-    }),
-    [yaw, pitch],
+  const [meta, setMeta] = useState(MOTION_PRESETS[0]);
+  const [t, setT] = useState(meta.defaultT);
+  const [level, setLevel] = useState(0);
+  const [play, setPlay] = useState(false);
+  const drag = useRef(false);
+  const { yaw, pitch, resetView, orbitHandlers } = useOrbitCamera({ yaw: -0.68, pitch: 0.54 });
+  const { id, tMax } = meta;
+  const ev = evaluateMotionTnb(id, t);
+  const points = useMemo(() => sampleMotionCurve(id, 0, tMax, meta.sampleSteps), [meta]);
+  const samples = useMemo(
+    () => points.map((_, i) => evaluateMotionTnb(id, (tMax * i) / meta.sampleSteps)),
+    [points],
   );
-
+  const camera = useMemo(
+    () =>
+      fitOrbit(
+        samples.flatMap((e) => [
+          e.position,
+          add3(e.position, e.velocity),
+          add3(e.position, e.acceleration),
+          add3(e.position, e.B),
+          ...buildOsculatingPlaneCorners(e.position, e.T, e.N),
+        ]),
+        yaw,
+        pitch,
+        224,
+        202,
+      ),
+    [samples, yaw, pitch],
+  );
+  const origin = project3D(ev.position, camera);
+  const tip = (v: Vec3) => project3D(add3(ev.position, v), camera);
+  const X = (time: number) => 20 + (342 * time) / tMax;
+  const Y = (speed: number) => 301 - 31 * speed;
+  const A = { x: base.x + unit * ev.aT, y: base.y - unit * ev.aN };
+  const V = { x: base.x + unit * ev.speed, y: base.y };
+  const frame = [
+    { label: 'T', dir: ev.T, color: velocity },
+    { label: 'N', dir: ev.N, color: accel },
+    { label: 'B', dir: ev.B, color: binormal },
+  ];
   useEffect(() => {
-    if (!isPlaying) {
-      lastTimeRef.current = null;
-      return;
+    if (!play) return;
+    let frameId = 0,
+      last = performance.now();
+    function tick(now: number) {
+      const dt = Math.min(100, now - last) / 1000;
+      last = now;
+      setT((time) => (time + (dt * tMax) / 14) % tMax);
+      frameId = requestAnimationFrame(tick);
     }
-    let rafId = 0;
-    const speed = (presetMeta.tMax - presetMeta.tMin) / 8.5;
-    const tick = (now: number) => {
-      if (lastTimeRef.current !== null) {
-        const dt = Math.min(0.05, (now - lastTimeRef.current) / 1000);
-        setT((prev) => {
-          const next = prev + dt * speed;
-          return next > presetMeta.tMax ? presetMeta.tMin : next;
-        });
-      }
-      lastTimeRef.current = now;
-      rafId = requestAnimationFrame(tick);
-    };
-    rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
-  }, [isPlaying, presetMeta.tMin, presetMeta.tMax]);
-
-  const curvePoints = useMemo(
-    () => sampleMotionCurve(preset, presetMeta.tMin, presetMeta.tMax, presetMeta.sampleSteps),
-    [preset, presetMeta.tMin, presetMeta.tMax, presetMeta.sampleSteps],
-  );
-
-  const curvePath = useMemo(
-    () => build3DPolylinePath(curvePoints, camera),
-    [curvePoints, camera],
-  );
-
-  const pProj = useMemo(() => project3D(ev.position, camera), [ev.position, camera]);
-
-  // Osculating plane rectangle spanned by T and N at P
-  const oscPlaneSvgPoints = useMemo(() => {
-    const corners = buildOsculatingPlaneCorners(ev.position, ev.T, ev.N, 1.15, 1.15);
-    return corners
-      .map((c) => {
-        const p = project3D(c, camera);
-        return `${p.x.toFixed(1)},${p.y.toFixed(1)}`;
-      })
-      .join(' ');
-  }, [ev.position, ev.T, ev.N, camera]);
-
-  // Unit TNB triad vectors (length 1.05 world units)
-  const triadLen = 1.05;
-  const tTip = useMemo(
-    () => project3D(add3(ev.position, scale3(ev.T, triadLen)), camera),
-    [ev.position, ev.T, camera],
-  );
-  const nTip = useMemo(
-    () => project3D(add3(ev.position, scale3(ev.N, triadLen)), camera),
-    [ev.position, ev.N, camera],
-  );
-  const bTip = useMemo(
-    () => project3D(add3(ev.position, scale3(ev.B, triadLen)), camera),
-    [ev.position, ev.B, camera],
-  );
-
-  const tArrow = useMemo(() => arrowHead2D(pProj, tTip, 8), [pProj, tTip]);
-  const nArrow = useMemo(() => arrowHead2D(pProj, nTip, 8), [pProj, nTip]);
-  const bArrow = useMemo(() => arrowHead2D(pProj, bTip, 8), [pProj, bTip]);
-
-  // Scaled acceleration and its orthogonal components a_T T and a_N N
-  const aScale = presetMeta.accelScale;
-  const aTip = useMemo(
-    () => project3D(add3(ev.position, scale3(ev.acceleration, aScale)), camera),
-    [ev.position, ev.acceleration, aScale, camera],
-  );
-  const aTTip = useMemo(
-    () => project3D(add3(ev.position, scale3(ev.aTVec, aScale)), camera),
-    [ev.position, ev.aTVec, aScale, camera],
-  );
-  const aNTip = useMemo(
-    () => project3D(add3(ev.position, scale3(ev.aNVec, aScale)), camera),
-    [ev.position, ev.aNVec, aScale, camera],
-  );
-
-  const aArrow = useMemo(() => arrowHead2D(pProj, aTip, 10), [pProj, aTip]);
-  const aTArrow = useMemo(() => arrowHead2D(pProj, aTTip, 8), [pProj, aTTip]);
-  const aNArrow = useMemo(() => arrowHead2D(pProj, aNTip, 8), [pProj, aNTip]);
-
-  const selectPreset = (id: MotionPresetId) => {
-    const meta = getMotionPreset(id);
-    setIsPlaying(false);
-    setPreset(id);
-    setT(meta.defaultT);
-    setActivePromptId('');
-  };
-
-  const applyPrompt = (prompt: DiscoveryPrompt) => {
-    setIsPlaying(false);
-    setPreset(prompt.preset);
-    setT(prompt.t);
-    setShowB(prompt.showB);
-    setActivePromptId(prompt.id);
-  };
-
-  const insightText = useMemo(() => {
-    if (Math.abs(ev.aT) < 0.05) {
-      return `Purely normal acceleration (a_T ≈ 0): speed |v| = ${formatNum(ev.speed, 2)} is steady, so 100% of acceleration bends the path inward along N (a_N = ${formatNum(ev.aN, 2)}).`;
-    }
-    if (ev.aT > 0.05) {
-      return `Speeding up! Positive a_T = +${formatNum(ev.aT, 2)} pulls forward along T while a_N = ${formatNum(ev.aN, 2)} curves the trajectory inside the osculating plane.`;
-    }
-    return `Slowing down! Negative a_T = ${formatNum(ev.aT, 2)} brakes opposite to T while a_N = ${formatNum(ev.aN, 2)} steers around the bend.`;
-  }, [ev.aT, ev.aN, ev.speed]);
-
+    frameId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frameId);
+  }, [play, tMax]);
+  function move(e: React.PointerEvent<SVGSVGElement>) {
+    if (!drag.current) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    setT(clamp((((e.clientX - rect.left) * 384) / rect.width - 20) / 342, 0, 1) * tMax);
+  }
   return (
     <div className="viz-workspace">
       <div className="surface-card viz-stage-card">
         <div className="viz-toolbar">
-          <div className="preset-pills" role="group" aria-label="Space motion presets">
-            {MOTION_PRESETS.map((item) => (
+          <div className="preset-pills">
+            {MOTION_PRESETS.map((p) => (
               <button
-                key={item.id}
-                type="button"
-                className={`btn btn-sm ${preset === item.id ? 'is-selected' : ''}`}
-                onClick={() => selectPreset(item.id)}
+                key={p.id}
+                className={`btn btn-sm ${meta === p ? 'is-selected' : ''}`}
+                aria-pressed={meta === p}
+                onClick={() => {
+                  setMeta(p);
+                  setT(p.defaultT);
+                  setPlay(false);
+                }}
               >
-                {item.label}
+                {p.label}
               </button>
             ))}
           </div>
-
-          <div className="preset-pills">
-            <button
-              type="button"
-              className={`btn btn-sm ${showB ? 'is-selected' : ''}`}
-              onClick={() => {
-                setShowB((v) => !v);
-                setActivePromptId('');
-              }}
-            >
-              Show B
-            </button>
-            <button
-              type="button"
-              className={`btn btn-sm ${isPlaying ? 'btn-primary' : ''}`}
-              onClick={() => setIsPlaying((v) => !v)}
-            >
-              {isPlaying ? 'Pause' : 'Play'}
-            </button>
-            <button type="button" className="btn btn-sm" onClick={resetView}>
-              Reset View
-            </button>
-          </div>
+          <button className="btn btn-sm" onClick={resetView}>
+            Reset view
+          </button>
         </div>
-
+        <div>
+          {id === 'helix'
+            ? 'Can the velocity arrow turn without changing length?'
+            : id === 'spiral'
+              ? 'Can speed increase when acceleration points mostly across the path?'
+              : 'Where does the acceleration arrow lean backward?'}{' '}
+          Drag the speed graph to move.
+        </div>
+        <div className="readout-row">
+          <strong style={{ color: velocity }}>v · velocity</strong>
+          <strong style={{ color: accel }}>a · acceleration</strong>
+        </div>
         <div className="svg-stage-wrap">
           <svg
+            viewBox="0 0 384 296"
             className="viz-svg"
-            viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
-            role="img"
-            aria-label={`Frenet TNB frame and acceleration decomposition for ${presetMeta.label} at t = ${formatNum(ev.t, 2)}`}
-            style={{ cursor: isOrbiting ? 'grabbing' : 'grab' }}
-            {...orbitHandlers}
+            style={{ aspectRatio: '384 / 296' }}
+            fill={axis}
+            fontSize={13}
           >
-            <Axes3D camera={camera} range={3.5} />
-
-            {/* Trajectory curve */}
-            <path
-              d={curvePath}
-              fill="none"
-              stroke="var(--math-curve)"
-              strokeWidth="var(--math-curve-width)"
-              strokeLinecap="round"
-              opacity={0.75}
-              style={{ filter: 'var(--math-glow)' }}
-            />
-
-            {/* Shaded osculating plane spanned by T and N */}
-            <polygon
-              points={oscPlaneSvgPoints}
-              fill="var(--math-area)"
-              fillOpacity={0.14}
-              stroke="var(--math-area)"
-              strokeOpacity={0.5}
-              strokeWidth={1.2}
-            />
-
-            {/* Orthogonal decomposition rectangle for a = a_T T + a_N N */}
-            {Math.abs(ev.aT) > 0.04 && (
-              <g>
-                <line
-                  x1={aTTip.x}
-                  y1={aTTip.y}
-                  x2={aTip.x}
-                  y2={aTip.y}
-                  stroke="var(--math-area)"
-                  strokeWidth={1.5}
-                  strokeDasharray="4 3"
-                  opacity={0.85}
+            <svg
+              width={224}
+              height={202}
+              role="img"
+              aria-label="Drag to orbit the trajectory and its moving arrows"
+              style={{ cursor: 'grab' }}
+              {...orbitHandlers}
+            >
+              <rect width={224} height={202} fill="transparent" />
+              {level >= 2 && (
+                <path
+                  d={
+                    build3DPolylinePath(
+                      buildOsculatingPlaneCorners(ev.position, ev.T, ev.N),
+                      camera,
+                    ) + ' Z'
+                  }
+                  stroke={axis}
+                  fill={curve}
+                  fillOpacity=".1"
+                  strokeDasharray="3 3"
                 />
-                <line
-                  x1={aNTip.x}
-                  y1={aNTip.y}
-                  x2={aTip.x}
-                  y2={aTip.y}
-                  stroke="var(--math-secant)"
-                  strokeWidth={1.5}
-                  strokeDasharray="4 3"
-                  opacity={0.85}
-                />
-              </g>
-            )}
-
-            {/* Unit vectors T, N, and optional B */}
-            <line
-              x1={pProj.x}
-              y1={pProj.y}
-              x2={tTip.x}
-              y2={tTip.y}
-              stroke="var(--math-secant)"
-              strokeWidth={2.0}
-              opacity={0.78}
-            />
-            {tArrow && <polygon points={tArrow} fill="var(--math-secant)" opacity={0.85} />}
-
-            <line
-              x1={pProj.x}
-              y1={pProj.y}
-              x2={nTip.x}
-              y2={nTip.y}
-              stroke="var(--math-area)"
-              strokeWidth={2.0}
-              opacity={0.78}
-            />
-            {nArrow && <polygon points={nArrow} fill="var(--math-area)" opacity={0.85} />}
-
-            {showB && (
-              <g>
-                <line
-                  x1={pProj.x}
-                  y1={pProj.y}
-                  x2={bTip.x}
-                  y2={bTip.y}
-                  stroke="var(--math-curve)"
-                  strokeWidth={2.1}
-                  strokeDasharray="5 3"
-                />
-                {bArrow && <polygon points={bArrow} fill="var(--math-curve)" />}
-                <g
-                  transform={`translate(${clamp(bTip.x + 7, 10, SVG_WIDTH - 36)}, ${clamp(bTip.y - 12, 10, SVG_HEIGHT - 28)})`}
-                >
-                  <rect
-                    width={24}
-                    height={20}
-                    rx={4}
-                    fill="var(--math-callout-bg)"
-                    stroke="var(--math-curve)"
-                    strokeWidth={1}
+              )}
+              <path
+                d={build3DPolylinePath(points, camera)}
+                fill="none"
+                stroke={curve}
+                strokeWidth={1.7}
+              />
+              <ScreenArrow from={origin} to={tip(ev.velocity)} color={velocity} width={3} />
+              <ScreenArrow from={origin} to={tip(ev.acceleration)} color={accel} width={3} />
+              {frame.slice(0, level).map(({ label, dir, color }) => (
+                <g key={label}>
+                  <ScreenArrow from={origin} to={tip(dir)} color={color} dashed />
+                  <circle
+                    cx={tip(dir).x}
+                    cy={tip(dir).y}
+                    r={3}
+                    stroke={color}
+                    fill="var(--math-canvas-bg)"
                   />
-                  <text
-                    x={12}
-                    y={14}
-                    textAnchor="middle"
-                    fontSize="11"
-                    fontWeight="700"
-                    fontFamily="var(--font-mono)"
-                    fill="var(--math-curve)"
-                  >
-                    B
-                  </text>
                 </g>
-              </g>
+              ))}
+              <circle cx={origin.x} cy={origin.y} r={4} fill={active} />
+            </svg>
+            <path d="M224 0V202" stroke="var(--math-grid-major)" />
+            <text x={304} y={17} textAnchor="middle">
+              Moving view
+            </text>
+            {level > 0 && <path d="M230 130H373" stroke={velocity} strokeDasharray="3 3" />}
+            {level > 1 && (
+              <path
+                d={`M269 24V130 M269 ${A.y}H${A.x}V130`}
+                stroke={accel}
+                strokeDasharray="3 3"
+                fill="none"
+              />
             )}
-
-            {/* Tangential acceleration component a_T T */}
-            {Math.abs(ev.aT) > 0.04 && (
-              <g>
-                <line
-                  x1={pProj.x}
-                  y1={pProj.y}
-                  x2={aTTip.x}
-                  y2={aTTip.y}
-                  stroke="var(--math-secant)"
-                  strokeWidth={3.1}
-                  strokeLinecap="round"
+            <ScreenArrow from={base} to={V} color={velocity} width={3} />
+            <ScreenArrow from={base} to={A} color={accel} width={3} />
+            <text x={V.x + 4} y={V.y - 4} fill={velocity}>
+              v
+            </text>
+            <text
+              x={A.x}
+              y={A.y - 6}
+              textAnchor="middle"
+              fill={accel}
+              stroke="var(--math-canvas-bg)"
+              strokeWidth={3}
+              paintOrder="stroke"
+            >
+              a
+            </text>
+            <circle cx={base.x} cy={base.y} r={4} fill={active} />
+            {level > 0 && (
+              <>
+                <circle
+                  cx={base.x + unit}
+                  cy={base.y}
+                  r={3.3}
+                  stroke={velocity}
+                  fill="var(--math-canvas-bg)"
                 />
-                {aTArrow && <polygon points={aTArrow} fill="var(--math-secant)" />}
-              </g>
+                <text x={base.x + unit - 4} y={119} fill={velocity}>
+                  T
+                </text>
+              </>
             )}
-
-            {/* Normal acceleration component a_N N */}
-            {ev.aN > 0.04 && (
-              <g>
-                <line
-                  x1={pProj.x}
-                  y1={pProj.y}
-                  x2={aNTip.x}
-                  y2={aNTip.y}
-                  stroke="var(--math-area)"
-                  strokeWidth={3.1}
-                  strokeLinecap="round"
+            {level > 1 && (
+              <>
+                <circle
+                  cx={base.x}
+                  cy={base.y - unit}
+                  r={3.3}
+                  stroke={accel}
+                  fill="var(--math-canvas-bg)"
                 />
-                {aNArrow && <polygon points={aNArrow} fill="var(--math-area)" />}
-              </g>
+                <text
+                  x={base.x + (ev.aT < 0 ? 12 : -12)}
+                  y={base.y - unit + 4}
+                  textAnchor="middle"
+                  fill={accel}
+                >
+                  N
+                </text>
+              </>
             )}
-
-            {/* Total acceleration vector a */}
-            <line
-              x1={pProj.x}
-              y1={pProj.y}
-              x2={aTip.x}
-              y2={aTip.y}
-              stroke="var(--math-tangent)"
-              strokeWidth={3.2}
-              strokeLinecap="round"
-            />
-            {aArrow && <polygon points={aArrow} fill="var(--math-tangent)" />}
-
-            {/* Labels for T, N, and a */}
-            <g
-              transform={`translate(${clamp(tTip.x + 8, 10, SVG_WIDTH - 36)}, ${clamp(tTip.y - 10, 10, SVG_HEIGHT - 28)})`}
+            {level === 3 && (
+              <text x={303} y={196} textAnchor="middle" fill={binormal}>
+                B points toward you
+              </text>
+            )}
+            <text x={303} y={154} textAnchor="middle">
+              aₜ {id === 'helix' ? '=' : '≈'} {fmt(ev.aT)}
+            </text>
+            {level >= 2 && (
+              <text x={303} y={175} textAnchor="middle">
+                aₙ ≈ {fmt(ev.aN)}
+              </text>
+            )}
+            <svg
+              y={202}
+              width={384}
+              height={94}
+              role="img"
+              aria-label="Speed against time with a moving tangent"
+              style={{ cursor: 'ew-resize' }}
+              onPointerDown={(e) => {
+                e.currentTarget.setPointerCapture(e.pointerId);
+                drag.current = true;
+                setPlay(false);
+                move(e);
+              }}
+              onPointerMove={move}
+              onLostPointerCapture={() => (drag.current = false)}
             >
-              <rect
-                width={24}
-                height={20}
-                rx={4}
-                fill="var(--math-callout-bg)"
-                stroke="var(--math-secant)"
-                strokeWidth={1}
-              />
-              <text
-                x={12}
-                y={14}
-                textAnchor="middle"
-                fontSize="11"
-                fontWeight="700"
-                fontFamily="var(--font-mono)"
-                fill="var(--math-secant)"
-              >
-                T
-              </text>
-            </g>
-
-            <g
-              transform={`translate(${clamp(nTip.x + 8, 10, SVG_WIDTH - 36)}, ${clamp(nTip.y - 10, 10, SVG_HEIGHT - 28)})`}
-            >
-              <rect
-                width={24}
-                height={20}
-                rx={4}
-                fill="var(--math-callout-bg)"
-                stroke="var(--math-area)"
-                strokeWidth={1}
-              />
-              <text
-                x={12}
-                y={14}
-                textAnchor="middle"
-                fontSize="11"
-                fontWeight="700"
-                fontFamily="var(--font-mono)"
-                fill="var(--math-area)"
-              >
-                N
-              </text>
-            </g>
-
-            <g
-              transform={`translate(${clamp(aTip.x + 8, 10, SVG_WIDTH - 36)}, ${clamp(aTip.y - 10, 10, SVG_HEIGHT - 28)})`}
-            >
-              <rect
-                width={24}
-                height={20}
-                rx={4}
-                fill="var(--math-callout-bg)"
-                stroke="var(--math-tangent)"
-                strokeWidth={1}
-              />
-              <text
-                x={12}
-                y={14}
-                textAnchor="middle"
-                fontSize="11"
-                fontWeight="700"
-                fontFamily="var(--font-mono)"
-                fill="var(--math-tangent)"
-              >
-                a
-              </text>
-            </g>
-
-            {/* Moving particle */}
-            <circle
-              cx={pProj.x}
-              cy={pProj.y}
-              r={7.5}
-              fill="var(--math-handle-p)"
-              stroke="var(--math-handle-ring)"
-              strokeWidth={2.4}
-              style={{ filter: 'var(--math-glow)' }}
-            />
-
-            {/* Top-left HUD */}
-            <g transform="translate(14, 14)">
-              <rect
-                width={296}
-                height={54}
-                rx={8}
-                fill="var(--math-callout-bg)"
-                stroke="var(--math-callout-border)"
-                strokeWidth={1.2}
-              />
-              <text
-                x={12}
-                y={22}
-                fontSize="11.5"
-                fontWeight="700"
-                fontFamily="var(--font-mono)"
-                fill="var(--text-primary)"
-              >
-                |v| = {formatNum(ev.speed, 2)} | κ = {formatNum(ev.curvature, 3)}
-              </text>
-              <text
-                x={12}
-                y={41}
-                fontSize="10.8"
-                fontFamily="var(--font-mono)"
-                fill="var(--text-secondary)"
-              >
-                a_T = {formatNum(ev.aT, 2)} | a_N = {formatNum(ev.aN, 2)}
-              </text>
-            </g>
-
-            {/* Bottom-left orbit cue */}
-            <g transform={`translate(14, ${SVG_HEIGHT - 36})`}>
-              <rect
-                width={196}
-                height={24}
-                rx={6}
-                fill="var(--math-callout-bg)"
-                stroke="var(--math-callout-border)"
-                strokeWidth={1}
-              />
-              <text
-                x={10}
-                y={16}
-                fontSize="10.5"
-                fontFamily="var(--font-mono)"
-                fill="var(--text-muted)"
-              >
-                Drag anywhere to orbit 3D
-              </text>
-            </g>
+              <rect width={384} height={94} fill="transparent" />
+              <g transform="translate(0 -202)">
+                {[1, 2, 3].map((s) => (
+                  <g key={s}>
+                    <path d={`M20 ${Y(s)}H362`} stroke="var(--math-grid-major)" />
+                    <text x={6} y={Y(s) + 4}>
+                      {s}
+                    </text>
+                  </g>
+                ))}
+                <polyline
+                  points={samples.map((s) => `${X(s.t)},${Y(s.speed)}`).join(' ')}
+                  fill="none"
+                  stroke={velocity}
+                  strokeWidth={2}
+                />
+                <path d={`M${X(t)} 203V278`} stroke={active} strokeDasharray="3 2" />
+                {level >= 1 && (
+                  <line
+                    x1={X(t - 0.55)}
+                    y1={Y(ev.speed - 0.55 * ev.aT)}
+                    x2={X(t + 0.55)}
+                    y2={Y(ev.speed + 0.55 * ev.aT)}
+                    stroke={accel}
+                    strokeWidth={2}
+                    strokeDasharray="4 2"
+                  />
+                )}
+                <circle cx={X(t)} cy={Y(ev.speed)} r={4} fill={active} />
+                <text x={20} y={292}>
+                  Speed ≈ {fmt(ev.speed)}
+                </text>
+                <text x={362} y={292} textAnchor="end">
+                  t ≈ {fmt(t)}
+                </text>
+              </g>
+            </svg>
           </svg>
         </div>
-
-        <div className="viz-legend">
-          <span className="legend-item">
-            <span className="legend-swatch" style={{ background: 'var(--math-tangent)' }} />
-            Total <MathTex tex={String.raw`\vec{a}`} />
-          </span>
-          <span className="legend-item">
-            <span className="legend-swatch" style={{ background: 'var(--math-secant)' }} />
-            <MathTex tex={String.raw`a_T\vec{T}`} /> (speed change)
-          </span>
-          <span className="legend-item">
-            <span className="legend-swatch" style={{ background: 'var(--math-area)' }} />
-            <MathTex tex={String.raw`a_N\vec{N}`} /> & osculating plane
-          </span>
-          {showB && (
-            <span className="legend-item">
-              <span
-                className="legend-swatch"
-                style={{
-                  background:
-                    'repeating-linear-gradient(90deg, var(--math-curve) 0 5px, transparent 5px 8px)',
-                }}
-              />
-              Binormal <MathTex tex={String.raw`\vec{B} = \vec{T}\times\vec{N}`} />
-            </span>
+        <div className="preset-pills">
+          <button className="btn btn-sm" onClick={() => setPlay(!play)}>
+            {play ? 'Pause' : 'Play'}
+          </button>
+          <button className="btn btn-sm" onClick={() => setLevel(level === 3 ? 0 : level + 1)}>
+            {level === 3 ? 'Hide frame' : `Reveal ${frame[level].label}`}
+          </button>
+          {level > 0 && (
+            <button className="btn btn-sm" onClick={() => setLevel(level - 1)}>
+              Back
+            </button>
           )}
         </div>
-
-        <div className="viz-controls-row" style={{ gridTemplateColumns: '1fr' }}>
-          <label className="control-field">
-            <div className="control-label-row">
-              <span>Time t</span>
-              <span className="mono-val">{formatNum(ev.t, 3)}</span>
-            </div>
-            <input
-              className="range-slider"
-              type="range"
-              min={presetMeta.tMin}
-              max={presetMeta.tMax}
-              step={0.02}
-              value={ev.t}
-              onChange={(e) => {
-                setIsPlaying(false);
-                setT(Number(e.target.value));
-                setActivePromptId('');
-              }}
-            />
-          </label>
-        </div>
+        <label>
+          Time t ≈ {fmt(t)}
+          <input
+            className="range-slider"
+            type="range"
+            min="0"
+            max="1000"
+            value={Math.round((1000 * t) / tMax)}
+            aria-valuetext={String(fmt(t))}
+            onChange={(e) => {
+              setPlay(false);
+              setT((tMax * +e.target.value) / 1000);
+            }}
+          />
+        </label>
       </div>
-
       <aside className="surface-card viz-guide-panel">
+        <span className="eyebrow">Explore → Notice → Connect</span>
+        <h2 className="panel-heading">Speeding up or turning?</h2>
         <div>
-          <span className="eyebrow">Explore → Notice → Connect</span>
-          <h2 className="panel-heading">Acceleration Splits Along T and N</h2>
+          Drag the path to orbit. The right view turns with the particle so velocity always points
+          right. Read the angle there.
         </div>
-
-        <div className="math-readout-box">
-          <div className="readout-row" style={{ flexWrap: 'wrap' }}>
-            <span>Motion</span>
-            <MathTex tex={presetMeta.formulaTex} />
-          </div>
-          <div className="readout-row">
-            <span>Speed</span>
-            <MathTex tex={String.raw`\|\vec{v}\| = ${formatNum(ev.speed, 3)}`} />
-          </div>
-          <div className="readout-row">
-            <span>Tangential</span>
-            <MathTex
-              tex={String.raw`a_T = \frac{\vec{v}\cdot\vec{a}}{\|\vec{v}\|} = ${formatNum(ev.aT, 3)}`}
-            />
-          </div>
-          <div className="readout-row">
-            <span>Normal</span>
-            <MathTex
-              tex={String.raw`a_N = \frac{\|\vec{v}\times\vec{a}\|}{\|\vec{v}\|} = ${formatNum(ev.aN, 3)}`}
-            />
-          </div>
-          <div className="readout-row">
-            <span>Curvature</span>
-            <MathTex
-              tex={String.raw`\kappa = \frac{a_N}{\|\vec{v}\|^2} = ${formatNum(ev.curvature, 3)}`}
-            />
-          </div>
+        <div className="insight-callout">
+          {level === 0
+            ? 'Look for a forward or backward tilt in acceleration. Its signed component along velocity, aₜ, is the rate of change of speed.'
+            : level === 1
+              ? 'T is one unit along velocity. Compare the tilt of acceleration with the dashed slope on the speed graph.'
+              : level === 2
+                ? 'N is one unit in the direction of turning. T and N span the shaded plane. Where will their cross product point?'
+                : 'B = T × N is perpendicular to the shaded plane. Acceleration stays in the plane, with no B component.'}
         </div>
-
-        <div className="insight-callout">{insightText}</div>
-
-        <div>
-          <h3 className="panel-heading" style={{ fontSize: '1rem', marginBottom: '0.55rem' }}>
-            Try These Discoveries
-          </h3>
-          <div className="prompt-list">
-            {DISCOVERY_PROMPTS.map((prompt) => (
-              <button
-                key={prompt.id}
-                type="button"
-                className={`prompt-card ${activePromptId === prompt.id ? 'is-active' : ''}`}
-                onClick={() => applyPrompt(prompt)}
-              >
-                <span className="prompt-title">{prompt.title}</span>
-                <span className="prompt-desc">{prompt.description}</span>
-              </button>
-            ))}
+        {level >= 1 && (
+          <div>
+            Open circles mark unit tips. <MathTex tex="a_T=\frac{d}{dt}|v|" />
           </div>
-        </div>
+        )}
+        {level >= 2 && (
+          <div>
+            <MathTex tex="a_N=\kappa|v|^2" /> with curvature κ ≈ {fmt(ev.curvature)}.
+          </div>
+        )}
+        <details>
+          <summary>Position at time t</summary>
+          {formulas[id].map((f) => (
+            <div key={f}>
+              <MathTex tex={f} />
+            </div>
+          ))}
+        </details>
       </aside>
     </div>
   );
 }
-
 export default MotionTnbFrameViz;
