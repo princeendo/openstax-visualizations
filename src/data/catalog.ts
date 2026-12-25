@@ -703,7 +703,7 @@ export const CALCULUS_VOLUMES: VolumeSpec[] = [
             status: 'interactive',
             visualizationIds: ['double-integral-rect'],
             intuitionPrompt:
-              'Subdivide a rectangle into m × n volume pillars and toggle x- vs. y-slices for Fubini equality.',
+              'Why can a flat box give the exact volume under a tilted plane?',
           },
         ),
         s(
@@ -714,7 +714,7 @@ export const CALCULUS_VOLUMES: VolumeSpec[] = [
             status: 'interactive',
             visualizationIds: ['double-integral-general'],
             intuitionPrompt:
-              'Flip Type I (dy dx) and Type II (dx dy) scan strips across a curved region while holding value constant.',
+              'Which integration order turns the exponential strip into a rectangle?',
           },
         ),
         s(
@@ -725,14 +725,14 @@ export const CALCULUS_VOLUMES: VolumeSpec[] = [
             status: 'interactive',
             visualizationIds: ['double-integral-polar'],
             intuitionPrompt:
-              'Move a polar sector outward and watch outer arcs stretch proportional to r in dA = r dr dθ.',
+              'With the same angle and thickness, how much more area does an outer cell cover?',
           },
         ),
         s('5.4', 'Triple Integrals', '5-4-triple-integrals', {
           status: 'interactive',
           visualizationIds: ['triple-integral-box'],
           intuitionPrompt:
-            'Peel a 3D solid with z-slabs and vertical sticks to trace triple integral bounds 3D → 2D → 1D.',
+            'How does your choice of a point on the floor limit the height of a vertical stick?',
         }),
         s(
           '5.5',
@@ -742,7 +742,7 @@ export const CALCULUS_VOLUMES: VolumeSpec[] = [
             status: 'interactive',
             visualizationIds: ['triple-integral-cyl-sph'],
             intuitionPrompt:
-              'Compare cylindrical dV = r dz dr dθ with spherical voxels that pinch toward zero at the poles (ρ² sin φ).',
+              'Which length shrinks as a spherical cell approaches a pole?',
           },
         ),
         s(
@@ -753,7 +753,7 @@ export const CALCULUS_VOLUMES: VolumeSpec[] = [
             status: 'interactive',
             visualizationIds: ['center-of-mass-3d'],
             intuitionPrompt:
-              'Tilt lamina density ρ(x, y) to pull the center of mass (x̄, ȳ) away from the geometric centroid.',
+              'Can moving a dense layer raise the balance point without changing inertia about one axis?',
           },
         ),
         s(
@@ -764,7 +764,7 @@ export const CALCULUS_VOLUMES: VolumeSpec[] = [
             status: 'interactive',
             visualizationIds: ['jacobian-change-of-vars'],
             intuitionPrompt:
-              'Drag a probe cell in (u, v) and watch its warped (x, y) image stretch by area factor |det J|.',
+              'Can the order of three corners reverse while the area stays the same?',
           },
         ),
       ]),

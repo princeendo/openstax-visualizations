@@ -89,11 +89,7 @@ export function isInsideLamina(preset: LaminaPreset, x: number, y: number): bool
   }
 }
 
-export function evaluateDensity(
-  x: number,
-  y: number,
-  params: DensityParams,
-): number {
+export function evaluateDensity(x: number, y: number, params: DensityParams): number {
   const linear = 1 + params.kx * x + params.ky * y;
   let hotspotBump = 0;
   if (params.hotspot.weight > 0) {
@@ -123,7 +119,7 @@ export function computeLaminaProperties(
 ): LaminaProperties {
   const box = getLaminaBoundingBox(preset);
   const nx = Math.max(12, Math.floor(resolution));
-  const ny = nx + 1;
+  const ny = preset === 'l-bracket' ? nx : nx + 1;
   const dx = (box.xMax - box.xMin) / nx;
   const dy = (box.yMax - box.yMin) / ny;
   const dA = dx * dy;
@@ -242,4 +238,16 @@ export function getLaminaBoundaryPolygon(
     });
   }
   return pts;
+}
+
+// [-1,1]² × [0,3] with density one plus a half-unit layer of excess density four.
+// Each horizontal section has mean x² = mean y² = 1/3.
+export function layeredBox(height: number) {
+  const center = clamp(height, 0.25, 2.75);
+  const base = 12,
+    extra = 2 * 2 * 0.5 * 4,
+    mass = base + extra;
+  const zBar = (1.5 * base + center * extra) / mass;
+  const zSecond = base * 3 + extra * (center ** 2 + 0.5 ** 2 / 12);
+  return { center, mass, zBar, ix: mass / 3 + zSecond, iz: (2 * mass) / 3 };
 }

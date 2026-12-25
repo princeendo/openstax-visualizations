@@ -271,3 +271,15 @@ Each chapter has its own color grammar and directions. Required changes per roun
 | `lagrange-multipliers` | 0+0, 0+0, 0+0 | complete |
 
 Two extra rounds checked restored playback in §4.5. An additional mobile check caught a clipped slope in §4.6 after round three. Both reviewers repeated their checks after the layout fix.
+
+### [Calculus Volume 3, Chapter 5 — Multiple Integration](insight-review/v3-ch5.md)
+
+| Exhibit | Rounds | Result |
+| --- | --- | --- |
+| `double-integral-rect` | 0+0, 0+0, 0+0 | complete |
+| `double-integral-general` | 0+0, 0+0, 0+0 | complete |
+| `double-integral-polar` | 0+0, 0+0, 0+0 | complete |
+| `triple-integral-box` | 0+0, 0+0, 0+0 | complete |
+| `triple-integral-cyl-sph` | 0+1, 0+0, 0+0 | complete |
+| `center-of-mass-3d` | 0+0, 0+0, 0+0 | complete |
+| `jacobian-change-of-vars` | 0+0, 0+0, 0+0 | complete |

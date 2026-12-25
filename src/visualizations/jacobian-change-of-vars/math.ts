@@ -34,6 +34,8 @@ export interface ProbeCellEvaluation {
   domainArea: number;
   parallelogramArea: number;
   warpedArea: number;
+  sourceCorners: Vec2[];
+  imageCorners: Vec2[];
   parallelogramCorners: [Vec2, Vec2, Vec2, Vec2];
   warpedBoundary: Vec2[];
 }
@@ -72,10 +74,10 @@ export function getDomainConfig(preset: TransformPreset): DomainConfig {
     return {
       uvBounds: { xMin: -1.0, xMax: 2.2, yMin: -1.4, yMax: -1.4 + vSpan },
       xyBounds: { xMin: -2.0, xMax: 2.6, yMin: -2.4, yMax: -2.4 + ySpan },
-      uRange: [-0.6, 1.8],
-      vRange: [-1.0, 1.6],
-      uLines: [-0.6, 0.0, 0.6, 1.2, 1.8],
-      vLines: [-1.0, -0.35, 0.3, 0.95, 1.6],
+      uRange: [0, 1.8],
+      vRange: [0, 1.6],
+      uLines: [0, 0.45, 0.9, 1.35, 1.8],
+      vLines: [0, 0.4, 0.8, 1.2, 1.6],
     };
   }
 
@@ -94,11 +96,7 @@ export function getDomainConfig(preset: TransformPreset): DomainConfig {
   };
 }
 
-export function evaluateTransform(
-  u: number,
-  v: number,
-  params: TransformParams,
-): Vec2 {
+export function evaluateTransform(u: number, v: number, params: TransformParams): Vec2 {
   switch (params.preset) {
     case 'linear':
       return {
@@ -118,11 +116,7 @@ export function evaluateTransform(
   }
 }
 
-export function evaluateJacobian(
-  u: number,
-  v: number,
-  params: TransformParams,
-): JacobianMatrix {
+export function evaluateJacobian(u: number, v: number, params: TransformParams): JacobianMatrix {
   let xu = 0;
   let xv = 0;
   let yu = 0;
@@ -208,7 +202,22 @@ export function evaluateProbeCell(
 
   const domainArea = du * dv;
   const parallelogramArea = jac.absDet * domainArea;
-  const warpedArea = polygonArea(warpedBoundary);
+  const sourceCorners = [
+    { x: u0, y: v0 },
+    { x: u0 + du, y: v0 },
+    { x: u0 + du, y: v0 + dv },
+    { x: u0, y: v0 + dv },
+  ];
+  const imageCorners = sourceCorners.map((p) => evaluateTransform(p.x, p.y, params));
+  // Integrate |det J| over the finite rectangle. Restrict the squaring map
+  // to one quadrant to avoid counting the images of p and -p twice.
+  const warpedArea =
+    domainArea *
+    (params.preset === 'linear'
+      ? jac.absDet
+      : params.preset === 'polar'
+        ? u0 + du / 2
+        : 0.49 * (u0 * u0 + u0 * du + (du * du) / 3 + v0 * v0 + v0 * dv + (dv * dv) / 3));
 
   return {
     u0,
@@ -222,6 +231,8 @@ export function evaluateProbeCell(
     domainArea,
     parallelogramArea,
     warpedArea,
+    sourceCorners,
+    imageCorners,
     parallelogramCorners: [p0, p1, p2, p3],
     warpedBoundary,
   };

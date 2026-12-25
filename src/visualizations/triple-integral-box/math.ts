@@ -270,9 +270,24 @@ export function buildSolidWireframeEdges(preset: SolidPreset): SolidEdge[] {
   }
 
   return [
-    { points: [{ x: 0, y: 0, z: 0 }, { x: R, y: 0, z: 0 }] },
-    { points: [{ x: 0, y: 0, z: 0 }, { x: 0, y: R, z: 0 }] },
-    { points: [{ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: DOME_H }] },
+    {
+      points: [
+        { x: 0, y: 0, z: 0 },
+        { x: R, y: 0, z: 0 },
+      ],
+    },
+    {
+      points: [
+        { x: 0, y: 0, z: 0 },
+        { x: 0, y: R, z: 0 },
+      ],
+    },
+    {
+      points: [
+        { x: 0, y: 0, z: 0 },
+        { x: 0, y: 0, z: DOME_H },
+      ],
+    },
     { points: baseArc },
     { points: xParabola },
     { points: yParabola },
@@ -317,10 +332,7 @@ function makeQuad(
   };
 }
 
-export function buildSolidShellQuads(
-  preset: SolidPreset,
-  camera: Camera3D,
-): SurfaceQuad[] {
+export function buildSolidShellQuads(preset: SolidPreset, camera: Camera3D): SurfaceQuad[] {
   const quads: SurfaceQuad[] = [];
 
   if (preset === 'tetrahedron') {
@@ -400,4 +412,13 @@ export function buildSolidShellQuads(
     }
   }
   return quads;
+}
+
+// The first two bounds are independent of the horizontal comparison slice.
+export function verticalStick(id: SolidPreset, u: number, v: number) {
+  const x = clamp(u, 0, getSolidXMaxBase(id));
+  const yMax = getYMaxAt(id, x, 0);
+  const y = clamp(v, 0, yMax);
+  const roof = getZTopAt(id, x, y);
+  return { x, y, yMax, top: roof < 1e-12 ? 0 : roof };
 }

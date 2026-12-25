@@ -655,49 +655,49 @@ export const VISUALIZATION_REGISTRY: Record<string, VisualizationMeta> = {
     id: 'double-integral-rect',
     title: 'Double Integrals & Fubini Riemann Volume Boxes',
     subtitle:
-      "Subdivide a rectangle into m × n pillars under z = f(x,y) and slice along x vs. y to feel Fubini's iterated equality.",
+      'Compare the excess and missing wedges in a single midpoint column before adding the whole grid.',
     component: lazy(() => import('./double-integral-rect')),
   },
   'double-integral-general': {
     id: 'double-integral-general',
     title: 'General Regions D: Flipping dy dx ↔ dx dy',
     subtitle:
-      'Toggle Type I (vertical) and Type II (horizontal) scan strips across the same region D to see the bounds invert while the area/integral holds.',
+      'Reverse the order on a triangle and follow the change in the inner integral.',
     component: lazy(() => import('./double-integral-general')),
   },
   'double-integral-polar': {
     id: 'double-integral-polar',
     title: 'Polar Double Integrals: Why dA = r dr dθ',
     subtitle:
-      'Drag a polar sector patch radially outward to watch outer arcs stretch proportional to r—explaining the extra factor r in r dr dθ.',
+      'Pin a wedge and compare its middle arc and area with those of a second wedge.',
     component: lazy(() => import('./double-integral-polar')),
   },
   'triple-integral-box': {
     id: 'triple-integral-box',
     title: 'Triple Integrals: Slicing 3D Solids Into Slabs & Pillars',
     subtitle:
-      'Peel a 3D tetrahedron, box, or parabolic dome with a movable z-slab and y-rib to watch nested bounds trace 3D → 2D → 1D.',
+      'Drag the floor point to explore the z bounds, then compare a horizontal slice.',
     component: lazy(() => import('./triple-integral-box')),
   },
   'triple-integral-cyl-sph': {
     id: 'triple-integral-cyl-sph',
     title: '3D Volume Elements: Cylindrical vs. Spherical Voxels',
     subtitle:
-      'Slide (r, θ, z) or (ρ, θ, φ) and watch why cylindrical voxels scale by r while spherical voxels pinch as ρ² sin φ.',
+      'Inspect three edge lengths and compare their product with the integrated volume.',
     component: lazy(() => import('./triple-integral-cyl-sph')),
   },
   'center-of-mass-3d': {
     id: 'center-of-mass-3d',
-    title: 'Lamina Centers of Mass & Moments of Inertia',
+    title: 'Centers of Mass & Moments of Inertia for Plates and Solids',
     subtitle:
-      'Tilt the variable density ρ(x,y) across triangles, semicircles, and L-plates to pull the balance point (x̄, ȳ) and shift inertia.',
+      'Move mass through a solid or across a plate and compare rotation about different axes.',
     component: lazy(() => import('./center-of-mass-3d')),
   },
   'jacobian-change-of-vars': {
     id: 'jacobian-change-of-vars',
     title: 'Change of Variables & The Jacobian Area Stretch',
     subtitle:
-      'Move a unit-grid square on the (u, v) plane and watch T(u, v) shear, rotate, and scale it into a parallelogram of area |det J|.',
+      'Follow three corners through the map and compare signed determinant with area scale.',
     component: lazy(() => import('./jacobian-change-of-vars')),
   },
   'vector-fields-flow': {

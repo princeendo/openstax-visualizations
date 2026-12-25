@@ -12,8 +12,7 @@ describe('double-integral-polar math', () => {
     for (const preset of POLAR_SECTOR_PRESETS) {
       const grid = computePolarGrid(preset.id, 'one', 5, 8);
       for (const patch of grid.patches) {
-        const exactSectorArea =
-          0.5 * (patch.r1 * patch.r1 - patch.r0 * patch.r0) * patch.dTheta;
+        const exactSectorArea = 0.5 * (patch.r1 * patch.r1 - patch.r0 * patch.r0) * patch.dTheta;
         expect(patch.polarArea).toBeCloseTo(exactSectorArea, 12);
       }
       expect(grid.riemannSum).toBeCloseTo(grid.exactIntegral, 12);
@@ -25,14 +24,8 @@ describe('double-integral-polar math', () => {
     const inner = grid.patches.find((p) => p.rIdx === 0 && p.thetaIdx === 0)!;
     const outer = grid.patches.find((p) => p.rIdx === 4 && p.thetaIdx === 0)!;
 
-    expect(outer.polarArea / inner.polarArea).toBeCloseTo(
-      outer.rMid / inner.rMid,
-      12,
-    );
-    expect(outer.arcLengthMid / inner.arcLengthMid).toBeCloseTo(
-      outer.rMid / inner.rMid,
-      12,
-    );
+    expect(outer.polarArea / inner.polarArea).toBeCloseTo(outer.rMid / inner.rMid, 12);
+    expect(outer.arcLengthMid / inner.arcLengthMid).toBeCloseTo(outer.rMid / inner.rMid, 12);
   });
 
   test('origin wedge innermost ring pinches to triangle area 0.5 * dr^2 * dTheta', () => {
@@ -70,4 +63,17 @@ describe('double-integral-polar math', () => {
     expect(unwrapAngleInSector(Math.PI / 2, tMin, tMax)).toBeCloseTo(Math.PI / 2, 12);
     expect(unwrapAngleInSector(-Math.PI / 2, tMin, tMax)).toBeCloseTo(tMin, 12);
   });
+});
+
+test('any pinned pair shares the midpoint radius, arc and area ratios', () => {
+  for (const preset of POLAR_SECTOR_PRESETS) {
+    const { patches, dr } = computePolarGrid(preset.id, 'cos-mod', 8, 14);
+    const pin = patches[0];
+    for (const p of patches) {
+      const ratio = p.rMid / pin.rMid;
+      expect(p.arcLengthMid / pin.arcLengthMid).toBeCloseTo(ratio, 10);
+      expect(p.polarArea / pin.polarArea).toBeCloseTo(ratio, 10);
+      expect(p.arcLengthMid * dr).toBeCloseTo(p.polarArea, 12);
+    }
+  }
 });

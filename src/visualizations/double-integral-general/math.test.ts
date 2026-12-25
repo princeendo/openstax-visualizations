@@ -66,3 +66,18 @@ describe('double-integral-general math', () => {
     }
   });
 });
+
+test('the exponential triangle turns a non-elementary integral into a rectangle', () => {
+  const f = 'exp-square';
+  for (const x of [0, 0.35, 1, 1.95, 2]) {
+    expect(evaluateInnerStripIntegral('triangle', 'type-1', f, x)).toBeCloseTo(
+      x * Math.exp(x * x),
+      12,
+    );
+  }
+  expect(evaluateInnerStripIntegral('triangle', 'type-2', f, 2)).toBe(0);
+  for (const order of ['type-1', 'type-2'] as const) {
+    expect(numericalIteratedIntegral('triangle', order, f, 4000)).toBeCloseTo(Math.expm1(4) / 2, 4);
+    expect(buildIteratedIntegralTex('triangle', order, f)).toContain('e^{x^2}');
+  }
+});

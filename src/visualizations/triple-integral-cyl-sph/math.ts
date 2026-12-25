@@ -64,7 +64,6 @@ export function getCylindricalMetrics(p: CylindricalParams): VoxelMetrics {
   const dtheta = delta * 0.65;
   const dz = delta;
 
-  const rMid = r + 0.5 * dr;
   const jacobian = r;
   const approxVolume = r * dr * dtheta * dz;
   const exactVolume = 0.5 * ((r + dr) ** 2 - r ** 2) * dtheta * dz;
@@ -73,7 +72,7 @@ export function getCylindricalMetrics(p: CylindricalParams): VoxelMetrics {
     jacobian,
     approxVolume,
     exactVolume,
-    arcTheta: rMid * dtheta,
+    arcTheta: r * dtheta,
     arcPhiOrZ: dz,
     radialThickness: dr,
     dr,
@@ -84,16 +83,17 @@ export function getCylindricalMetrics(p: CylindricalParams): VoxelMetrics {
 
 export function getSphericalIntervals(p: SphericalParams) {
   const rho = clamp(p.rho, 0.3, 3.2);
-  const phi = clamp(p.phi, 0.08, Math.PI - 0.08);
+
   const delta = clamp(p.delta, 0.15, 0.75);
   const drho = delta;
   const dtheta = delta * 0.65;
   const targetDPhi = delta * 0.52;
 
-  const phi0 = clamp(phi - 0.5 * targetDPhi, 0.02, Math.PI - 0.06);
-  const phi1 = clamp(phi + 0.5 * targetDPhi, phi0 + 0.03, Math.PI - 0.02);
-  const dphi = phi1 - phi0;
-  const phiMid = 0.5 * (phi0 + phi1);
+  // Shift the full angular band against either pole without narrowing it.
+  const dphi = targetDPhi;
+  const phiMid = clamp(p.phi, dphi / 2, Math.PI - dphi / 2);
+  const phi0 = Math.max(0, phiMid - dphi / 2);
+  const phi1 = Math.min(Math.PI, phiMid + dphi / 2);
 
   return {
     rho0: rho,
@@ -115,9 +115,7 @@ export function getSphericalMetrics(p: SphericalParams): VoxelMetrics {
   const jacobian = iv.rho0 * iv.rho0 * sinPhi;
   const approxVolume = jacobian * iv.drho * iv.dphi * iv.dtheta;
   const exactVolume =
-    ((iv.rho1 ** 3 - iv.rho0 ** 3) / 3) *
-    (Math.cos(iv.phi0) - Math.cos(iv.phi1)) *
-    iv.dtheta;
+    ((iv.rho1 ** 3 - iv.rho0 ** 3) / 3) * (Math.cos(iv.phi0) - Math.cos(iv.phi1)) * iv.dtheta;
 
   return {
     jacobian,
@@ -182,18 +180,13 @@ function samplePatch(
     for (let j = 0; j < vSteps; j += 1) {
       const v0 = j / vSteps;
       const v1 = (j + 1) / vSteps;
-      quads.push(
-        makeQuad(fn(u0, v0), fn(u1, v0), fn(u1, v1), fn(u0, v1), camera, u0, v0),
-      );
+      quads.push(makeQuad(fn(u0, v0), fn(u1, v0), fn(u1, v1), fn(u0, v1), camera, u0, v0));
     }
   }
   return quads;
 }
 
-export function buildCylindricalVoxelQuads(
-  p: CylindricalParams,
-  camera: Camera3D,
-): SurfaceQuad[] {
+export function buildCylindricalVoxelQuads(p: CylindricalParams, camera: Camera3D): SurfaceQuad[] {
   const { dr, dtheta, dThird: dz } = getCylindricalMetrics(p);
   const r0 = clamp(p.r, 0.2, 3.2);
   const r1 = r0 + dr;
@@ -247,10 +240,7 @@ export function buildCylindricalVoxelQuads(
   ];
 }
 
-export function buildSphericalVoxelQuads(
-  p: SphericalParams,
-  camera: Camera3D,
-): SurfaceQuad[] {
+export function buildSphericalVoxelQuads(p: SphericalParams, camera: Camera3D): SurfaceQuad[] {
   const iv = getSphericalIntervals(p);
   const lerp = (a: number, b: number, s: number) => a + (b - a) * s;
 
@@ -321,10 +311,7 @@ export function sampleMeridianArc(rho: number, theta: number, steps = 48): Vec3[
   return pts;
 }
 
-export function sampleArcPoints(
-  fn: (t: number) => Vec3,
-  steps = 14,
-): Vec3[] {
+export function sampleArcPoints(fn: (t: number) => Vec3, steps = 14): Vec3[] {
   const pts: Vec3[] = [];
   for (let i = 0; i <= steps; i += 1) {
     pts.push(fn(i / steps));

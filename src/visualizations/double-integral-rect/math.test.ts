@@ -90,3 +90,19 @@ describe('double-integral-rect math', () => {
     }
   });
 });
+
+import { planeWedge } from './math';
+test('tilted plane wedges balance locally even on rectangular cells', () => {
+  for (const rule of ['midpoint', 'lower-left'] as const) {
+    for (const p of computeRectRiemann('tilted-plane', 3, 7, rule).pillars) {
+      const under = planeWedge(p, 1).volume,
+        over = planeWedge(p, -1).volume;
+      expect(under).toBeGreaterThan(0);
+      expect(over).toBeCloseTo(rule === 'midpoint' ? under : 0, 12);
+      expect(p.volume + under - over).toBeCloseTo(
+        exactRectIntegral('tilted-plane', p.x0, p.x1, p.y0, p.y1),
+        12,
+      );
+    }
+  }
+});

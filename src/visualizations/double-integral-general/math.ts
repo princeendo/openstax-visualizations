@@ -2,7 +2,7 @@ import type { ViewportBounds } from '../shared/plot';
 
 export type GeneralRegionId = 'parabolic-lens' | 'triangle' | 'quarter-disk';
 export type IntegrationOrder = 'type-1' | 'type-2';
-export type GeneralIntegrandId = 'one' | 'x-plus-y';
+export type GeneralIntegrandId = 'one' | 'x-plus-y' | 'exp-square';
 
 export interface GeneralRegionMeta {
   id: GeneralRegionId;
@@ -67,18 +67,12 @@ export function getGeneralRegion(id: GeneralRegionId): GeneralRegionMeta {
   return GENERAL_REGIONS.find((r) => r.id === id) ?? GENERAL_REGIONS[0];
 }
 
-export function evaluateIntegrand(
-  integrand: GeneralIntegrandId,
-  x: number,
-  y: number,
-): number {
+export function evaluateIntegrand(integrand: GeneralIntegrandId, x: number, y: number): number {
+  if (integrand === 'exp-square') return Math.exp(x * x);
   return integrand === 'one' ? 1 : x + y;
 }
 
-export function type1BoundsAtX(
-  region: GeneralRegionId,
-  x: number,
-): { yBot: number; yTop: number } {
+export function type1BoundsAtX(region: GeneralRegionId, x: number): { yBot: number; yTop: number } {
   const safeX = Math.max(0, x);
   switch (region) {
     case 'parabolic-lens': {
@@ -143,12 +137,27 @@ export function evaluateInnerStripIntegral(
 ): number {
   if (order === 'type-1') {
     const { yBot, yTop } = type1BoundsAtX(region, coord);
+    if (integrand === 'exp-square') return (yTop - yBot) * Math.exp(coord * coord);
     if (integrand === 'one') {
       return Math.max(0, yTop - yBot);
     }
     return coord * (yTop - yBot) + 0.5 * (yTop * yTop - yBot * yBot);
   }
   const { xLeft, xRight } = type2BoundsAtY(region, coord);
+  if (integrand === 'exp-square') {
+    // Integrate exp(x²) term by term on [0, 2]. After term 32 the
+    // remaining terms fall by a factor below 4/33 each step.
+    function primitive(x: number) {
+      let term = x,
+        sum = x;
+      for (let k = 1; k <= 32; k++) {
+        term *= (x * x) / k;
+        sum += term / (2 * k + 1);
+      }
+      return sum;
+    }
+    return primitive(xRight) - primitive(xLeft);
+  }
   if (integrand === 'one') {
     return Math.max(0, xRight - xLeft);
   }
@@ -159,6 +168,10 @@ export function exactGeneralIntegral(
   region: GeneralRegionId,
   integrand: GeneralIntegrandId,
 ): number {
+  if (integrand === 'exp-square') {
+    if (region !== 'triangle') throw new RangeError('The exponential preset uses the triangle.');
+    return Math.expm1(4) / 2;
+  }
   switch (region) {
     case 'parabolic-lens':
       return integrand === 'one' ? 1 / 3 : 0.3;
@@ -270,20 +283,22 @@ export function buildIteratedIntegralTex(
   order: IntegrationOrder,
   integrand: GeneralIntegrandId,
 ): string {
-  const fTex = integrand === 'one' ? '1' : '(x + y)';
+  const fTex = integrand === 'exp-square' ? 'e^{x^2}' : integrand === 'one' ? '1' : '(x + y)';
   const exactVal = exactGeneralIntegral(region, integrand);
   const valStr =
-    region === 'parabolic-lens'
-      ? integrand === 'one'
-        ? String.raw`\frac{1}{3}`
-        : String.raw`\frac{3}{10}`
-      : region === 'triangle'
+    integrand === 'exp-square'
+      ? String.raw`\frac{e^4-1}{2}`
+      : region === 'parabolic-lens'
         ? integrand === 'one'
-          ? '2'
-          : '4'
-        : integrand === 'one'
-          ? String.raw`\pi`
-          : String.raw`\frac{16}{3}`;
+          ? String.raw`\frac{1}{3}`
+          : String.raw`\frac{3}{10}`
+        : region === 'triangle'
+          ? integrand === 'one'
+            ? '2'
+            : '4'
+          : integrand === 'one'
+            ? String.raw`\pi`
+            : String.raw`\frac{16}{3}`;
 
   if (order === 'type-1') {
     switch (region) {

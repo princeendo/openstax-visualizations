@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
   SEMICIRCLE_R,
+  layeredBox,
   computeLaminaProperties,
   evaluateDensity,
   getLaminaBoundaryPolygon,
@@ -70,9 +71,25 @@ describe('center-of-mass-3d math', () => {
   });
 
   test('density stays strictly positive and boundary/cell samplers return valid data', () => {
-    expect(evaluateDensity(-2.2, 0, { kx: 0.8, ky: 0, hotspot: { x: 0, y: 0, weight: 0 } })).toBeGreaterThanOrEqual(0.08);
+    expect(
+      evaluateDensity(-2.2, 0, { kx: 0.8, ky: 0, hotspot: { x: 0, y: 0, weight: 0 } }),
+    ).toBeGreaterThanOrEqual(0.08);
     const cells = sampleLaminaDensityCells('l-bracket', UNIFORM, 24);
     expect(cells.length).toBeGreaterThan(100);
     expect(getLaminaBoundaryPolygon('semicircle').length).toBeGreaterThan(20);
   });
+});
+
+test('translating the layer preserves vertical inertia while changing horizontal inertia', () => {
+  const bottom = layeredBox(0.25),
+    middle = layeredBox(1.5),
+    top = layeredBox(2.75);
+  expect(bottom.mass).toBe(20);
+  expect(bottom.zBar).toBe(1);
+  expect(middle.zBar).toBe(1.5);
+  expect(top.zBar).toBe(2);
+  expect(bottom.iz).toBeCloseTo(40 / 3, 9);
+  expect(top.iz).toBe(bottom.iz);
+  expect(bottom.ix).toBeCloseTo(130 / 3, 9);
+  expect(top.ix - bottom.ix).toBeCloseTo(60, 9);
 });

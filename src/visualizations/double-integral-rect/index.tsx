@@ -1,12 +1,7 @@
-import { useMemo, useRef, useState } from 'react';
+import { useState } from 'react';
 import { MathTex } from '../../components/MathTex';
-import { Axes3D } from '../shared/Axes3D';
 import { clamp, formatNum } from '../shared/plot';
-import {
-  build3DPolylinePath,
-  project3D,
-  type Vec3,
-} from '../shared/projection3d';
+import { build3DPolylinePath, project3D, type Vec3 } from '../shared/projection3d';
 import { useOrbitCamera } from '../shared/useOrbitCamera';
 import {
   computeRectRiemann,
@@ -15,635 +10,335 @@ import {
   exactYSliceIntegral,
   getRectPreset,
   projectRiemannPillars,
-  RECT_DOMAIN_MAX,
-  RECT_DOMAIN_MIN,
+  planeWedge,
   RECT_PRESETS,
   type FubiniSliceMode,
   type RectPresetId,
   type SampleRule,
 } from './math';
+import { fitOrbit } from '../shared/fitOrbit';
 
-const SVG_WIDTH = 800;
-const SVG_HEIGHT = 550;
-
-interface DiscoveryPrompt {
-  id: string;
-  title: string;
-  description: string;
-  preset: RectPresetId;
-  m: number;
-  n: number;
-  rule: SampleRule;
-  sliceMode: FubiniSliceMode;
-  sliceIdx: number;
-}
-
-const DISCOVERY_PROMPTS: DiscoveryPrompt[] = [
-  {
-    id: 'refine-grid',
-    title: '1. Refining 2×2 to 8×8 shrinks stair-step error',
-    description:
-      'Start at 2×2 on the Paraboloid Dome where flat pillar tops noticeably overshoot and undershoot the curved wireframe. Slide m and n to 8 to watch Σ f ΔA lock onto 16.875.',
-    preset: 'paraboloid-dome',
-    m: 2,
-    n: 2,
-    rule: 'midpoint',
-    sliceMode: 'none',
-    sliceIdx: 0,
-  },
-  {
-    id: 'midpoint-cancellation',
-    title: '2. Midpoint beats corners via cell cancellation',
-    description:
-      'On the Tilted Plane at Lower-Left, every box sits below its slanted roof (large error). Switch to Midpoint: overshoot and undershoot cancel inside every cell for 0.0000 error!',
-    preset: 'tilted-plane',
-    m: 3,
-    n: 3,
-    rule: 'lower-left',
-    sliceMode: 'none',
-    sliceIdx: 1,
-  },
-  {
-    id: 'fubini-slices',
-    title: '3. x-Slices vs y-Slices sum to identical volume (Fubini)',
-    description:
-      'Inspect an x-Slice Ribbon across Wavy Roof, then switch to y-Slice Ribbon. Individual slices have totally different cross-sections, yet Σ_i (Σ_j f Δy) Δx = Σ_j (Σ_i f Δx) Δy.',
-    preset: 'wavy-roof',
-    m: 6,
-    n: 6,
-    rule: 'midpoint',
-    sliceMode: 'x-slice',
-    sliceIdx: 4,
-  },
-];
-
+const area = 'var(--math-area)',
+  roof = 'var(--math-curve)',
+  over = 'var(--math-tangent)',
+  under = 'var(--math-secant)',
+  probe = 'var(--math-parameter)',
+  ink = 'var(--math-axis-label)';
+const btn = (on: boolean) => 'btn btn-sm ' + (on ? 'is-selected' : '');
+const fmt = (v: number) => formatNum(v, 4);
 export function DoubleIntegralRectViz() {
-  const [preset, setPreset] = useState<RectPresetId>('paraboloid-dome');
-  const [m, setM] = useState<number>(4);
-  const [n, setN] = useState<number>(4);
+  const [preset, setPreset] = useState<RectPresetId>('tilted-plane');
+  const [m, setM] = useState(3),
+    [n, setN] = useState(3);
   const [rule, setRule] = useState<SampleRule>('midpoint');
-  const [sliceMode, setSliceMode] = useState<FubiniSliceMode>('x-slice');
-  const [sliceIdx, setSliceIdx] = useState<number>(2);
-  const [activePromptId, setActivePromptId] = useState<string>('');
-
-  const pointerStartRef = useRef<{ x: number; y: number } | null>(null);
-
-  const { yaw, pitch, resetView, isOrbiting, orbitHandlers } = useOrbitCamera({
-    yaw: 0.72,
+  const [slice, setSlice] = useState<FubiniSliceMode>('none');
+  const [all, setAll] = useState(false);
+  const [col, setCol] = useState(1),
+    [row, setRow] = useState(1);
+  const { yaw, pitch, orbitHandlers, resetView, setYaw } = useOrbitCamera({
+    yaw: -0.96,
     pitch: 0.46,
   });
-
-  const camera = useMemo(
-    () => ({
-      yaw,
-      pitch,
-      scale: 73,
-      cx: 395,
-      cy: 358,
-      distance: 18,
-    }),
-    [yaw, pitch],
+  const s = computeRectRiemann(preset, m, n, rule),
+    i = Math.min(col, m - 1),
+    j = Math.min(row, n - 1),
+    p = s.pillars[i * n + j];
+  const single = !all && preset === 'tilted-plane',
+    fixedX = slice === 'x-slice';
+  const wedges = ([1, -1] as const).map((sign) => ({
+    ...planeWedge(p, sign),
+    color: sign === 1 ? under : over,
+  }));
+  const points = (single ? [p] : s.pillars).flatMap((q) =>
+    [q.x0, q.x1].flatMap((x) =>
+      [q.y0, q.y1].flatMap((y) =>
+        [0, q.height, evaluateRectSurface(preset, x, y)].map((z) => ({ x, y, z })),
+      ),
+    ),
   );
-
-  const presetMeta = getRectPreset(preset);
-  const maxSliceIdx = sliceMode === 'y-slice' ? n - 1 : m - 1;
-  const activeSliceIdx = clamp(sliceIdx, 0, Math.max(0, maxSliceIdx));
-
-  const summary = useMemo(
-    () => computeRectRiemann(preset, m, n, rule),
-    [preset, m, n, rule],
-  );
-
-  const projectedPillars = useMemo(
-    () => projectRiemannPillars(summary.pillars, camera),
-    [summary.pillars, camera],
-  );
-
-  const domainOutlinePath = useMemo(() => {
-    const corners: Vec3[] = [
-      { x: RECT_DOMAIN_MIN, y: RECT_DOMAIN_MIN, z: 0 },
-      { x: RECT_DOMAIN_MAX, y: RECT_DOMAIN_MIN, z: 0 },
-      { x: RECT_DOMAIN_MAX, y: RECT_DOMAIN_MAX, z: 0 },
-      { x: RECT_DOMAIN_MIN, y: RECT_DOMAIN_MAX, z: 0 },
-      { x: RECT_DOMAIN_MIN, y: RECT_DOMAIN_MIN, z: 0 },
-    ];
-    return build3DPolylinePath(corners, camera);
-  }, [camera]);
-
-  // Smooth wireframe curves of z = f(x, y) over the domain
-  const surfaceWirePaths = useMemo(() => {
-    const paths: string[] = [];
-    const lines = 6;
-    const samples = 24;
-    for (let k = 0; k <= lines; k += 1) {
-      const fixed =
-        RECT_DOMAIN_MIN +
-        ((RECT_DOMAIN_MAX - RECT_DOMAIN_MIN) * k) / lines;
-      const xPts: Vec3[] = [];
-      const yPts: Vec3[] = [];
-      for (let s = 0; s <= samples; s += 1) {
-        const t =
-          RECT_DOMAIN_MIN +
-          ((RECT_DOMAIN_MAX - RECT_DOMAIN_MIN) * s) / samples;
-        xPts.push({ x: t, y: fixed, z: evaluateRectSurface(preset, t, fixed) });
-        yPts.push({ x: fixed, y: t, z: evaluateRectSurface(preset, fixed, t) });
-      }
-      paths.push(build3DPolylinePath(xPts, camera));
-      paths.push(build3DPolylinePath(yPts, camera));
-    }
-    return paths;
-  }, [preset, camera]);
-
-  const activeSliceInfo = useMemo(() => {
-    if (sliceMode === 'none') return null;
-    if (sliceMode === 'x-slice') {
-      const x0 = RECT_DOMAIN_MIN + activeSliceIdx * summary.dx;
-      const xSample = rule === 'midpoint' ? x0 + 0.5 * summary.dx : x0;
-      const riemannArea = summary.xSliceAreas[activeSliceIdx] ?? 0;
-      const exactArea = exactXSliceIntegral(preset, xSample);
-      return {
-        coordLabel: 'x',
-        coordVal: xSample,
-        stepVal: summary.dx,
-        riemannArea,
-        exactArea,
-        slabVolume: riemannArea * summary.dx,
-      };
-    }
-    const y0 = RECT_DOMAIN_MIN + activeSliceIdx * summary.dy;
-    const ySample = rule === 'midpoint' ? y0 + 0.5 * summary.dy : y0;
-    const riemannArea = summary.ySliceAreas[activeSliceIdx] ?? 0;
-    const exactArea = exactYSliceIntegral(preset, ySample);
-    return {
-      coordLabel: 'y',
-      coordVal: ySample,
-      stepVal: summary.dy,
-      riemannArea,
-      exactArea,
-      slabVolume: riemannArea * summary.dy,
-    };
-  }, [sliceMode, activeSliceIdx, summary, rule, preset]);
-
-  const applyPrompt = (prompt: DiscoveryPrompt) => {
-    setPreset(prompt.preset);
-    setM(prompt.m);
-    setN(prompt.n);
-    setRule(prompt.rule);
-    setSliceMode(prompt.sliceMode);
-    setSliceIdx(prompt.sliceIdx);
-    setActivePromptId(prompt.id);
-  };
-
-  const intuitionText = useMemo(() => {
-    if (preset === 'tilted-plane' && rule === 'midpoint') {
-      return `Midpoint rule on a flat plane gives 0.0000 error even at ${m}×${n}! Inside every cell, the half that sticks above the plane cancels the half below.`;
-    }
-    if (sliceMode === 'x-slice' && activeSliceInfo) {
-      return `x-Slice #${activeSliceIdx + 1} holds x ≈ ${formatNum(activeSliceInfo.coordVal, 2)} fixed and sums along y: cross-section A(x) ≈ ${formatNum(activeSliceInfo.riemannArea, 3)}, giving slab volume A(x)Δx ≈ ${formatNum(activeSliceInfo.slabVolume, 3)}.`;
-    }
-    if (sliceMode === 'y-slice' && activeSliceInfo) {
-      return `y-Slice #${activeSliceIdx + 1} holds y ≈ ${formatNum(activeSliceInfo.coordVal, 2)} fixed and sums along x: cross-section B(y) ≈ ${formatNum(activeSliceInfo.riemannArea, 3)}, giving slab volume B(y)Δy ≈ ${formatNum(activeSliceInfo.slabVolume, 3)}.`;
-    }
-    return presetMeta.note;
-  }, [preset, rule, m, n, sliceMode, activeSliceIdx, activeSliceInfo, presetMeta.note]);
-
-  const originProj = project3D({ x: 0, y: 0, z: 0 }, camera);
-
+  const camera = fitOrbit(points, yaw, pitch, 254, 260);
+  const path = (pts: Vec3[]) => build3DPolylinePath(pts, camera);
+  const highlight = (a: number, b: number) =>
+    slice === 'none' ? a === i && b === j : fixedX ? a === i : b === j;
+  const mesh = Array.from({ length: 13 }, (_, k) => -1.5 + k / 4);
+  const ranges = [
+    { name: 'x divisions', v: m, set: setM, max: 8, min: 2 },
+    { name: 'y divisions', v: n, set: setN, max: 8, min: 2 },
+    { name: 'Column', v: i + 1, set: (v: number) => setCol(v - 1), max: m, min: 1 },
+    { name: 'Row', v: j + 1, set: (v: number) => setRow(v - 1), max: n, min: 1 },
+  ];
+  function move(e: React.PointerEvent<SVGSVGElement>) {
+    if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+    const b = e.currentTarget.getBoundingClientRect();
+    setCol(clamp(Math.floor(((e.clientX - b.left) / b.width) * m), 0, m - 1));
+    setRow(clamp(Math.floor(((b.bottom - e.clientY) / b.height) * n), 0, n - 1));
+  }
   return (
     <div className="viz-workspace">
       <div className="surface-card viz-stage-card">
-        <div className="viz-toolbar">
-          <div className="preset-pills" role="group" aria-label="Surface presets">
-            {RECT_PRESETS.map((item) => {
-              const active = preset === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={`btn btn-sm preset-chip ${active ? 'is-selected is-active' : ''}`}
-                  onClick={() => {
-                    setPreset(item.id);
-                    setActivePromptId('');
-                  }}
-                >
-                  {item.label}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="preset-pills" role="group" aria-label="Sampling rule and view">
+        <div className="preset-pills">
+          {RECT_PRESETS.map((q) => (
             <button
-              type="button"
-              className={`btn btn-sm preset-chip ${rule === 'midpoint' ? 'is-selected is-active' : ''}`}
+              key={q.id}
+              aria-pressed={preset === q.id}
+              className={btn(preset === q.id)}
               onClick={() => {
-                setRule('midpoint');
-                setActivePromptId('');
+                setPreset(q.id);
+                setAll(q.id !== 'tilted-plane');
+                setSlice('none');
               }}
             >
-              Midpoint
-            </button>
-            <button
-              type="button"
-              className={`btn btn-sm preset-chip ${rule === 'lower-left' ? 'is-selected is-active' : ''}`}
-              onClick={() => {
-                setRule('lower-left');
-                setActivePromptId('');
-              }}
-            >
-              Lower-Left
-            </button>
-            <button type="button" className="btn btn-sm" onClick={resetView}>
-              Reset View
-            </button>
-          </div>
-        </div>
-
-        <div className="viz-toolbar" style={{ marginTop: '-0.25rem' }}>
-          <div className="preset-pills" role="group" aria-label="Fubini slice mode">
-            <button
-              type="button"
-              className={`btn btn-sm preset-chip ${sliceMode === 'none' ? 'is-selected is-active' : ''}`}
-              onClick={() => {
-                setSliceMode('none');
-                setActivePromptId('');
-              }}
-            >
-              No Slice
-            </button>
-            <button
-              type="button"
-              className={`btn btn-sm preset-chip ${sliceMode === 'x-slice' ? 'is-selected is-active' : ''}`}
-              onClick={() => {
-                setSliceMode('x-slice');
-                setSliceIdx((prev) => clamp(prev, 0, Math.max(0, m - 1)));
-                setActivePromptId('');
-              }}
-            >
-              x-Slice Ribbon (dy dx)
-            </button>
-            <button
-              type="button"
-              className={`btn btn-sm preset-chip ${sliceMode === 'y-slice' ? 'is-selected is-active' : ''}`}
-              onClick={() => {
-                setSliceMode('y-slice');
-                setSliceIdx((prev) => clamp(prev, 0, Math.max(0, n - 1)));
-                setActivePromptId('');
-              }}
-            >
-              y-Slice Ribbon (dx dy)
-            </button>
-          </div>
-        </div>
-
-        <div className="svg-stage-wrap">
-          <svg
-            className="viz-svg"
-            viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
-            role="img"
-            aria-label="3D Riemann prism pillars approximating a double integral over a rectangle"
-            style={{ cursor: isOrbiting ? 'grabbing' : 'grab' }}
-            onPointerDown={(e) => {
-              pointerStartRef.current = { x: e.clientX, y: e.clientY };
-              orbitHandlers.onPointerDown(e);
-            }}
-            onPointerMove={orbitHandlers.onPointerMove}
-            onPointerUp={orbitHandlers.onPointerUp}
-            onPointerCancel={orbitHandlers.onPointerCancel}
-          >
-            <Axes3D
-              camera={camera}
-              range={3}
-              zRange={[-0.35, 3]}
-              showFloorGrid
-              labels={{ x: 'x', y: 'y', z: 'z' }}
-            />
-
-            {/* Base rectangle outline [-1.5, 1.5]^2 on z = 0 */}
-            <path
-              d={domainOutlinePath}
-              fill="none"
-              stroke="var(--math-axis)"
-              strokeWidth={1.6}
-              strokeDasharray="5 4"
-              opacity={0.75}
-            />
-
-            {/* Depth-sorted Riemann pillars */}
-            <g>
-              {projectedPillars.map(({ pillar, faces, sampleScreen }) => {
-                const isSlice =
-                  (sliceMode === 'x-slice' && pillar.i === activeSliceIdx) ||
-                  (sliceMode === 'y-slice' && pillar.j === activeSliceIdx);
-
-                const fillToken = isSlice ? 'var(--math-tangent)' : 'var(--math-area)';
-                const strokeToken = isSlice ? 'var(--math-tangent)' : 'var(--bg-surface)';
-                const dimmed = sliceMode !== 'none' && !isSlice;
-
-                return (
-                  <g
-                    key={`p-${pillar.i}-${pillar.j}`}
-                    onClick={(e) => {
-                      const start = pointerStartRef.current;
-                      if (
-                        start &&
-                        Math.hypot(e.clientX - start.x, e.clientY - start.y) > 6
-                      ) {
-                        return;
-                      }
-                      if (sliceMode === 'x-slice') {
-                        setSliceIdx(pillar.i);
-                        setActivePromptId('');
-                      } else if (sliceMode === 'y-slice') {
-                        setSliceIdx(pillar.j);
-                        setActivePromptId('');
-                      }
-                    }}
-                  >
-                    {faces.map((face) => (
-                      <polygon
-                        key={face.kind}
-                        points={face.svgPoints}
-                        fill={fillToken}
-                        fillOpacity={
-                          dimmed
-                            ? 0.14 + 0.34 * face.shade
-                            : 0.24 + 0.58 * face.shade
-                        }
-                        stroke={strokeToken}
-                        strokeWidth={isSlice ? 1.25 : 0.9}
-                        strokeOpacity={dimmed ? 0.55 : 0.85}
-                      />
-                    ))}
-                    {m <= 6 && n <= 6 && (
-                      <circle
-                        cx={sampleScreen.x}
-                        cy={sampleScreen.y}
-                        r={isSlice ? 3.3 : 2.3}
-                        fill={isSlice ? 'var(--math-handle-q)' : 'var(--math-handle-p)'}
-                        stroke="var(--math-handle-ring)"
-                        strokeWidth={1}
-                        opacity={dimmed ? 0.5 : 0.95}
-                      />
-                    )}
-                  </g>
-                );
-              })}
-            </g>
-
-            {/* True smooth surface wireframe z = f(x, y) */}
-            <g pointerEvents="none">
-              {surfaceWirePaths.map((d, idx) => (
-                <path
-                  key={`wire-${idx}`}
-                  d={d}
-                  fill="none"
-                  stroke="var(--math-curve)"
-                  strokeWidth={1.15}
-                  strokeOpacity={0.42}
-                />
-              ))}
-            </g>
-
-            {/* Origin anchor dot */}
-            <circle
-              cx={originProj.x}
-              cy={originProj.y}
-              r={2.5}
-              fill="var(--math-axis)"
-              opacity={0.7}
-            />
-
-            {/* Top-left orbit & domain badge */}
-            <g pointerEvents="none">
-              <rect
-                x={14}
-                y={14}
-                width={318}
-                height={28}
-                rx={14}
-                fill="var(--math-callout-bg)"
-                stroke="var(--math-callout-border)"
-                strokeWidth={1}
-              />
-              <text
-                x={173}
-                y={32}
-                textAnchor="middle"
-                fontSize="11.5"
-                fontWeight="600"
-                fontFamily="var(--font-mono)"
-                fill="var(--text-primary)"
-              >
-                Drag to orbit 3D · R = [-1.5, 1.5]^2
-              </text>
-            </g>
-
-            {/* Top-right Fubini slice callout */}
-            {activeSliceInfo && (
-              <g pointerEvents="none">
-                <rect
-                  x={522}
-                  y={14}
-                  width={264}
-                  height={48}
-                  rx={10}
-                  fill="var(--math-callout-bg)"
-                  stroke="var(--math-tangent)"
-                  strokeWidth={1.3}
-                />
-                <text
-                  x={654}
-                  y={33}
-                  textAnchor="middle"
-                  fontSize="11.5"
-                  fontWeight="700"
-                  fontFamily="var(--font-mono)"
-                  fill="var(--math-tangent)"
-                >
-                  {sliceMode === 'x-slice' ? 'x-Slice' : 'y-Slice'} #{activeSliceIdx + 1}:{' '}
-                  {activeSliceInfo.coordLabel}* = {formatNum(activeSliceInfo.coordVal, 2)}
-                </text>
-                <text
-                  x={654}
-                  y={51}
-                  textAnchor="middle"
-                  fontSize="11"
-                  fontFamily="var(--font-mono)"
-                  fill="var(--text-secondary)"
-                >
-                  Slab vol ≈ {formatNum(activeSliceInfo.slabVolume, 3)} (area{' '}
-                  {formatNum(activeSliceInfo.riemannArea, 2)})
-                </text>
-              </g>
-            )}
-          </svg>
-        </div>
-
-        <div className="viz-legend">
-          <span className="legend-item">
-            <span
-              className="legend-swatch"
-              style={{ background: 'var(--math-area)', height: 10 }}
-            />
-            <span>Riemann Pillars</span>
-          </span>
-          <span className="legend-item">
-            <span
-              className="legend-swatch"
-              style={{ background: 'var(--math-curve)' }}
-            />
-            <span>
-              True Surface <MathTex tex={presetMeta.formulaTex} />
-            </span>
-          </span>
-          {sliceMode !== 'none' && (
-            <span className="legend-item">
-              <span
-                className="legend-swatch"
-                style={{ background: 'var(--math-tangent)', height: 10 }}
-              />
-              <span>
-                Active {sliceMode === 'x-slice' ? 'x-Slice' : 'y-Slice'} Ribbon (click pillar or slide)
-              </span>
-            </span>
-          )}
-        </div>
-
-        <div className="viz-controls-row">
-          <label className="control-field">
-            <div className="control-label-row">
-              <span>x-Subdivisions (m)</span>
-              <span className="mono-val">
-                m = {m} (Δx = {formatNum(summary.dx, 2)})
-              </span>
-            </div>
-            <input
-              className="range-slider"
-              type="range"
-              min={2}
-              max={8}
-              step={1}
-              value={m}
-              onChange={(e) => {
-                const nextM = Number(e.target.value);
-                setM(nextM);
-                if (sliceMode === 'x-slice') {
-                  setSliceIdx((prev) => clamp(prev, 0, nextM - 1));
-                }
-                setActivePromptId('');
-              }}
-            />
-          </label>
-
-          <label className="control-field">
-            <div className="control-label-row">
-              <span>y-Subdivisions (n)</span>
-              <span className="mono-val">
-                n = {n} (Δy = {formatNum(summary.dy, 2)})
-              </span>
-            </div>
-            <input
-              className="range-slider"
-              type="range"
-              min={2}
-              max={8}
-              step={1}
-              value={n}
-              onChange={(e) => {
-                const nextN = Number(e.target.value);
-                setN(nextN);
-                if (sliceMode === 'y-slice') {
-                  setSliceIdx((prev) => clamp(prev, 0, nextN - 1));
-                }
-                setActivePromptId('');
-              }}
-            />
-          </label>
-
-          <label className="control-field">
-            <div className="control-label-row">
-              <span>
-                {sliceMode === 'y-slice' ? 'Active y-Slice' : 'Active x-Slice'}
-              </span>
-              <span className="mono-val">
-                {sliceMode === 'none'
-                  ? 'Off'
-                  : `#${activeSliceIdx + 1} of ${maxSliceIdx + 1}`}
-              </span>
-            </div>
-            <input
-              className="range-slider"
-              type="range"
-              min={0}
-              max={Math.max(1, maxSliceIdx)}
-              step={1}
-              value={activeSliceIdx}
-              onChange={(e) => {
-                const nextIdx = Number(e.target.value);
-                if (sliceMode === 'none') {
-                  setSliceMode('x-slice');
-                }
-                setSliceIdx(nextIdx);
-                setActivePromptId('');
-              }}
-            />
-          </label>
-        </div>
-      </div>
-
-      <aside className="surface-card viz-guide-panel">
-        <div>
-          <span className="eyebrow">Explore -&gt; Notice -&gt; Connect</span>
-          <h2 className="panel-heading">Riemann Volume &amp; Fubini Slicing</h2>
-        </div>
-
-        <div className="math-readout-box">
-          <div className="readout-row">
-            <span>
-              <MathTex tex={String.raw`\sum_{i,j} f(x_i^*, y_j^*)\,\Delta A`} />
-            </span>
-            <span className="mono-val">{formatNum(summary.riemannSum, 4)}</span>
-          </div>
-          <div className="readout-row">
-            <span>
-              <MathTex tex={String.raw`\iint_R f(x,y)\,dA\text{ (exact)}`} />
-            </span>
-            <span className="mono-val">{formatNum(summary.exactIntegral, 4)}</span>
-          </div>
-          <div className="readout-row">
-            <span>Absolute Error</span>
-            <span className="mono-val">{formatNum(summary.absError, 4)}</span>
-          </div>
-          <div className="readout-row">
-            <span>
-              <MathTex tex={String.raw`\sum_i \left(\sum_j f\,\Delta y\right)\Delta x`} /> vs{' '}
-              <MathTex tex={String.raw`\sum_j \left(\sum_i f\,\Delta x\right)\Delta y`} />
-            </span>
-            <span className="mono-val">
-              {formatNum(summary.xIteratedSum, 3)} = {formatNum(summary.yIteratedSum, 3)}
-            </span>
-          </div>
-        </div>
-
-        <div className="insight-callout">{intuitionText}</div>
-
-        <div className="prompt-list">
-          {DISCOVERY_PROMPTS.map((prompt) => (
-            <button
-              key={prompt.id}
-              type="button"
-              className={`prompt-card ${activePromptId === prompt.id ? 'is-active' : ''}`}
-              onClick={() => applyPrompt(prompt)}
-            >
-              <span className="prompt-title">{prompt.title}</span>
-              <span className="prompt-desc">{prompt.description}</span>
+              {q.label}
             </button>
           ))}
         </div>
+        <MathTex tex={getRectPreset(preset).formulaTex} />
+        <p>
+          {single
+            ? 'Does the extra volume on one side fill the gap on the other?'
+            : preset === 'tilted-plane'
+              ? 'Will changing the grid break the agreement at midpoints?'
+              : preset === 'paraboloid-dome'
+                ? 'Does refining both directions shrink the error?'
+                : 'Can different slice areas add up to the same volume?'}
+        </p>
+        <div className="preset-pills">
+          {(['midpoint', 'lower-left'] as const).map((r) => (
+            <button
+              className={btn(rule === r)}
+              key={r}
+              aria-pressed={rule === r}
+              onClick={() => setRule(r)}
+            >
+              {r === 'midpoint' ? 'Midpoint' : 'Lower left'}
+            </button>
+          ))}
+          {preset === 'tilted-plane' && (
+            <button
+              className="btn btn-sm"
+              onClick={() => {
+                setAll(!all);
+                setSlice('none');
+              }}
+            >
+              {single ? 'Add all columns' : 'Isolate one'}
+            </button>
+          )}
+        </div>
+        <div className="svg-stage-wrap">
+          <svg
+            className="viz-svg"
+            style={{ aspectRatio: '390 / 268' }}
+            viewBox="0 0 390 268"
+            fontSize={14}
+            fill={ink}
+          >
+            <svg
+              width={254}
+              height={260}
+              {...orbitHandlers}
+              style={{ touchAction: 'none', cursor: 'grab' }}
+              aria-label="Rotate the columns"
+              tabIndex={0}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+                  e.preventDefault();
+                  setYaw(yaw + (e.key === 'ArrowRight' ? 0.15 : -0.15));
+                }
+              }}
+            >
+              <rect width={254} height={260} fill="transparent" />
+              {projectRiemannPillars(single ? [p] : s.pillars, camera).map(
+                ({ pillar: q, faces }) => (
+                  <g key={q.i + '-' + q.j}>
+                    {faces.map((f) => (
+                      <polygon
+                        key={f.kind}
+                        points={f.svgPoints}
+                        strokeWidth={0.85}
+                        stroke={single ? area : highlight(q.i, q.j) ? probe : ink}
+                        fill={single ? area : highlight(q.i, q.j) ? probe : area}
+                        fillOpacity={single ? 0.16 : highlight(q.i, q.j) ? 0.72 : 0.34}
+                      />
+                    ))}
+                  </g>
+                ),
+              )}
+              {single
+                ? wedges.map(({ roof: poly, color }) => {
+                    const flat = poly.map((a) => ({ ...a, z: p.height }));
+                    return (
+                      poly.length >= 3 && (
+                        <g key={color} stroke={color} fill={color} fillOpacity={0.28}>
+                          <path d={path(poly) + 'Z'} />
+                          <path d={path(flat) + 'Z'} strokeDasharray="4 3" />
+                          {poly.map((a, k) => {
+                            const l = (k + 1) % poly.length;
+                            return <path key={k} d={path([a, poly[l], flat[l], flat[k]]) + 'Z'} />;
+                          })}
+                        </g>
+                      )
+                    );
+                  })
+                : mesh.flatMap((t) =>
+                    [true, false].map((horizontal) => (
+                      <path
+                        key={t + String(horizontal)}
+                        stroke={roof}
+                        strokeOpacity={0.75}
+                        fill="none"
+                        d={path(
+                          mesh.map((u) => {
+                            const x = horizontal ? u : t,
+                              y = horizontal ? t : u;
+                            return { x, y, z: evaluateRectSurface(preset, x, y) };
+                          }),
+                        )}
+                      />
+                    )),
+                  )}
+              {(() => {
+                const a = project3D({ x: p.xSample, y: p.ySample, z: p.height }, camera);
+                return <circle cx={a.x} cy={a.y} r={5} fill={probe} stroke={ink} />;
+              })()}
+            </svg>
+            <text x={315} y={28} textAnchor="middle">
+              Pick a cell
+            </text>
+            <svg
+              x={257}
+              y={45}
+              width={116}
+              height={116}
+              style={{ touchAction: 'none', cursor: 'crosshair' }}
+              onPointerDown={(e) => {
+                e.currentTarget.setPointerCapture(e.pointerId);
+                move(e);
+              }}
+              onPointerMove={move}
+            >
+              {s.pillars.map((q) => (
+                <rect
+                  key={q.i + '-' + q.j}
+                  x={(116 * q.i) / m}
+                  y={(116 * (n - 1 - q.j)) / n}
+                  width={116 / m}
+                  height={116 / n}
+                  stroke={ink}
+                  fill={highlight(q.i, q.j) ? probe : area}
+                  fillOpacity={highlight(q.i, q.j) ? 0.55 : 0.13}
+                />
+              ))}
+              <circle
+                cx={((p.xSample + 1.5) * 116) / 3}
+                cy={((1.5 - p.ySample) * 116) / 3}
+                r={4}
+                fill={probe}
+                stroke={ink}
+              />
+            </svg>
+            <text x={315} y={181} textAnchor="middle">
+              x →　 y ↑
+            </text>
+            <text x={315} y={209} textAnchor="middle">
+              x* = {formatNum(p.xSample, 2)}
+            </text>
+            <text x={315} y={230} textAnchor="middle">
+              y* = {formatNum(p.ySample, 2)}
+            </text>
+            <text x={127} y={257} textAnchor="middle">
+              Drag to rotate
+            </text>
+          </svg>
+        </div>
+        {single ? (
+          <div className="math-readout-box">
+            <span style={{ color: over }}>Box excess {fmt(wedges[1].volume)}</span>
+            <span style={{ color: under }}>Roof gap {fmt(wedges[0].volume)}</span>
+          </div>
+        ) : (
+          <>
+            <div className="preset-pills">
+              {(['none', 'x-slice', 'y-slice'] as const).map((r, k) => (
+                <button
+                  key={r}
+                  className={btn(slice === r)}
+                  aria-pressed={slice === r}
+                  onClick={() => setSlice(r)}
+                >
+                  {['One cell', 'Fix x', 'Fix y'][k]}
+                </button>
+              ))}
+            </div>
+            {slice !== 'none' && (
+              <p>
+                Slice area ≈ {fmt(fixedX ? s.xSliceAreas[i] : s.ySliceAreas[j])} · exact{' '}
+                {fmt(
+                  fixedX
+                    ? exactXSliceIntegral(preset, p.xSample)
+                    : exactYSliceIntegral(preset, p.ySample),
+                )}
+              </p>
+            )}
+            <div className="math-readout-box">
+              Volume ≈ {fmt(s.riemannSum)} · exact {fmt(s.exactIntegral)} · error {fmt(s.absError)}
+            </div>
+          </>
+        )}
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+          {ranges.map((r) => (
+            <label key={r.name}>
+              {r.name} {r.v}
+              <input
+                className="range-slider"
+                type="range"
+                min={r.min}
+                max={r.max}
+                value={r.v}
+                onChange={(e) => r.set(+e.target.value)}
+              />
+            </label>
+          ))}
+        </div>
+        <button className="btn btn-sm" onClick={resetView}>
+          Reset view
+        </button>
+      </div>
+      <aside className="surface-card viz-guide-panel">
+        <span className="eyebrow">Explore → Notice → Connect</span>
+        <h2 className="panel-heading">{single ? 'Inside one column' : 'From cells to strips'}</h2>
+        <p>Drag on the square [−1.5, 1.5]². The dot sets the box height at the sample point.</p>
+        <div className="math-readout-box">
+          Height {fmt(p.height)} × ΔA {fmt(s.dA)} ≈ {fmt(p.volume)}
+        </div>
+        {single ? (
+          <div className="insight-callout">
+            {rule === 'midpoint'
+              ? 'Turn the footprint halfway around its center. Each point above the box top pairs with one equally far below. Try the lower left corner.'
+              : 'The roof rises in both directions from this corner. Where could the missing volume come from?'}
+          </div>
+        ) : (
+          <>
+            <p>
+              Group the same boxes by columns or rows. Multiply each slice area by its thickness.
+            </p>
+            <div className="math-readout-box">
+              Σ (Σ f Δy) Δx ≈ {fmt(s.xIteratedSum)}
+              <br />Σ (Σ f Δx) Δy ≈ {fmt(s.yIteratedSum)}
+            </div>
+            <div className="insight-callout">
+              {preset === 'tilted-plane'
+                ? rule === 'midpoint'
+                  ? 'The wedges cancel inside every cell, even on a coarse grid.'
+                  : 'Each corner box misses part of the roof. Try midpoints.'
+                : preset === 'wavy-roof'
+                  ? 'At fixed y, opposite x values cancel the sine terms in the exact slice. Compare several rows.'
+                  : 'The dome bends away from its tangent plane. Look for the direction of the midpoint error as the boxes narrow.'}
+            </div>
+          </>
+        )}
       </aside>
     </div>
   );
 }
-
 export default DoubleIntegralRectViz;

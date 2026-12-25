@@ -1,573 +1,287 @@
-import { useMemo, useRef, useState, type PointerEvent } from 'react';
+import { useState, useId } from 'react';
 import { MathTex } from '../../components/MathTex';
-import { PlotGrid } from '../shared/PlotGrid';
-import { clamp, createPlotTransform, formatNum } from '../shared/plot';
+import { clamp } from '../shared/plot';
 import {
+  LinkedPlot,
+  Picker,
+  Slider,
+  active,
+  curve,
+  first,
+  ink,
+  num,
+  paper,
+  second,
+  tangent,
+} from '../shared/LinkedPlot';
+import {
+  layeredBox,
   computeLaminaProperties,
   getDefaultHotspot,
   getLaminaBoundaryPolygon,
-  getLaminaViewport,
+  getLaminaBoundingBox,
   sampleLaminaDensityCells,
   type LaminaPreset,
 } from './math';
 
-const SVG_WIDTH = 800;
-const SVG_HEIGHT = 550;
-
-interface DiscoveryPrompt {
-  id: string;
-  title: string;
-  description: string;
-  preset: LaminaPreset;
-  kx: number;
-  ky: number;
-  hotspotWeight: number;
-  hotspotX: number;
-  hotspotY: number;
-}
-
-const DISCOVERY_PROMPTS: DiscoveryPrompt[] = [
-  {
-    id: 'uniform-centroid',
-    title: '1. Uniform density locks center of mass onto centroid',
-    description:
-      'With ρ(x, y) = 1 (kx = 0, ky = 0, hotspot = 0), the weighted center of mass (x̄, ȳ) sits directly on the geometric centroid—for the semicircle, (0, 4R / 3π).',
-    preset: 'semicircle',
-    kx: 0,
-    ky: 0,
-    hotspotWeight: 0,
-    hotspotX: 1.35,
-    hotspotY: 0.85,
-  },
-  {
-    id: 'l-bracket-air',
-    title: '2. Concave L-plate puts balance point in thin air',
-    description:
-      'On the L-bracket, uniform mass averages to (x̄, ȳ) ≈ (1.10, 1.10)—right in the empty notch outside the metal plate!',
-    preset: 'l-bracket',
-    kx: 0,
-    ky: 0,
-    hotspotWeight: 0,
-    hotspotX: 2.35,
-    hotspotY: 0.5,
-  },
-  {
-    id: 'inertia-outward',
-    title: '3. Pushing mass outward increases I₀ = ∬ r² dm quadratically',
-    description:
-      'Tilt kx = 0.75, ky = 0.75 (or drag the dense hotspot toward an outer corner): because inertia weights mass by r², outer mass boosts I₀ dramatically.',
-    preset: 'triangle',
-    kx: 0.75,
-    ky: 0.75,
-    hotspotWeight: 2.8,
-    hotspotX: 2.35,
-    hotspotY: 0.45,
-  },
-];
-
-function MapPill({
-  x,
-  y,
-  text,
-  color,
-}: {
-  x: number;
-  y: number;
-  text: string;
-  color: string;
-}) {
-  const w = Math.max(44, text.length * 7.2 + 18);
-  const h = 20;
+const models = [
+  { id: 'box', label: 'Layered solid' },
+  { id: 'triangle', label: 'Triangle' },
+  { id: 'semicircle', label: 'Semicircle' },
+  { id: 'l-bracket', label: 'L-bracket' },
+] as const;
+function Solid() {
+  const [height, H] = useState(0.75);
+  const { zBar, mass, ix, iz } = layeredBox(height);
+  const Y = (z: number) => 228 - 62 * z;
+  function box(low: number, high: number, color: string) {
+    const a = Y(high),
+      b = Y(low);
+    return (
+      <g stroke={color} fill={color} fillOpacity={color === curve ? 0.06 : 0.49}>
+        <path d={`M56 ${a + 14}h124l44 -28h-124Z`} />
+        <path d={`M56 ${a + 14}h124V${b + 14}H56Z`} />
+        <path d={`M180 ${a + 14}l44 -28V${b - 14}l-44 28Z`} />
+      </g>
+    );
+  }
   return (
-    <g transform={`translate(${x.toFixed(1)}, ${y.toFixed(1)})`} pointerEvents="none">
-      <rect
-        x={-w / 2}
-        y={-h / 2}
-        width={w}
-        height={h}
-        rx={5}
-        fill="var(--math-callout-bg)"
-        stroke="var(--math-callout-border)"
-        strokeWidth={1}
-      />
-      <text
-        x={0}
-        y={4}
-        textAnchor="middle"
-        fill={color}
-        fontSize="11"
-        fontWeight="700"
-        fontFamily="var(--font-mono)"
+    <>
+      <p>Drag the dense layer upward. Which axis gets harder to spin around?</p>
+      <LinkedPlot
+        height={356}
+        label="Drag the horizontal layer vertically. Compare inertia about the bottom x-axis and central z-axis."
+        drag={(_, y, __, sy) => {
+          if (sy < 255) H(clamp((228 - y) / 62, 0.25, 2.75));
+        }}
       >
-        {text}
-      </text>
-    </g>
+        <path
+          d="M56 242L100 214H224 M100 214V28"
+          stroke={curve}
+          strokeDasharray="4 3"
+          fill="none"
+        />
+        {box(0, 3, curve)}
+        <path d="M140 249V12" stroke={second} strokeWidth={2.5} strokeDasharray="5 3" />
+        <text x={148} y={18} fill={second}>
+          z
+        </text>
+        <path d="M28 228H245" stroke={first} strokeWidth={2.5} />
+        <text x={251} y={232} fill={first}>
+          x
+        </text>
+        {box(height - 0.25, height + 0.25, tangent)}
+        <path d={`M140 ${Y(zBar)}H235`} stroke={active} strokeDasharray="4 2" />
+        <circle cx={140} cy={Y(zBar)} r={5} fill={active} stroke={paper} />
+        <text x={238} y={Y(zBar) + 4} fill={active}>
+          z̄ ≈ {num(zBar)}
+        </text>
+        <path d={`M13 ${Y(height)}H46`} stroke={tangent} strokeWidth={3} />
+        <text x={14} y={Y(height) - 7} fill={tangent}>
+          {num(height)}
+        </text>
+        <text x={12} y={266}>
+          Density 5 in layer · 1 elsewhere · Mass {mass}
+        </text>
+        {[
+          [ix, first, 'x'],
+          [iz, second, 'z'],
+        ].map(([value, color, label], i) => (
+          <g key={i} transform={`translate(12 ${294 + 35 * i})`}>
+            <text y={4} fill={String(color)}>
+              I
+              <tspan baselineShift="sub" fontSize={11}>
+                {label}
+              </tspan>
+            </text>
+            <path d="M22 0H225" stroke={ink} opacity=".15" strokeWidth={11} />
+            <path d={'M22 0h' + 1.84 * Number(value)} stroke={String(color)} strokeWidth={11} />
+            <text x={234} y={4}>
+              ≈ {num(Number(value))}
+            </text>
+          </g>
+        ))}
+      </LinkedPlot>
+      <Slider label="Layer center z" min={0.25} max={2.75} value={height} change={H} />
+      <div className="preset-pills">
+        {[0.25, 1.5, 2.75].map((v, i) => (
+          <button className="btn btn-sm" key={i} onClick={() => H(v)}>
+            {['Bottom', 'Middle', 'Top'][i]}
+          </button>
+        ))}
+      </div>
+    </>
   );
 }
-
+function Plate({ id }: { id: LaminaPreset }) {
+  const clip = useId();
+  const [kx, X] = useState(0),
+    [ky, Y] = useState(0),
+    [weight, W] = useState(id === 'l-bracket' ? 0 : 3);
+  const [pos, P] = useState(getDefaultHotspot(id));
+  const density = { kx, ky, hotspot: { ...pos, weight } };
+  const { xMin, xMax, yMax } = getLaminaBoundingBox(id);
+  const p = computeLaminaProperties(id, density, 180);
+  const cells = sampleLaminaDensityCells(id, density, 48);
+  const s = id === 'semicircle' ? 60 : 73;
+  const ox = 160 - (s * (xMax + xMin)) / 2;
+  const x = (u: number) => ox + s * u,
+    y = (v: number) => 247 - s * v;
+  const points = getLaminaBoundaryPolygon(id)
+    .map((a) => x(a.x) + ',' + y(a.y))
+    .join(' ');
+  return (
+    <>
+      <p>Drag to concentrate mass. Can the balance point sit outside the plate?</p>
+      <LinkedPlot
+        height={352}
+        label="Drag the density hotspot across the plate. A ring marks the geometric centroid."
+        drag={(u, v, _, sy) => {
+          if (sy > 263) return;
+          P({ x: clamp((u - ox) / s, xMin, xMax), y: clamp((247 - v) / s, 0, yMax) });
+          if (!weight) W(3);
+        }}
+      >
+        <defs>
+          <clipPath id={clip}>
+            <polygon points={points} />
+          </clipPath>
+        </defs>
+        <polygon points={points} fill={curve} fillOpacity=".12" stroke={curve} strokeWidth={2} />
+        <g clipPath={'url(#' + clip + ')'}>
+          {cells.map((c, i) => (
+            <rect
+              key={i}
+              x={x(c.x - c.dx / 2)}
+              y={y(c.y + c.dy / 2)}
+              width={s * c.dx + 0.25}
+              height={s * c.dy + 0.25}
+              fill={curve}
+              opacity={c.normIntensity * 0.8}
+            />
+          ))}
+        </g>
+        <path d={`M10 247H308 M${ox} 259V15`} stroke={ink} />
+        <text x={308} y={243}>
+          x
+        </text>
+        <text x={ox + 6} y={17}>
+          y
+        </text>
+        {weight > 0 && (
+          <path d={`M${x(pos.x) - 9} ${y(pos.y)}h18m-9 -9v18`} stroke={first} strokeWidth={4} />
+        )}
+        <circle
+          cx={x(p.centroidX)}
+          cy={y(p.centroidY)}
+          r={8}
+          fill="none"
+          stroke={paper}
+          strokeWidth={4}
+        />
+        <circle
+          cx={x(p.centroidX)}
+          cy={y(p.centroidY)}
+          r={8}
+          fill="none"
+          stroke={ink}
+          strokeWidth={2}
+        />
+        <circle cx={x(p.xBar)} cy={y(p.yBar)} r={5} fill={active} stroke={paper} />
+        <text x={12} y={278}>
+          ○ Centroid ● Balance point + Hotspot
+        </text>
+        <text x={12} y={300}>
+          Center ≈ ({num(p.xBar)}, {num(p.yBar)}) · {p.centerInsideLamina ? 'inside' : 'outside'}
+        </text>
+        <text x={12} y={322}>
+          Mass ≈ {num(p.mass)} · Mₓ ≈ {num(p.mx)} · Mᵧ ≈ {num(p.my)}
+        </text>
+        <text x={12} y={344}>
+          Iₓ ≈ {num(p.ix)} · Iᵧ ≈ {num(p.iy)} · I₀ ≈ {num(p.i0)}
+        </text>
+      </LinkedPlot>
+      <div className="preset-pills">
+        <button
+          className="btn btn-sm"
+          onClick={() => {
+            X(0);
+            Y(0);
+            W(0);
+          }}
+        >
+          Uniform density
+        </button>
+      </div>
+      <Slider label="Hotspot weight" min={0} max={4} value={weight} change={W} />
+      <Slider
+        label="Hotspot x"
+        min={xMin}
+        max={xMax}
+        value={pos.x}
+        change={(u) => P({ ...pos, x: u })}
+      />
+      <Slider
+        label="Hotspot y"
+        min={0}
+        max={yMax}
+        value={pos.y}
+        change={(v) => P({ ...pos, y: v })}
+      />
+      <Slider label="Density tilt x" min={-0.4} max={0.8} step={0.05} value={kx} change={X} />
+      <Slider label="Density tilt y" min={-0.4} max={0.8} step={0.05} value={ky} change={Y} />
+    </>
+  );
+}
 export function CenterOfMass3DViz() {
-  const [preset, setPreset] = useState<LaminaPreset>('triangle');
-  const [kx, setKx] = useState(0.35);
-  const [ky, setKy] = useState(0.2);
-  const [hotspotWeight, setHotspotWeight] = useState(0);
-  const [hotspotPos, setHotspotPos] = useState<{ x: number; y: number }>(() =>
-    getDefaultHotspot('triangle'),
-  );
-  const [draggingHotspot, setDraggingHotspot] = useState(false);
-  const [activePromptId, setActivePromptId] = useState('');
-
-  const svgRef = useRef<SVGSVGElement | null>(null);
-  const activePointerId = useRef<number | null>(null);
-
-  const bounds = useMemo(() => getLaminaViewport(preset), [preset]);
-  const transform = useMemo(
-    () => createPlotTransform(bounds, SVG_WIDTH, SVG_HEIGHT),
-    [bounds],
-  );
-
-  const densityParams = useMemo(
-    () => ({
-      kx,
-      ky,
-      hotspot: {
-        x: hotspotPos.x,
-        y: hotspotPos.y,
-        weight: hotspotWeight,
-      },
-    }),
-    [kx, ky, hotspotPos, hotspotWeight],
-  );
-
-  const props = useMemo(
-    () => computeLaminaProperties(preset, densityParams),
-    [preset, densityParams],
-  );
-
-  const cells = useMemo(
-    () => sampleLaminaDensityCells(preset, densityParams, 34),
-    [preset, densityParams],
-  );
-
-  const boundaryPts = useMemo(() => getLaminaBoundaryPolygon(preset), [preset]);
-  const boundarySvgPoints = useMemo(
-    () =>
-      boundaryPts
-        .map(
-          (p) =>
-            `${transform.toScreenX(p.x).toFixed(1)},${transform.toScreenY(p.y).toFixed(1)}`,
-        )
-        .join(' '),
-    [boundaryPts, transform],
-  );
-
-  const centroidScreen = {
-    x: transform.toScreenX(props.centroidX),
-    y: transform.toScreenY(props.centroidY),
-  };
-  const comScreen = {
-    x: transform.toScreenX(props.xBar),
-    y: transform.toScreenY(props.yBar),
-  };
-  const hotspotScreen = {
-    x: transform.toScreenX(hotspotPos.x),
-    y: transform.toScreenY(hotspotPos.y),
-  };
-
-  const markerDist = Math.hypot(
-    comScreen.x - centroidScreen.x,
-    comScreen.y - centroidScreen.y,
-  );
-
-  const updateHotspotFromPointer = (event: PointerEvent<Element>) => {
-    const svg = svgRef.current;
-    if (!svg) return;
-    const rect = svg.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return;
-    const sx = ((event.clientX - rect.left) / rect.width) * SVG_WIDTH;
-    const sy = ((event.clientY - rect.top) / rect.height) * SVG_HEIGHT;
-    const wx = clamp(transform.toWorldX(sx), bounds.xMin + 0.15, bounds.xMax - 0.15);
-    const wy = clamp(transform.toWorldY(sy), bounds.yMin + 0.15, bounds.yMax - 0.15);
-    setHotspotPos({ x: wx, y: wy });
-  };
-
-  const handleHotspotPointerDown = (event: PointerEvent<SVGGElement>) => {
-    event.stopPropagation();
-    if (event.button !== 0 && event.pointerType === 'mouse') return;
-    event.currentTarget.setPointerCapture(event.pointerId);
-    activePointerId.current = event.pointerId;
-    setDraggingHotspot(true);
-    setActivePromptId('');
-    if (hotspotWeight < 0.4) {
-      setHotspotWeight(2.5);
-    }
-    updateHotspotFromPointer(event);
-  };
-
-  const handleHotspotPointerMove = (event: PointerEvent<SVGGElement>) => {
-    if (activePointerId.current !== event.pointerId) return;
-    updateHotspotFromPointer(event);
-  };
-
-  const endHotspotDrag = (event: PointerEvent<SVGGElement>) => {
-    if (activePointerId.current !== event.pointerId) return;
-    activePointerId.current = null;
-    setDraggingHotspot(false);
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
-  };
-
-  const handlePresetChange = (next: LaminaPreset) => {
-    setPreset(next);
-    setHotspotPos(getDefaultHotspot(next));
-    setActivePromptId('');
-  };
-
-  const applyPrompt = (p: DiscoveryPrompt) => {
-    setPreset(p.preset);
-    setKx(p.kx);
-    setKy(p.ky);
-    setHotspotWeight(p.hotspotWeight);
-    setHotspotPos({ x: p.hotspotX, y: p.hotspotY });
-    setActivePromptId(p.id);
-  };
-
-  const insightText = useMemo(() => {
-    if (!props.centerInsideLamina) {
-      return `Notice (x̄, ȳ) = (${formatNum(props.xBar, 2)}, ${formatNum(props.yBar, 2)}) hovers outside the solid plate! Because the lamina is concave, the average of its mass sits in empty air.`;
-    }
-    if (markerDist < 8) {
-      return `Density is uniform here, so the weighted center of mass (x̄, ȳ) coincides with the purely geometric centroid (${formatNum(props.centroidX, 2)}, ${formatNum(props.centroidY, 2)}).`;
-    }
-    return `Weighted density pulls (x̄, ȳ) away from the geometric centroid toward heavier regions, while I₀ = ${formatNum(props.i0, 2)} measures rotational resistance around the origin.`;
-  }, [props, markerDist]);
-
+  const [m, M] = useState<(typeof models)[number]>(models[0]);
   return (
     <div className="viz-workspace">
       <div className="surface-card viz-stage-card">
-        <div className="viz-toolbar">
-          <div className="preset-pills" role="group" aria-label="Lamina shape preset">
-            <button
-              type="button"
-              className={`btn btn-sm preset-chip ${preset === 'triangle' ? 'is-selected is-active' : ''}`}
-              onClick={() => handlePresetChange('triangle')}
-            >
-              Right Triangle (b=3, h=3)
-            </button>
-            <button
-              type="button"
-              className={`btn btn-sm preset-chip ${preset === 'semicircle' ? 'is-selected is-active' : ''}`}
-              onClick={() => handlePresetChange('semicircle')}
-            >
-              Semicircle Disk (R=2.2)
-            </button>
-            <button
-              type="button"
-              className={`btn btn-sm preset-chip ${preset === 'l-bracket' ? 'is-selected is-active' : ''}`}
-              onClick={() => handlePresetChange('l-bracket')}
-            >
-              L-Bracket
-            </button>
-          </div>
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => {
-              setKx(0);
-              setKy(0);
-              setHotspotWeight(0);
-              setActivePromptId('');
-            }}
-          >
-            Reset Uniform ρ = 1
-          </button>
-        </div>
-
-        <div className="svg-stage-wrap">
-          <svg
-            ref={svgRef}
-            className="viz-svg"
-            viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
-            role="img"
-            aria-label="2D lamina density shading, geometric centroid, and center of mass"
-          >
-            <PlotGrid transform={transform} xLabel="x" yLabel="y" />
-
-            {/* Density-shaded lamina cells */}
-            <g>
-              {cells.map((cell, idx) => {
-                const xLeft = transform.toScreenX(cell.x - cell.dx * 0.5);
-                const xRight = transform.toScreenX(cell.x + cell.dx * 0.5);
-                const yTop = transform.toScreenY(cell.y + cell.dy * 0.5);
-                const yBottom = transform.toScreenY(cell.y - cell.dy * 0.5);
-                return (
-                  <rect
-                    key={`cell-${idx}`}
-                    x={xLeft}
-                    y={yTop}
-                    width={Math.max(1, xRight - xLeft + 0.6)}
-                    height={Math.max(1, yBottom - yTop + 0.6)}
-                    fill="var(--math-area)"
-                    fillOpacity={0.12 + 0.68 * cell.normIntensity}
-                  />
-                );
-              })}
-            </g>
-
-            {/* Crisp lamina boundary */}
-            <polygon
-              points={boundarySvgPoints}
-              fill="none"
-              stroke="var(--math-curve)"
-              strokeWidth={2.4}
-              strokeLinejoin="round"
-            />
-
-            {/* Connecting shift vector from centroid to center of mass */}
-            {markerDist > 6 && (
-              <line
-                x1={centroidScreen.x}
-                y1={centroidScreen.y}
-                x2={comScreen.x}
-                y2={comScreen.y}
-                stroke="var(--math-tangent)"
-                strokeWidth={2}
-                strokeDasharray="5 4"
-              />
-            )}
-
-            {/* Geometric Centroid (uniform density) */}
-            <g>
-              <circle
-                cx={centroidScreen.x}
-                cy={centroidScreen.y}
-                r={8.5}
-                fill="var(--math-canvas-bg)"
-                fillOpacity={0.85}
-                stroke="var(--math-secant)"
-                strokeWidth={2.5}
-              />
-              <MapPill
-                x={centroidScreen.x}
-                y={centroidScreen.y + (markerDist < 28 ? 24 : 22)}
-                text={`Centroid (${formatNum(props.centroidX, 2)}, ${formatNum(props.centroidY, 2)})`}
-                color="var(--math-secant)"
-              />
-            </g>
-
-            {/* True Center of Mass (xBar, yBar) */}
-            <g>
-              <line
-                x1={comScreen.x - 11}
-                y1={comScreen.y}
-                x2={comScreen.x + 11}
-                y2={comScreen.y}
-                stroke="var(--math-tangent)"
-                strokeWidth={2.2}
-              />
-              <line
-                x1={comScreen.x}
-                y1={comScreen.y - 11}
-                x2={comScreen.x}
-                y2={comScreen.y + 11}
-                stroke="var(--math-tangent)"
-                strokeWidth={2.2}
-              />
-              <circle
-                cx={comScreen.x}
-                cy={comScreen.y}
-                r={6}
-                fill="var(--math-tangent)"
-                stroke="var(--math-handle-ring)"
-                strokeWidth={2}
-              />
-              <MapPill
-                x={comScreen.x}
-                y={comScreen.y - (markerDist < 28 ? 26 : 22)}
-                text={
-                  props.centerInsideLamina
-                    ? `CM (${formatNum(props.xBar, 2)}, ${formatNum(props.yBar, 2)})`
-                    : `CM (${formatNum(props.xBar, 2)}, ${formatNum(props.yBar, 2)}) outside!`
-                }
-                color="var(--math-tangent)"
-              />
-            </g>
-
-            {/* Draggable dense hotspot weight */}
-            <g
-              style={{ cursor: draggingHotspot ? 'grabbing' : 'grab' }}
-              onPointerDown={handleHotspotPointerDown}
-              onPointerMove={handleHotspotPointerMove}
-              onPointerUp={endHotspotDrag}
-              onPointerCancel={endHotspotDrag}
-            >
-              <circle
-                cx={hotspotScreen.x}
-                cy={hotspotScreen.y}
-                r={hotspotWeight > 0 ? 18 : 14}
-                fill="var(--math-handle-p)"
-                fillOpacity={hotspotWeight > 0 ? 0.18 : 0.08}
-                stroke="var(--math-handle-p)"
-                strokeWidth={1.6}
-                strokeDasharray={hotspotWeight > 0 ? undefined : '4 3'}
-              />
-              <circle
-                cx={hotspotScreen.x}
-                cy={hotspotScreen.y}
-                r={7}
-                fill={hotspotWeight > 0 ? 'var(--math-handle-p)' : 'var(--math-canvas-bg)'}
-                stroke="var(--math-handle-p)"
-                strokeWidth={2.2}
-              />
-              <MapPill
-                x={hotspotScreen.x}
-                y={hotspotScreen.y - 24}
-                text={
-                  hotspotWeight > 0
-                    ? `Hotspot +${formatNum(hotspotWeight, 1)}`
-                    : 'Drag weight'
-                }
-                color="var(--math-handle-p)"
-              />
-            </g>
-          </svg>
-        </div>
-
-        <div className="viz-legend">
-          <span className="legend-item">
-            <span className="legend-swatch" style={{ background: 'var(--math-area)' }} />
-            <span>Density ρ(x, y) shading</span>
-          </span>
-          <span className="legend-item">
-            <span className="legend-swatch" style={{ background: 'var(--math-secant)' }} />
-            <span>Geometric centroid (ρ = 1)</span>
-          </span>
-          <span className="legend-item">
-            <span className="legend-swatch" style={{ background: 'var(--math-tangent)' }} />
-            <span>Center of mass (x̄, ȳ)</span>
-          </span>
-          <span className="legend-item">
-            <span className="legend-swatch" style={{ background: 'var(--math-handle-p)' }} />
-            <span>Draggable dense hotspot</span>
-          </span>
-        </div>
-
-        <div className="viz-controls-row">
-          <label className="control-field">
-            <div className="control-label-row">
-              <span>Horizontal tilt kx</span>
-              <span className="mono-val">{formatNum(kx, 2)}</span>
-            </div>
-            <input
-              className="range-slider"
-              type="range"
-              min={-0.4}
-              max={0.8}
-              step={0.05}
-              value={kx}
-              onChange={(e) => {
-                setKx(Number(e.target.value));
-                setActivePromptId('');
-              }}
-            />
-          </label>
-
-          <label className="control-field">
-            <div className="control-label-row">
-              <span>Vertical tilt ky</span>
-              <span className="mono-val">{formatNum(ky, 2)}</span>
-            </div>
-            <input
-              className="range-slider"
-              type="range"
-              min={-0.4}
-              max={0.8}
-              step={0.05}
-              value={ky}
-              onChange={(e) => {
-                setKy(Number(e.target.value));
-                setActivePromptId('');
-              }}
-            />
-          </label>
-
-          <label className="control-field">
-            <div className="control-label-row">
-              <span>Hotspot mass</span>
-              <span className="mono-val">{formatNum(hotspotWeight, 1)}</span>
-            </div>
-            <input
-              className="range-slider"
-              type="range"
-              min={0}
-              max={4}
-              step={0.2}
-              value={hotspotWeight}
-              onChange={(e) => {
-                setHotspotWeight(Number(e.target.value));
-                setActivePromptId('');
-              }}
-            />
-          </label>
-        </div>
+        <Picker models={models} current={m} choose={M} />
+        {m.id === 'box' ? <Solid /> : <Plate key={m.id} id={m.id} />}
       </div>
-
       <aside className="surface-card viz-guide-panel">
-        <div>
-          <span className="eyebrow">Explore → Notice → Connect</span>
-          <h2 className="panel-heading">Centers of Mass & Moments of Inertia</h2>
-        </div>
-
-        <div className="math-readout-box">
-          <div className="readout-row">
-            <span>Total mass M</span>
-            <MathTex
-              tex={String.raw`M = \iint_R \rho\,dA = ${formatNum(props.mass, 2)}`}
-            />
-          </div>
-          <div className="readout-row">
-            <span>Moments (Mₓ, Mᵧ)</span>
-            <MathTex
-              tex={String.raw`(${formatNum(props.mx, 2)},\; ${formatNum(props.my, 2)})`}
-            />
-          </div>
-          <div className="readout-row">
-            <span>Center (x̄, ȳ)</span>
-            <MathTex
-              tex={String.raw`(${formatNum(props.xBar, 2)},\; ${formatNum(props.yBar, 2)})`}
-            />
-          </div>
-          <div className="readout-row">
-            <span>Inertia Iₓ, Iᵧ, I₀</span>
-            <MathTex
-              tex={String.raw`${formatNum(props.ix, 2)},\; ${formatNum(props.iy, 2)},\; I_0 = ${formatNum(props.i0, 2)}`}
-            />
-          </div>
-        </div>
-
-        <div className="insight-callout">{insightText}</div>
-
-        <div>
-          <h3 className="panel-heading" style={{ fontSize: '1rem', marginBottom: '0.55rem' }}>
-            Try These Discoveries
-          </h3>
-          <div className="prompt-list">
-            {DISCOVERY_PROMPTS.map((prompt) => (
-              <button
-                key={prompt.id}
-                type="button"
-                className={`prompt-card ${activePromptId === prompt.id ? 'is-active' : ''}`}
-                onClick={() => applyPrompt(prompt)}
-              >
-                <span className="prompt-title">{prompt.title}</span>
-                <span className="prompt-desc">{prompt.description}</span>
-              </button>
-            ))}
-          </div>
-        </div>
+        {m.id === 'box' ? (
+          <>
+            <h2 className="panel-heading">Which distances change?</h2>
+            <p>
+              The box spans −1 to 1 in x and y, and 0 to 3 in z. A layer of thickness ½ adds 8 units
+              of mass. Move it from bottom to top and follow the dot.
+            </p>
+            <MathTex tex="\bar z=\frac{1}{M}\iiint z\rho\,dV" />
+            <p>
+              The vertical z-axis runs through the middle. The x-axis passes through the floor
+              center. Each bit of mass contributes its squared distance from the chosen axis times
+              its mass.
+            </p>
+            <MathTex tex="I_x=\iiint(y^2+z^2)\rho\,dV" />
+            <MathTex tex="I_z=\iiint(x^2+y^2)\rho\,dV" />
+            <p>
+              Raising the layer preserves every horizontal distance to the z-axis. Which term in the
+              other integral grows?
+            </p>
+          </>
+        ) : (
+          <>
+            <h2 className="panel-heading">Where would the plate balance?</h2>
+            <p>
+              Start with uniform density on the L-bracket. Drag toward one arm. The ring follows the
+              shape alone, while the dot follows the mass.
+            </p>
+            <p>
+              Stronger shading marks greater density within this plate. The tilts add a linear
+              change to density 1. The hotspot adds a Gaussian bump. Density stays at least 0.08.
+            </p>
+            <MathTex tex="(\bar x,\bar y)=(M_y/M,M_x/M)" />
+            <p>
+              The grid estimates moments about the coordinate axes. For the perpendicular axis
+              through the origin, I₀ = Iₓ + Iᵧ. Compare the solid, where height also matters.
+            </p>
+          </>
+        )}
       </aside>
     </div>
   );
 }
-
 export default CenterOfMass3DViz;

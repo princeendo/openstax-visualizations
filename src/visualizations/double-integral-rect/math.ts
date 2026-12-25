@@ -53,11 +53,7 @@ export function getRectPreset(id: RectPresetId): RectPresetMeta {
   return RECT_PRESETS.find((p) => p.id === id) ?? RECT_PRESETS[0];
 }
 
-export function evaluateRectSurface(
-  preset: RectPresetId,
-  x: number,
-  y: number,
-): number {
+export function evaluateRectSurface(preset: RectPresetId, x: number, y: number): number {
   switch (preset) {
     case 'tilted-plane':
       return 1.2 + 0.4 * x + 0.3 * y;
@@ -110,10 +106,7 @@ export function exactXSliceIntegral(
     case 'tilted-plane':
       return (1.2 + 0.4 * x) * dy + 0.15 * (yMax * yMax - yMin * yMin);
     case 'paraboloid-dome':
-      return (
-        (2.4 - 0.35 * x * x) * dy -
-        (0.35 / 3) * (yMax * yMax * yMax - yMin * yMin * yMin)
-      );
+      return (2.4 - 0.35 * x * x) * dy - (0.35 / 3) * (yMax * yMax * yMax - yMin * yMin * yMin);
     case 'wavy-roof':
       return 1.6 * dy + 0.45 * Math.sin(x) * (Math.sin(yMax) - Math.sin(yMin));
   }
@@ -130,14 +123,9 @@ export function exactYSliceIntegral(
     case 'tilted-plane':
       return (1.2 + 0.3 * y) * dx + 0.2 * (xMax * xMax - xMin * xMin);
     case 'paraboloid-dome':
-      return (
-        (2.4 - 0.35 * y * y) * dx -
-        (0.35 / 3) * (xMax * xMax * xMax - xMin * xMin * xMin)
-      );
+      return (2.4 - 0.35 * y * y) * dx - (0.35 / 3) * (xMax * xMax * xMax - xMin * xMin * xMin);
     case 'wavy-roof':
-      return (
-        1.6 * dx + 0.45 * Math.cos(y) * (-Math.cos(xMax) + Math.cos(xMin))
-      );
+      return 1.6 * dx + 0.45 * Math.cos(y) * (-Math.cos(xMax) + Math.cos(xMin));
   }
 }
 
@@ -358,13 +346,11 @@ export function projectRiemannPillars(
 
     const visibleFaces: ProjectedBoxFace[] = [];
     for (const spec of faceSpecs) {
-      const toEye = sub3(eyePos, spec.center);
+      const toEye = Number.isFinite(dist) ? sub3(eyePos, spec.center) : eyeDir;
       if (dot3(spec.normal, toEye) <= 0) continue;
 
       const pts = spec.corners.map((corner) => project3D(corner, camera));
-      const svgPoints = pts
-        .map((pt) => `${pt.x.toFixed(2)},${pt.y.toFixed(2)}`)
-        .join(' ');
+      const svgPoints = pts.map((pt) => `${pt.x.toFixed(2)},${pt.y.toFixed(2)}`).join(' ');
       const lambert = Math.max(0, dot3(spec.normal, BOX_LIGHT_DIR));
       const shade = Math.min(1, spec.shadeBias + 0.54 * lambert);
 
@@ -375,10 +361,7 @@ export function projectRiemannPillars(
       });
     }
 
-    const sampleProj = project3D(
-      { x: xSample, y: ySample, z: height },
-      camera,
-    );
+    const sampleProj = project3D({ x: xSample, y: ySample, z: height }, camera);
 
     // XY view depth guarantees exact back-to-front ordering for vertical columns
     const xyDepth = xc * cosYaw + yc * sinYaw;
@@ -392,4 +375,37 @@ export function projectRiemannPillars(
   }
 
   return sortByDepth(projected);
+}
+
+// Clip the roof to one side of the horizontal sample plane. On each triangle
+// of the resulting polygon, mean height is the average at its vertices.
+export function planeWedge(p: RiemannPillar, sign: 1 | -1) {
+  const corners = [
+    [p.x0, p.y0],
+    [p.x1, p.y0],
+    [p.x1, p.y1],
+    [p.x0, p.y1],
+  ].map(([x, y]) => ({ x, y, z: evaluateRectSurface('tilted-plane', x, y) }));
+  const roof: Vec3[] = [];
+  corners.forEach((a, i) => {
+    const b = corners[(i + 1) % 4],
+      da = a.z - p.height,
+      db = b.z - p.height;
+    if (sign * da >= 0) roof.push(a);
+    if (da * db < 0) {
+      const t = da / (da - db);
+      roof.push({ x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y), z: p.height });
+    }
+  });
+  let volume = 0;
+  for (let i = 2; i < roof.length; i++) {
+    const a = roof[0],
+      b = roof[i - 1],
+      c = roof[i];
+    volume +=
+      Math.abs(
+        ((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)) * (a.z + b.z + c.z - 3 * p.height),
+      ) / 6;
+  }
+  return { roof, volume };
 }

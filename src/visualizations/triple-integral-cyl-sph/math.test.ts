@@ -45,8 +45,8 @@ describe('triple-integral-cyl-sph math', () => {
   test('spherical intervals never cross 0 or pi', () => {
     const nearNorth = getSphericalIntervals({ rho: 2, theta: 0, phi: 0.12, delta: 0.6 });
     const nearSouth = getSphericalIntervals({ rho: 2, theta: 0, phi: 3.0, delta: 0.6 });
-    expect(nearNorth.phi0).toBeGreaterThan(0);
-    expect(nearSouth.phi1).toBeLessThan(Math.PI);
+    expect(nearNorth.phi0).toBe(0);
+    expect(nearSouth.phi1).toBe(Math.PI);
   });
 
   test('coordinate conversions and voxel quad builders produce valid 3D meshes', () => {
@@ -66,4 +66,18 @@ describe('triple-integral-cyl-sph math', () => {
     expect(cylQuads.length).toBe(72);
     expect(sphQuads.length).toBe(138);
   });
+});
+
+test('displayed edge products match the inner-radius estimate at constant angular width', () => {
+  for (const delta of [0.15, 0.42, 0.75]) {
+    const band = [0, Math.PI / 2, Math.PI].map((phi) =>
+      getSphericalMetrics({ phi, rho: 2, theta: 1, delta }),
+    );
+    expect(band[0].dThird).toEqual(band[1].dThird);
+    expect(band[0].exactVolume).toBeCloseTo(band[2].exactVolume, 10);
+    expect(band[0].exactVolume).toBeGreaterThan(0);
+    for (const m of [...band, getCylindricalMetrics({ r: 2, z: 1, theta: 1, delta })]) {
+      expect(m.arcTheta * m.arcPhiOrZ * m.radialThickness).toBeCloseTo(m.approxVolume, 12);
+    }
+  }
 });

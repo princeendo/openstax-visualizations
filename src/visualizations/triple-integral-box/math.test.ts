@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
   BLOCK_S,
+  verticalStick,
   DOME_H,
   DOME_K,
   TETRA_L,
@@ -35,8 +36,8 @@ describe('triple-integral-box math', () => {
   });
 
   test('tetrahedron bounds and slice area follow (L - z)^2 / 2', () => {
-    expect(getSliceArea('tetrahedron', 0)).toBeCloseTo((TETRA_L ** 2) / 2, 8);
-    expect(getSliceArea('tetrahedron', 1.2)).toBeCloseTo((1.2 ** 2) / 2, 8);
+    expect(getSliceArea('tetrahedron', 0)).toBeCloseTo(TETRA_L ** 2 / 2, 8);
+    expect(getSliceArea('tetrahedron', 1.2)).toBeCloseTo(1.2 ** 2 / 2, 8);
     expect(getSliceArea('tetrahedron', TETRA_L)).toBeCloseTo(0, 8);
     expect(getZTopAt('tetrahedron', 0.6, 0.8)).toBeCloseTo(1.0, 8);
     expect(getZTopAt('tetrahedron', 1.8, 1.8)).toBe(0);
@@ -87,4 +88,21 @@ describe('triple-integral-box math', () => {
       expect(quads.length).toBeGreaterThan(0);
     }
   });
+});
+
+test('a projected stick stays inside the base and ends on the correct roof', () => {
+  for (const id of ['tetrahedron', 'dome', 'block'] as const) {
+    for (const [u, v] of [
+      [-0.1, 0.2],
+      [0.8, 0.35],
+      [1, 3],
+      [3, 0],
+    ]) {
+      const { x, y, top } = verticalStick(id, u, v);
+      expect(y).toBeLessThanOrEqual(getYMaxAt(id, x, 0));
+      expect(
+        id === 'block' ? top : id === 'dome' ? top + DOME_K * (x * x + y * y) : x + y + top,
+      ).toBeCloseTo(getSolidZMax(id), 10);
+    }
+  }
 });

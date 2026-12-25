@@ -38,8 +38,7 @@ describe('jacobian-change-of-vars math', () => {
 
     const smallCell = evaluateProbeCell(1.5, 0.9, 0.12, 0.12, p);
     const relErr =
-      Math.abs(smallCell.warpedArea - smallCell.parallelogramArea) /
-      smallCell.warpedArea;
+      Math.abs(smallCell.warpedArea - smallCell.parallelogramArea) / smallCell.warpedArea;
     expect(relErr).toBeLessThan(0.08);
   });
 
@@ -64,4 +63,22 @@ describe('jacobian-change-of-vars math', () => {
       }
     }
   });
+});
+
+test('ordered corners reverse while equal absolute determinants give equal areas', () => {
+  for (const [a, b, det] of [
+    [0.2, 0.2, -0.14],
+    [0.6, 0.3, 0],
+    [0.8, 0.4, 0.14],
+  ]) {
+    const c = evaluateProbeCell(0.1, 0.2, 0.5, 0.5, { preset: 'linear', a, b });
+    const [p, q, r] = c.imageCorners;
+    expect((q.x - p.x) * (r.y - p.y) - (r.x - p.x) * (q.y - p.y)).toBeCloseTo(det * 0.25, 10);
+    expect(c.warpedArea).toBeCloseTo(Math.abs(det) * 0.25, 10);
+  }
+});
+test('a vanishing derivative at one corner can still give a positive finite image', () => {
+  const c = evaluateProbeCell(0, 0, 0.5, 0.5, { preset: 'parabolic', a: 1, b: 1 });
+  expect(c.parallelogramArea).toBe(0);
+  expect(c.warpedArea).toBeCloseTo(0.49 / 24, 10);
 });
