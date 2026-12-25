@@ -1,5 +1,5 @@
 import { clamp } from '../shared/plot';
-import { norm3, type Vec3 } from '../shared/projection3d';
+import { norm3, project3D, type Camera3D, type Vec3 } from '../shared/projection3d';
 
 export interface Vector3DMetrics {
   xyNorm: number;
@@ -110,10 +110,7 @@ export function buildCoordinateBoxEdges(v: Vec3): Array<[Vec3, Vec3]> {
   ];
 }
 
-export function buildRightAngleCorner3D(
-  v: Vec3,
-  size = 0.3,
-): [Vec3, Vec3, Vec3] | null {
+export function buildRightAngleCorner3D(v: Vec3, size = 0.3): [Vec3, Vec3, Vec3] | null {
   const xyNorm = Math.hypot(v.x, v.y);
   const absZ = Math.abs(v.z);
   if (xyNorm < 0.25 || absZ < 0.25) return null;
@@ -130,11 +127,7 @@ export function buildRightAngleCorner3D(
   return [p1, p2, p3];
 }
 
-export function sampleGreatCircle3D(
-  radius: number,
-  plane: 'xy' | 'xz' | 'yz',
-  steps = 72,
-): Vec3[] {
+export function sampleGreatCircle3D(radius: number, plane: 'xy' | 'xz' | 'yz', steps = 72): Vec3[] {
   if (radius <= 1e-6) return [];
   const safeSteps = Math.max(12, Math.floor(steps));
   const pts: Vec3[] = [];
@@ -151,4 +144,34 @@ export function sampleGreatCircle3D(
     }
   }
   return pts;
+}
+
+export const views = {
+  '3D': { yaw: -1.05, pitch: 0.52 },
+  Front: { yaw: -Math.PI / 2, pitch: 0 },
+  Side: { yaw: 0, pitch: 0 },
+  Top: { yaw: -Math.PI / 2, pitch: Math.PI / 2 },
+};
+
+/** Orthographic projections hide one coordinate exactly. Center the box unless
+ * the opposite endpoint or the full sphere must fit around the origin. */
+export function boxCamera(v: Vec3, yaw: number, pitch: number, centerOrigin: boolean): Camera3D {
+  const unit = { yaw, pitch, cx: 0, cy: 0, scale: 1, distance: Infinity };
+  const spans = buildCoordinateBoxEdges(v)
+    .flat()
+    .map((p) => project3D(p, unit));
+  const extent = (axis: 'x' | 'y') => {
+    const values = spans.map((p) => p[axis]);
+    return Math.max(...values) - Math.min(...values);
+  };
+  const scale = centerOrigin
+    ? 103 / Math.max(norm3(v), Math.sqrt(3) * 3.5)
+    : Math.min(55, 278 / extent('x'), 206 / extent('y'));
+  const midpoint = project3D(v, unit);
+  return {
+    ...unit,
+    scale,
+    cx: 160 - (centerOrigin ? 0 : (midpoint.x * scale) / 2),
+    cy: 124 - (centerOrigin ? 0 : (midpoint.y * scale) / 2),
+  };
 }

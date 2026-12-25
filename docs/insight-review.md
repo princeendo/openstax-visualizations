@@ -235,3 +235,15 @@ Each chapter has its own color grammar and directions. Required changes per roun
 | `power-series-operations` | 0+1, 0+0, 0+0 | complete |
 | `taylor-polynomials` | 0+1, 0+0, 0+0 | complete |
 | `working-with-taylor-series` | 0+2, 0+0, 0+0 | complete |
+
+### [Calculus Volume 3, Chapter 2 — Vectors in Space](insight-review/v3-ch2.md)
+
+| Exhibit | Rounds | Result |
+| --- | --- | --- |
+| `vectors-2d` | 0+2, 0+0, 0+0 | complete |
+| `vectors-3d` | 0+0, 0+0, 0+0 | complete |
+| `dot-product-projection` | 0+1, 0+0, 0+0 | complete |
+| `cross-product-area` | 0+0, 0+0, 0+0 | complete |
+| `lines-planes-3d` | 0+0, 0+0, 0+0 | complete |
+| `quadric-surfaces` | 0+0, 0+0, 0+0 | complete |
+| `cylindrical-spherical-coords` | 0+1, 0+0, 0+0 | complete |

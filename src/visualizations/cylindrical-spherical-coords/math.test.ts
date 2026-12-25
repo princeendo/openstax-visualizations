@@ -2,6 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import {
   buildConeGenerators,
   buildCylinderRibs,
+  dialAngle,
+  degree,
   fromCylindrical,
   fromSpherical,
   sampleAzimuthArc,
@@ -71,4 +73,13 @@ describe('cylindrical-spherical-coords math', () => {
     expect(buildConeGenerators(2.5, 0.7).length).toBe(4);
     expect(buildConeGenerators(2.5, 0)).toHaveLength(0);
   });
+});
+test('turning the azimuth leaves each pole exactly fixed', () => {
+  for (let theta = 0; theta < 360; theta += 15) {
+    for (const phi of [0, Math.PI]) {
+      const p = fromSpherical(3, theta * degree, phi);
+      expect([p.x, p.y, p.z, p.r]).toEqual([0, 0, phi === 0 ? 3 : -3, 0]);
+    }
+    expect(dialAngle(Math.cos(theta * degree), Math.sin(theta * degree))).toBe(theta);
+  }
 });

@@ -83,3 +83,26 @@ describe('quadric-surfaces math', () => {
     expect(xZero.branches2D.length).toBe(2);
   });
 });
+
+test('small unequal cone radii still form an ellipse on either side of the point', () => {
+  for (const h of [-0.05, 0.05])
+    expect(evaluateQuadricTrace('elliptic-cone', 1.4, 'z', h).kind).toBe('ellipse');
+});
+test('every nonempty selectable cut has corresponding markers or matched branches', () => {
+  for (const meta of QUADRIC_PRESETS)
+    for (const a of [0.8, 1, 1.5, 2])
+      for (const axis of ['z', 'x'] as const) {
+        for (let i = -40; i <= 40; i++) {
+          const h = i / 20;
+          if (axis === 'x' && Math.abs(h) > a * 1.5) continue;
+          const t = evaluateQuadricTrace(meta.id, a, axis, h);
+          if (t.kind === 'empty') continue;
+          if (t.kind === 'point') {
+            expect(t.pointMarker3D?.[axis]).toBe(h);
+            continue;
+          }
+          expect(t.branches2D.length).toBeGreaterThan(0);
+          expect(t.branches2D.flat().length).toBe(t.branches3D.flat().length);
+        }
+      }
+});

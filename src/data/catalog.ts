@@ -549,25 +549,25 @@ export const CALCULUS_VOLUMES: VolumeSpec[] = [
           status: 'interactive',
           visualizationIds: ['vectors-2d'],
           intuitionPrompt:
-            'Drag u and v to see addition as tip-to-tail vs. parallelogram diagonal and u − v point from v to u.',
+            'Slide the arrow from v to u back to the origin. Which components change?',
         }),
         s('2.2', 'Vectors in Three Dimensions', '2-2-vectors-in-three-dimensions', {
           status: 'interactive',
           visualizationIds: ['vectors-3d'],
           intuitionPrompt:
-            'Orbit the 3D coordinate box to watch floor diagonal √(x²+y²) combine with height z.',
+            'Which component disappears when you look at a vector from above?',
         }),
         s('2.3', 'The Dot Product', '2-3-the-dot-product', {
           status: 'interactive',
           visualizationIds: ['dot-product-projection'],
           intuitionPrompt:
-            'Rotate v past 90° from u and watch its orthogonal shadow shrink to zero and flip negative.',
+            'Can the projection change sign while its length stays the same?',
         }),
         s('2.4', 'The Cross Product', '2-4-the-cross-product', {
           status: 'interactive',
           visualizationIds: ['cross-product-area'],
           intuitionPrompt:
-            'See |u × v| match the spanned parallelogram area while swapping u and v flips the normal.',
+            'Swap the vectors, then slide one along the other. What happens to area and direction?',
         }),
         s(
           '2.5',
@@ -577,14 +577,14 @@ export const CALCULUS_VOLUMES: VolumeSpec[] = [
             status: 'interactive',
             visualizationIds: ['lines-planes-3d'],
             intuitionPrompt:
-              'Tilt a normal vector n to pivot a 3D plane, pierce it with a line, and measure orthogonal distance.',
+              'When the direction is parallel to the plane, does the whole line lie in it?',
           },
         ),
         s('2.6', 'Quadric Surfaces', '2-6-quadric-surfaces', {
           status: 'interactive',
           visualizationIds: ['quadric-surfaces'],
           intuitionPrompt:
-            'Orbit all six quadric surfaces while sliding a cutting plane to reveal their conic traces.',
+            'What remains when the cutting plane reaches the tip of the cone?',
         }),
         s(
           '2.7',
@@ -594,7 +594,7 @@ export const CALCULUS_VOLUMES: VolumeSpec[] = [
             status: 'interactive',
             visualizationIds: ['cylindrical-spherical-coords'],
             intuitionPrompt:
-              'Toggle cylindrical (r, θ, z) and spherical (ρ, θ, φ) cages around the same 3D point.',
+              'Can you turn the azimuth through a full circle without moving the point?',
           },
         ),
       ]),

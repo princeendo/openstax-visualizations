@@ -87,14 +87,12 @@ export function evaluateCrossProduct(
   const magW = norm3(w);
 
   const dotUV = dot3(u, v);
-  const cosTheta =
-    magU > 1e-9 && magV > 1e-9 ? clamp(dotUV / (magU * magV), -1, 1) : 1;
+  const cosTheta = magU > 1e-9 && magV > 1e-9 ? clamp(dotUV / (magU * magV), -1, 1) : 1;
   const theta = Math.acos(cosTheta);
   const sinTheta = Math.sin(theta);
   const areaFromTrig = magU * magV * sinTheta;
 
-  const displayScale =
-    magW > maxDisplayLength && magW > 1e-9 ? maxDisplayLength / magW : 1;
+  const displayScale = magW > maxDisplayLength && magW > 1e-9 ? maxDisplayLength / magW : 1;
   const wDisplay = scale3(w, displayScale);
 
   return {
@@ -133,12 +131,7 @@ export function buildParallelogramQuads(
   );
 }
 
-export function buildAngleArc3D(
-  u: Vec3,
-  v: Vec3,
-  radius = 0.72,
-  segments = 24,
-): Vec3[] {
+export function buildAngleArc3D(u: Vec3, v: Vec3, radius = 0.72, segments = 24): Vec3[] {
   const magU = norm3(u);
   const magV = norm3(v);
   if (magU < 1e-4 || magV < 1e-4) return [];
@@ -164,10 +157,7 @@ export function buildAngleArc3D(
   for (let i = 0; i <= segments; i += 1) {
     const a = (theta * i) / segments;
     pts.push(
-      add3(
-        scale3(uHat, effectiveRadius * Math.cos(a)),
-        scale3(e2, effectiveRadius * Math.sin(a)),
-      ),
+      add3(scale3(uHat, effectiveRadius * Math.cos(a)), scale3(e2, effectiveRadius * Math.sin(a))),
     );
   }
   return pts;
@@ -204,4 +194,9 @@ export function isVectorFacingCamera(v: Vec3, camera: Camera3D): boolean {
     z: sinPitch,
   };
   return dot3(eye, v) >= 0;
+}
+
+export function altitudeFoot(u: Vec3, v: Vec3) {
+  const direction = normalize3(u);
+  return scale3(direction, dot3(v, direction));
 }

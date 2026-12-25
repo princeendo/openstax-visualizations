@@ -1,3 +1,5 @@
+import { project3D } from '../shared/projection3d';
+import { boxCamera, views } from './math';
 import { describe, expect, test } from 'bun:test';
 import {
   buildCoordinateBoxEdges,
@@ -72,4 +74,31 @@ describe('vectors-3d math', () => {
     }
     expect(sampleGreatCircle3D(0, 'xy')).toEqual([]);
   });
+});
+
+test('the three straight views show true plane lengths and omit one component', () => {
+  const v = { x: 2, y: -3, z: 1.5 };
+  for (const [mode, len] of [
+    ['Top', Math.hypot(v.x, v.y)],
+    ['Front', Math.hypot(v.x, v.z)],
+    ['Side', Math.hypot(v.y, v.z)],
+  ] as const) {
+    const { yaw, pitch } = views[mode];
+    const c = boxCamera(v, yaw, pitch, false);
+    const p = project3D(v, c);
+    expect(Math.hypot(p.x - c.cx, p.y - c.cy) / c.scale).toBeCloseTo(len, 10);
+  }
+});
+test('all corners fit at full size, including degenerate boxes', () => {
+  for (const d of [0, 3.5, -3.5]) {
+    const v = { x: d, y: -d, z: d };
+    for (const { yaw, pitch } of Object.values(views)) {
+      const c = boxCamera(v, yaw, pitch, false);
+      for (const pt of buildCoordinateBoxEdges(v).flat()) {
+        const p = project3D(pt, c);
+        expect(Math.abs(p.x - 160)).toBeLessThan(140);
+        expect(Math.abs(p.y - 124)).toBeLessThan(104);
+      }
+    }
+  }
 });

@@ -135,10 +135,10 @@ export function buildQuadricSurfaceQuads(
     case 'hyperbolic-paraboloid':
       return sampleHeightSurface(
         (x, y) => (y * y) / (b * b) - (x * x) / (a * a),
-        [-2.1, 2.1],
-        [-2.1, 2.1],
-        24,
-        24,
+        [-3.2, 3.2],
+        [-3.2, 3.2],
+        44,
+        44,
         camera,
         [-2.5, 2.5],
       );
@@ -219,13 +219,10 @@ export function buildCuttingPlaneQuads(
   sliceAxis: SliceAxis,
   cSlice: number,
   camera: Camera3D,
-  extent = 2.7,
+  extent = 4,
 ): SurfaceQuad[] {
   return sampleParametricSurface(
-    (u, v) =>
-      sliceAxis === 'z'
-        ? { x: u, y: v, z: cSlice }
-        : { x: cSlice, y: u, z: v },
+    (u, v) => (sliceAxis === 'z' ? { x: u, y: v, z: cSlice } : { x: cSlice, y: u, z: v }),
     [-extent, extent],
     [-extent, extent],
     6,
@@ -266,11 +263,7 @@ function sampleEllipse(
     const p1 = rx * Math.cos(t);
     const p2 = ry * Math.sin(t);
     b2D.push({ x: p1, y: p2 });
-    b3D.push(
-      sliceAxis === 'z'
-        ? { x: p1, y: p2, z: cSlice }
-        : { x: cSlice, y: p1, z: p2 },
-    );
+    b3D.push(sliceAxis === 'z' ? { x: p1, y: p2, z: cSlice } : { x: cSlice, y: p1, z: p2 });
   }
   return { b2D, b3D };
 }
@@ -284,10 +277,12 @@ function sampleHyperbola(
   limit = 2.75,
   steps = 72,
 ): { branches2D: Array<Array<{ x: number; y: number }>>; branches3D: Array<Vec3[]> } {
-  const maxArg = opensAlongFirstAxis
-    ? limit / Math.max(0.15, semiPrimary)
-    : limit / Math.max(0.15, semiSecondary);
-  const uMax = Math.min(2.2, Math.acosh(Math.max(1.05, maxArg)));
+  // Stop at the first edge of the plotted window. Small cross-sections
+  // need larger hyperbolic parameters to reach the same window.
+  const primary = opensAlongFirstAxis ? semiPrimary : semiSecondary;
+  const secondary = opensAlongFirstAxis ? semiSecondary : semiPrimary;
+  const extent = Math.max(limit, primary + 0.35);
+  const uMax = Math.min(Math.acosh(extent / primary), Math.asinh(extent / secondary));
 
   const branches2D: Array<Array<{ x: number; y: number }>> = [];
   const branches3D: Array<Vec3[]> = [];
@@ -304,13 +299,9 @@ function sampleHyperbola(
         ? semiSecondary * Math.sinh(u)
         : sign * semiSecondary * Math.cosh(u);
 
-      if (Math.abs(p1) <= limit + 0.5 && Math.abs(p2) <= limit + 0.5) {
+      if (Math.abs(p1) <= extent + 1e-8 && Math.abs(p2) <= extent + 1e-8) {
         b2D.push({ x: p1, y: p2 });
-        b3D.push(
-          sliceAxis === 'z'
-            ? { x: p1, y: p2, z: cSlice }
-            : { x: cSlice, y: p1, z: p2 },
-        );
+        b3D.push(sliceAxis === 'z' ? { x: p1, y: p2, z: cSlice } : { x: cSlice, y: p1, z: p2 });
       }
     }
     if (b2D.length >= 2) {
@@ -334,16 +325,14 @@ function sampleCrossingLines(
   for (const sign of [-1, 1] as const) {
     const m = sign * slope;
     const xBound = Math.abs(m) > 1 ? limit / Math.abs(m) : limit;
-    const pts2D = [
-      { x: -xBound, y: -m * xBound },
-      { x: xBound, y: m * xBound },
-    ];
+    const pts2D = Array.from({ length: 65 }, (_, i) => {
+      const x = xBound * (i / 32 - 1);
+      return { x, y: m * x };
+    });
     branches2D.push(pts2D);
     branches3D.push(
       pts2D.map((pt) =>
-        sliceAxis === 'z'
-          ? { x: pt.x, y: pt.y, z: cSlice }
-          : { x: cSlice, y: pt.x, z: pt.y },
+        sliceAxis === 'z' ? { x: pt.x, y: pt.y, z: cSlice } : { x: cSlice, y: pt.x, z: pt.y },
       ),
     );
   }
@@ -366,11 +355,7 @@ function sampleParabola(
     const p2 = vertexY + curvature * p1 * p1;
     if (Math.abs(p2) <= yLimit) {
       b2D.push({ x: p1, y: p2 });
-      b3D.push(
-        sliceAxis === 'z'
-          ? { x: p1, y: p2, z: cSlice }
-          : { x: cSlice, y: p1, z: p2 },
-      );
+      b3D.push(sliceAxis === 'z' ? { x: p1, y: p2, z: cSlice } : { x: cSlice, y: p1, z: p2 });
     }
   }
   return {
@@ -386,7 +371,7 @@ export function evaluateQuadricTrace(
   cSlice: number,
 ): TraceEvaluation {
   const { b, c } = getQuadricPreset(id);
-  const eps = 1e-3;
+  const eps = 1e-10;
 
   if (sliceAxis === 'z') {
     switch (id) {
@@ -415,7 +400,7 @@ export function evaluateQuadricTrace(
         const rx = a * Math.sqrt(rhs);
         const ry = b * Math.sqrt(rhs);
         const { b2D, b3D } = sampleEllipse(rx, ry, 'z', cSlice);
-        const isCircle = Math.abs(rx - ry) < 0.02;
+        const isCircle = Math.abs(rx - ry) < eps;
         return {
           kind: isCircle ? 'circle' : 'ellipse',
           label: isCircle ? 'Circle' : 'Ellipse',
@@ -450,7 +435,7 @@ export function evaluateQuadricTrace(
         const rx = a * Math.sqrt(cSlice);
         const ry = b * Math.sqrt(cSlice);
         const { b2D, b3D } = sampleEllipse(rx, ry, 'z', cSlice);
-        const isCircle = Math.abs(rx - ry) < 0.02;
+        const isCircle = Math.abs(rx - ry) < eps;
         return {
           kind: isCircle ? 'circle' : 'ellipse',
           label: isCircle ? 'Circle' : 'Ellipse',
@@ -462,7 +447,7 @@ export function evaluateQuadricTrace(
       }
 
       case 'hyperbolic-paraboloid': {
-        if (Math.abs(cSlice) <= 0.03) {
+        if (Math.abs(cSlice) <= eps) {
           const { branches2D, branches3D } = sampleCrossingLines(b / a, 'z', cSlice, 2.1);
           return {
             kind: 'lines',
@@ -510,7 +495,7 @@ export function evaluateQuadricTrace(
       }
 
       case 'elliptic-cone': {
-        if (Math.abs(cSlice) <= 0.03) {
+        if (Math.abs(cSlice) <= eps) {
           return {
             kind: 'point',
             label: 'Pinched point at origin',
@@ -523,7 +508,7 @@ export function evaluateQuadricTrace(
         const rx = a * Math.abs(cSlice);
         const ry = b * Math.abs(cSlice);
         const { b2D, b3D } = sampleEllipse(rx, ry, 'z', cSlice);
-        const isCircle = Math.abs(rx - ry) < 0.02;
+        const isCircle = Math.abs(rx - ry) < eps;
         return {
           kind: isCircle ? 'circle' : 'ellipse',
           label: isCircle ? 'Circle' : 'Ellipse',
@@ -539,10 +524,10 @@ export function evaluateQuadricTrace(
         const rx = a * factor;
         const ry = b * factor;
         const { b2D, b3D } = sampleEllipse(rx, ry, 'z', cSlice);
-        const isCircle = Math.abs(rx - ry) < 0.02;
+        const isCircle = Math.abs(rx - ry) < eps;
         return {
           kind: isCircle ? 'circle' : 'ellipse',
-          label: Math.abs(cSlice) < 0.05 ? 'Minimum throat ellipse' : isCircle ? 'Circle' : 'Ellipse',
+          label: isCircle ? 'Circle' : 'Ellipse',
           branches2D: [b2D],
           branches3D: [b3D],
           pointMarker2D: null,
@@ -575,7 +560,7 @@ export function evaluateQuadricTrace(
         const rx = a * Math.sqrt(rhs);
         const ry = b * Math.sqrt(rhs);
         const { b2D, b3D } = sampleEllipse(rx, ry, 'z', cSlice);
-        const isCircle = Math.abs(rx - ry) < 0.02;
+        const isCircle = Math.abs(rx - ry) < eps;
         return {
           kind: isCircle ? 'circle' : 'ellipse',
           label: isCircle ? 'Circle' : 'Ellipse',
@@ -615,7 +600,7 @@ export function evaluateQuadricTrace(
       const { b2D, b3D } = sampleEllipse(b * Math.sqrt(rhs), c * Math.sqrt(rhs), 'x', cSlice);
       return {
         kind: 'ellipse',
-        label: 'Ellipse in yz-plane',
+        label: 'Ellipse in the slice',
         branches2D: [b2D],
         branches3D: [b3D],
         pointMarker2D: null,
@@ -632,7 +617,7 @@ export function evaluateQuadricTrace(
       );
       return {
         kind: 'parabola',
-        label: 'Upward parabola in yz-plane',
+        label: 'Upward parabola in the slice',
         branches2D,
         branches3D,
         pointMarker2D: null,
@@ -651,7 +636,7 @@ export function evaluateQuadricTrace(
       );
       return {
         kind: 'parabola',
-        label: 'Upward parabola in yz-plane',
+        label: 'Upward parabola in the slice',
         branches2D,
         branches3D,
         pointMarker2D: null,
@@ -660,7 +645,7 @@ export function evaluateQuadricTrace(
     }
 
     case 'elliptic-cone': {
-      if (Math.abs(cSlice) <= 0.03) {
+      if (Math.abs(cSlice) <= eps) {
         const { branches2D, branches3D } = sampleCrossingLines(1 / b, 'x', cSlice, 2.2);
         return {
           kind: 'lines',
@@ -672,14 +657,7 @@ export function evaluateQuadricTrace(
         };
       }
       const scale = Math.abs(cSlice) / a;
-      const { branches2D, branches3D } = sampleHyperbola(
-        b * scale,
-        scale,
-        false,
-        'x',
-        cSlice,
-        2.3,
-      );
+      const { branches2D, branches3D } = sampleHyperbola(b * scale, scale, false, 'x', cSlice, 2.3);
       return {
         kind: 'hyperbola',
         label: 'Hyperbola (opens along z)',
@@ -692,7 +670,7 @@ export function evaluateQuadricTrace(
 
     case 'hyperboloid-one': {
       const rhs = 1 - (cSlice * cSlice) / (a * a);
-      if (Math.abs(rhs) <= 0.03) {
+      if (Math.abs(rhs) <= eps) {
         const { branches2D, branches3D } = sampleCrossingLines(c / b, 'x', cSlice, 2.3);
         return {
           kind: 'lines',

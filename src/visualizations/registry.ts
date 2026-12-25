@@ -522,49 +522,49 @@ export const VISUALIZATION_REGISTRY: Record<string, VisualizationMeta> = {
     id: 'vectors-2d',
     title: '2D Vectors: Tip-to-Tail, Parallelogram & Unit Scaling',
     subtitle:
-      'Drag vector heads u and v directly on the plane to see addition, subtraction, and scalar stretch geometrically.',
+      'Trace two routes to the same corner, slide the difference arrow, or scale a vector to unit length.',
     component: lazy(() => import('./vectors-2d')),
   },
   'vectors-3d': {
     id: 'vectors-3d',
     title: '3D Vectors, Coordinate Box & Sphere of Radius r',
     subtitle:
-      'Orbit in 3D as x, y, z assemble a rectangular prism whose space diagonal √(x²+y²+z²) builds via two Pythagoras steps.',
+      'Follow three steps to the tip of a vector. Look straight at each face to see which lengths survive the projection.',
     component: lazy(() => import('./vectors-3d')),
   },
   'dot-product-projection': {
     id: 'dot-product-projection',
     title: 'Dot Product & Orthogonal Shadow Projection',
     subtitle:
-      'Swing v past 90° from u to watch its orthogonal shadow shrink through zero and flip negative.',
+      'Move v past 90° and compare the signed component with the length of its projection.',
     component: lazy(() => import('./dot-product-projection')),
   },
   'cross-product-area': {
     id: 'cross-product-area',
     title: 'Cross Product: Oriented Area & Right-Hand Normal',
     subtitle:
-      'Adjust u and v in 3D and swap their order to see |u × v| match parallelogram area while the normal flips sign.',
+      'View the parallelogram along its normal, reverse the order and test what changes.',
     component: lazy(() => import('./cross-product-area')),
   },
   'lines-planes-3d': {
     id: 'lines-planes-3d',
     title: 'Lines, Planes & Normal Vectors in Space',
     subtitle:
-      'Pivot normal n to tilt a plane in 3D, slide t along a line to pierce it, and drop the perpendicular distance to a point.',
+      'Move along a line and track the signed distance to a plane. How many times can the gap reach zero?',
     component: lazy(() => import('./lines-planes-3d')),
   },
   'quadric-surfaces': {
     id: 'quadric-surfaces',
     title: 'Quadric Surfaces & Trace Cross-Sections',
     subtitle:
-      'Orbit all six canonical quadric surfaces and slide a horizontal or vertical cutting plane to reveal their conic traces.',
+      'Follow a point on the cut from the surface to its flat trace. What survives when the plane passes through the origin?',
     component: lazy(() => import('./quadric-surfaces')),
   },
   'cylindrical-spherical-coords': {
     id: 'cylindrical-spherical-coords',
     title: 'Cylindrical (r, θ, z) vs. Spherical (ρ, θ, φ) Coordinates',
     subtitle:
-      'Move a single point P in 3D space and toggle coordinate cages to see how cylinders and spheres address the same location.',
+      'Turn the azimuth from above, then tilt the radius toward a pole. When do different angles give the same point?',
     component: lazy(() => import('./cylindrical-spherical-coords')),
   },
   'space-curves-3d': {

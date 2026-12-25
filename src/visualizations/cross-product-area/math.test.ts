@@ -1,3 +1,4 @@
+import { altitudeFoot } from './math';
 import { describe, expect, test } from 'bun:test';
 import {
   CROSS_PRESETS,
@@ -56,12 +57,7 @@ describe('cross-product-area math', () => {
   });
 
   test('large cross product is display-scaled without altering true magnitude', () => {
-    const res = evaluateCrossProduct(
-      { x: 3, y: 0, z: 0 },
-      { x: 0, y: 3, z: 0 },
-      'uv',
-      3.6,
-    );
+    const res = evaluateCrossProduct({ x: 3, y: 0, z: 0 }, { x: 0, y: 3, z: 0 }, 'uv', 3.6);
     expect(res.magW).toBeCloseTo(9, 6);
     expect(res.displayScale).toBeCloseTo(3.6 / 9, 6);
     expect(Math.hypot(res.wDisplay.x, res.wDisplay.y, res.wDisplay.z)).toBeCloseTo(3.6, 6);
@@ -81,4 +77,18 @@ describe('cross-product-area math', () => {
       }
     }
   });
+});
+
+test('sliding one edge along the base preserves the altitude and normal', () => {
+  const { u, v } = CROSS_PRESETS[0];
+  const shifted = { x: v.x + u.x, y: v.y + u.y, z: v.z + u.z };
+  const foot = altitudeFoot(u, v),
+    other = altitudeFoot(u, shifted);
+  for (const k of ['x', 'y', 'z'] as const) {
+    expect(shifted[k] - other[k]).toBeCloseTo(v[k] - foot[k], 10);
+    expect(evaluateCrossProduct(u, shifted, 'uv').w[k]).toBeCloseTo(
+      evaluateCrossProduct(u, v, 'uv').w[k],
+      10,
+    );
+  }
 });
