@@ -5,6 +5,7 @@ import {
   getCatalogStats,
   openStaxSectionUrl,
 } from '../data/catalog';
+import { searchCatalog } from '../lib/catalog-search';
 import { Link } from '../lib/router';
 import type { SectionStatus, VolumeSpec } from '../visualizations/types';
 
@@ -37,24 +38,18 @@ export function HomePage({ initialVolumeSlug }: HomePageProps) {
   const volume =
     CALCULUS_VOLUMES.find((v) => v.id === selectedVolumeId) ?? CALCULUS_VOLUMES[0];
 
-  const filteredChapters = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return volume.chapters
-      .map((chapter) => {
-        const sections = chapter.sections.filter((sec) => {
-          if (statusFilter === 'interactive' && sec.status !== 'interactive') return false;
-          if (statusFilter === 'stub' && sec.status === 'planned') return false;
-          if (!q) return true;
-          return (
-            sec.number.toLowerCase().includes(q) ||
-            sec.title.toLowerCase().includes(q) ||
-            chapter.title.toLowerCase().includes(q)
-          );
-        });
-        return { ...chapter, sections };
-      })
-      .filter((ch) => ch.sections.length > 0);
-  }, [volume, statusFilter, query]);
+  const results = useMemo(() => searchCatalog(volume, query), [volume, query]);
+  const showStatus = results.some((chapter) =>
+    chapter.sections.some((section) => section.status !== 'interactive'),
+  );
+  const filteredChapters = !showStatus || statusFilter === 'all' ? results : results
+    .map((chapter) => ({
+      ...chapter,
+      sections: chapter.sections.filter((section) =>
+        statusFilter === 'interactive' ? section.status === 'interactive' : section.status !== 'planned',
+      ),
+    }))
+    .filter((chapter) => chapter.sections.length > 0);
 
   return (
     <div className="container">
@@ -114,12 +109,12 @@ export function HomePage({ initialVolumeSlug }: HomePageProps) {
           <input
             type="search"
             className="search-input"
-            placeholder="Filter sections (e.g. 3.1, limit)…"
+            placeholder="Find a section or exhibit…"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            aria-label="Filter sections"
+            aria-label="Filter sections and exhibits"
           />
-          {(['all', 'interactive', 'stub'] as StatusFilter[]).map((mode) => (
+          {showStatus && (['all', 'interactive', 'stub'] as StatusFilter[]).map((mode) => (
             <button
               key={mode}
               type="button"
@@ -169,13 +164,15 @@ export function HomePage({ initialVolumeSlug }: HomePageProps) {
               <ul className="section-list">
                 {chapter.sections.map((section) => (
                   <li key={section.slug}>
-                    <Link
-                      to={`/${volume.slug}/${section.slug}`}
-                      className="section-row-link"
-                    >
+                    <Link to={section.path} className="section-row-link">
                       <span className="section-row-main">
                         <span className="section-num">{section.number}</span>
-                        <span className="section-name">{section.title}</span>
+                        <span className="section-name">
+                          {section.title}
+                          {section.matches.map((item) => (
+                            <small key={item.id} style={{ display: 'block' }}>{item.title}</small>
+                          ))}
+                        </span>
                       </span>
                       <span className={`status-badge status-${section.status}`}>
                         {section.status === 'interactive' &&

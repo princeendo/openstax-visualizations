@@ -309,3 +309,17 @@ In §6.6 the first round identified prompts that disclosed results, a missing di
 | `series-solutions-ode` | 0+0, 0+0, 0+0 | complete |
 
 In §§7.2 and 7.3 the first round caught presets that disclosed outcomes and labels that shrank on phones. In §7.2 the short time window and changing scale also obscured the effect of weak damping. Both reviewers checked the revisions in two further rounds.
+
+### Shared interface and teaching tasks
+
+| Task | Rounds | Result |
+| --- | --- | --- |
+| Narrow-screen plots | 0+0, 0+0, 0+0 | complete |
+| Product Rule discovery | 1+1, 0+0, 0+0 | complete |
+| Keyboard exploration | 1+1, 0+0, 0+0 | complete |
+| Catalog search and assignment | 3+3, 0+0, 0+0 | complete |
+
+- **Narrow screens.** Earlier chapter work put the height profile below the disk and surface. Both reviewers read the path limit and reached 2π without horizontal scrolling at 390 CSS pixels in both themes. Polar Coordinates now also offers wrapping half-π shortcuts through the end of each curve.
+- **Product Rule.** The opening square asks students to halve Δx and compare the pieces. Opening “Reveal explanation” immediately shows why the corner shrinks to a quarter while each strip halves. Instructors can open it before moving either slider.
+- **Keyboard exploration.** The original sliders had implicit names. Explicit names now stay fixed as their values change. Front, Side and Top buttons extend the existing Vectors 3D views to the other 19 orbit exhibits. Chromium accessibility checks covered slider names and camera buttons.
+- **Catalog.** Status filters disappear when every matching section is live. Searching for “squeeze” in Volume 1 finds The Limit Laws. A unique exhibit match opens directly. Selecting a secondary exhibit adds its stable ID to the URL, for example `?exhibit=riemann-sums`. Back, Forward and reload restored the selected exhibit on all six multi-exhibit pages in a production preview.

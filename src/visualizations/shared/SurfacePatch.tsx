@@ -1,3 +1,4 @@
+import { OrbitViews } from './OrbitViews';
 import { useOrbitCamera } from './useOrbitCamera';
 import { fitOrbit } from './fitOrbit';
 import { build3DPolylinePath, project3D, sampleHeightSurface, sortByDepth } from './projection3d';
@@ -90,6 +91,7 @@ export function SurfacePatch({
         ))}
         <circle cx={p.x} cy={p.y} r={4} fill={active} stroke={paper} />
       </svg>
+      <OrbitViews camera={orbit} />
     </div>
   );
 }

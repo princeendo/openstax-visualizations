@@ -1,3 +1,4 @@
+import { OrbitViews } from '../shared/OrbitViews';
 import { useMemo, useState } from 'react';
 import { MathTex } from '../../components/MathTex';
 import {
@@ -213,9 +214,7 @@ export function SurfaceIntegralsFluxViz() {
           <button className="btn btn-sm" onClick={() => O(orientation === 1 ? -1 : 1)}>
             Flip normal ({orientation === 1 ? '+' : '−'}n)
           </button>
-          <button className="btn btn-sm" onClick={orbit.resetView}>
-            Reset view
-          </button>
+          <OrbitViews camera={orbit} />
         </div>
         {field.id === 'angled-wind' && (
           <Slider

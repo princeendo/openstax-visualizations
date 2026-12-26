@@ -1,3 +1,4 @@
+import { OrbitViews } from '../shared/OrbitViews';
 import { useMemo, useRef, useState } from 'react';
 import { MathTex } from '../../components/MathTex';
 import { project3D, build3DPolylinePath } from '../shared/projection3d';
@@ -27,7 +28,8 @@ export function TangentPlaneApproxViz() {
   const [half, setHalf] = useState(false);
   const [zoom, setZoom] = useState(false);
   const drag = useRef(false);
-  const { yaw, pitch, orbitHandlers, resetView } = useOrbitCamera({ yaw: -0.95, pitch: 0.55 });
+  const orbit = useOrbitCamera({ yaw: -0.95, pitch: 0.55 });
+  const { yaw, pitch, orbitHandlers } = orbit;
   const id = meta.id;
   const steps = directionPair(id, x, y, r, angle);
   const current = steps.map((pair) => (half ? pair.half : pair.full));
@@ -83,9 +85,7 @@ export function TangentPlaneApproxViz() {
           <button className="btn btn-sm" onClick={() => setZoom(!zoom)}>
             {zoom ? 'Zoom out' : 'Zoom in'}
           </button>
-          <button className="btn btn-sm" onClick={resetView}>
-            Reset view
-          </button>
+          <OrbitViews camera={orbit} />
         </div>
         <div className="svg-stage-wrap">
           <svg

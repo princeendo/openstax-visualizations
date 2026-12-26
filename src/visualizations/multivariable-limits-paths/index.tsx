@@ -1,3 +1,4 @@
+import { OrbitViews } from '../shared/OrbitViews';
 import { useMemo, useRef, useState } from 'react';
 import { MathTex } from '../../components/MathTex';
 import { project3D, build3DPolylinePath } from '../shared/projection3d';
@@ -30,7 +31,8 @@ export function MultivariableLimitsPathsViz() {
   const [k, setK] = useState(1);
   const [r, setR] = useState(0.65);
   const [eps, setEps] = useState(0.9);
-  const { yaw, pitch, orbitHandlers, resetView } = useOrbitCamera({ yaw: -1, pitch: 0.56 });
+  const orbit = useOrbitCamera({ yaw: -1, pitch: 0.56 });
+  const { yaw, pitch, orbitHandlers } = orbit;
   const camera = { cx: 99, cy: 94, scale: 62, yaw, pitch, distance: Infinity };
   const { id } = meta;
   const proof = id === 'true-zero';
@@ -102,9 +104,7 @@ export function MultivariableLimitsPathsViz() {
               </button>
             ))}
           </div>
-          <button className="btn btn-sm" onClick={resetView}>
-            Reset view
-          </button>
+          <OrbitViews camera={orbit} />
         </div>
         <div className="svg-stage-wrap">
           <svg

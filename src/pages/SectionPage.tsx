@@ -1,5 +1,6 @@
-import { Suspense, useEffect, useState } from 'react';
+import { Suspense } from 'react';
 import { findSection, openStaxSectionUrl } from '../data/catalog';
+import { sectionPath } from '../lib/catalog-search';
 import { Link } from '../lib/router';
 import { getVisualizations } from '../visualizations/registry';
 import { SectionMethodChoice } from '../visualizations/method-choice/SectionMethodChoice';
@@ -8,16 +9,11 @@ import { sectionActivity } from '../visualizations/method-choice/section-activit
 interface SectionPageProps {
   volumeSlug: string;
   sectionSlug: string;
+  exhibitId?: string;
 }
 
-export function SectionPage({ volumeSlug, sectionSlug }: SectionPageProps) {
+export function SectionPage({ volumeSlug, sectionSlug, exhibitId }: SectionPageProps) {
   const match = findSection(volumeSlug, sectionSlug);
-  const [activeIndex, setActiveIndex] = useState(0);
-
-  useEffect(() => {
-    setActiveIndex(0);
-  }, [volumeSlug, sectionSlug]);
-
   if (!match) {
     return (
       <div className="container">
@@ -36,7 +32,7 @@ export function SectionPage({ volumeSlug, sectionSlug }: SectionPageProps) {
 
   const { volume, chapter, section, prev, next } = match;
   const exhibits = getVisualizations(section.visualizationIds);
-  const safeIndex = activeIndex < exhibits.length ? activeIndex : 0;
+  const safeIndex = Math.max(0, exhibits.findIndex((item) => item.id === exhibitId));
   const activeExhibit = exhibits[safeIndex];
   const ActiveComponent = activeExhibit?.component;
   const openStaxUrl = openStaxSectionUrl(volume.slug, section.slug);
@@ -89,21 +85,19 @@ export function SectionPage({ volumeSlug, sectionSlug }: SectionPageProps) {
       )}
 
       {exhibits.length > 1 && (
-        <div className="exhibit-tabs" role="tablist" aria-label="Section visualizations">
+        <nav className="exhibit-tabs" aria-label="Section visualizations">
           {exhibits.map((exhibit, idx) => (
-            <button
+            <Link
               key={exhibit.id}
-              type="button"
-              role="tab"
-              aria-selected={idx === safeIndex}
+              to={sectionPath(volume.slug, section, exhibit.id)}
+              aria-current={idx === safeIndex ? 'page' : undefined}
               className={`exhibit-tab ${idx === safeIndex ? 'is-active' : ''}`}
-              onClick={() => setActiveIndex(idx)}
             >
               <span className="exhibit-index">Exhibit {idx + 1}</span>
               <span>{exhibit.title}</span>
-            </button>
+            </Link>
           ))}
-        </div>
+        </nav>
       )}
 
       {ActiveComponent ? (

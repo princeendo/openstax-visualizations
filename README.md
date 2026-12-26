@@ -10,12 +10,12 @@ The goal is **geometric and conceptual intuition**—letting students poke, drag
 
 ## Current State
 
-- **Full OpenStax Vol. 1–3 Catalog (`131` sections across `20` chapters):** Browseable by volume, search term, or status (`Live`, `Next Up`, `Planned`), with deep links to matching OpenStax pages.
+- **Full OpenStax Vol. 1–3 Catalog (`131` sections across `20` chapters):** Search within a volume by section number, chapter, section or exhibit title. To assign a particular exhibit, select it and copy the page URL.
 - **112 Playable Visualizations Covering 100% of Volumes 1, 2, & 3 (`131/131` Sections):** Complete interactive coverage across Limits, Derivatives, Integration, Differential Equations, Infinite Sequences & Series, Taylor Polynomials, Parametric & Polar Curves, 3D Vectors & Quadric Surfaces, Space Curves & TNB Motion, Multivariable Gradients & Lagrange Multipliers, Multiple Integration & Jacobians, Vector Calculus (Green's, Stokes', & Divergence Theorems), and Second-Order ODEs (with multi-exhibit sections on Vol. 1 `§1.1`, `§2.1`, `§6.4`, Vol. 2 `§2.4`, `§7.4`, and Vol. 3 `§1.4`), code-split via `React.lazy`.
 - **110 “How would you start?” activities across all 131 section pages:** Try a first move, see how it changes the problem, and apply the idea to a fresh problem. Sections shared across volumes use the same activity.
 - **Dual-Theme Studio:** Warm editorial **Drafting Table** default with a first-class **Dark Studio** header toggle sharing synchronized semantic math tokens.
 
-The [visualization review task list](docs/visualization-review-tasks.md) records open corrections and teaching improvements for all 112 exhibits. The [insight review](docs/insight-review.md) sets the teaching standard and logs its two-reviewer rounds, starting with Volume 2 Chapter 7.
+The [visualization review task list](docs/visualization-review-tasks.md) records completed corrections and teaching improvements for all 112 exhibits. The [insight review](docs/insight-review.md) sets the teaching standard and logs its two-reviewer rounds, starting with Volume 2 Chapter 7.
 
 ## Local Development
 

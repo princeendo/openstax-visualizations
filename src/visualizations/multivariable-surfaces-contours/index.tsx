@@ -1,3 +1,4 @@
+import { OrbitViews } from '../shared/OrbitViews';
 import { useMemo, useRef, useState } from 'react';
 import { MathTex } from '../../components/MathTex';
 import { sampleHeightSurface, sortByDepth, project3D } from '../shared/projection3d';
@@ -29,7 +30,8 @@ export function MultivariableSurfacesContoursViz() {
   const [pin, setPin] = useState<number | null>(null);
   const [plane, setPlane] = useState(true);
   const drag = useRef(false);
-  const { yaw, pitch, orbitHandlers, resetView } = useOrbitCamera({ yaw: 0.38, pitch: 0.55 });
+  const orbit = useOrbitCamera({ yaw: 0.38, pitch: 0.55 });
+  const { yaw, pitch, orbitHandlers } = orbit;
   const { id } = meta;
   const camera = useMemo(
     () =>
@@ -251,9 +253,7 @@ export function MultivariableSurfacesContoursViz() {
           <button className="btn btn-sm" aria-pressed={plane} onClick={() => setPlane(!plane)}>
             {plane ? 'Hide plane' : 'Show plane'}
           </button>
-          <button className="btn btn-sm" onClick={resetView}>
-            Reset view
-          </button>
+          <OrbitViews camera={orbit} />
         </div>
       </div>
       <aside className="surface-card viz-guide-panel">

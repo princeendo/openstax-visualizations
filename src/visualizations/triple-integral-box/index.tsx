@@ -1,3 +1,4 @@
+import { OrbitViews } from '../shared/OrbitViews';
 import { useMemo, useState, type PointerEvent } from 'react';
 import { MathTex } from '../../components/MathTex';
 import {
@@ -231,9 +232,7 @@ export function TripleIntegralBoxViz() {
           <button className="btn btn-sm" onClick={() => B({ x, y: yMax })}>
             Far edge
           </button>
-          <button className="btn btn-sm" onClick={orbit.resetView}>
-            Reset view
-          </button>
+          <OrbitViews camera={orbit} />
         </div>
         <Slider
           label="Floor x"

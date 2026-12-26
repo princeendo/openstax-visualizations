@@ -1,3 +1,4 @@
+import { OrbitViews } from '../shared/OrbitViews';
 import { useRef, useState } from 'react';
 import { MathTex } from '../../components/MathTex';
 import { build3DPolylinePath, project3D, type Vec3 } from '../shared/projection3d';
@@ -38,7 +39,8 @@ const modes = ['both', 'cylindrical', 'spherical'] as const;
 export function CylindricalSphericalCoordsViz() {
   const [mode, setMode] = useState<CoordViewMode>('both');
   const [p, setP] = useState(defaults);
-  const { yaw, pitch, orbitHandlers, resetView } = useOrbitCamera({ yaw: -1.05, pitch: 0.4 });
+  const orbit = useOrbitCamera({ yaw: -1.05, pitch: 0.4 });
+  const { yaw, pitch, orbitHandlers } = orbit;
   const dragging = useRef<'theta' | 'phi' | null>(null);
   const { x, y, z, r, rho, theta, phi } = p;
   const cyl = mode !== 'spherical',
@@ -90,7 +92,7 @@ export function CylindricalSphericalCoordsViz() {
             className="btn btn-sm"
             onClick={() => {
               setP(defaults);
-              resetView();
+              orbit.resetView();
               setMode('both');
             }}
           >
@@ -101,6 +103,7 @@ export function CylindricalSphericalCoordsViz() {
           Will turning θ move the point at a pole? Drag the top dial to turn, the lower one to tilt,
           or the scene to orbit.
         </div>
+        <OrbitViews camera={orbit} />
         <div className="svg-stage-wrap">
           <svg
             className="viz-svg"

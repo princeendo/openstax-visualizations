@@ -1,3 +1,4 @@
+import { OrbitViews } from '../shared/OrbitViews';
 import { useRef, useState } from 'react';
 import { clamp } from '../shared/plot';
 import { ScreenArrow } from '../shared/ScreenArrow';
@@ -201,9 +202,7 @@ export function LinesPlanes3DViz() {
           >
             Side view
           </button>
-          <button className="btn btn-sm" onClick={orbit.resetView}>
-            Reset view
-          </button>
+          <OrbitViews camera={orbit} />
           <button className="btn btn-sm" onClick={() => setDistance(!distance)}>
             {distance ? 'Hide trial path' : 'Try a shorter path'}
           </button>

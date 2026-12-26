@@ -362,7 +362,7 @@ export function IntegrationByPartsViz() {
           {([['Start a', 'a', a], ['Grow the box to b', 'b', b]] as const).map(([name, end, x]) => (
             <label key={end} className="control-field">
               <span className="control-label-row"><span>{name}</span><span className="mono-val">x = {xText(x)}</span></span>
-              <input className="range-slider" type="range" min={ex.min} max={Number(ex.max.toFixed(2))} step={0.01} value={x} aria-valuetext={`x = ${xText(x)}`} onChange={(e) => move(end, Number(e.target.value))} />
+              <input className="range-slider" type="range" min={ex.min} max={Number(ex.max.toFixed(2))} step={0.01} value={x} aria-label={name} aria-valuetext={`x = ${xText(x)}`} onChange={(e) => move(end, Number(e.target.value))} />
             </label>
           ))}
         </div>

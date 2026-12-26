@@ -1,3 +1,4 @@
+import { OrbitViews } from '../shared/OrbitViews';
 import { useState, useMemo, useEffect, useRef, type PointerEvent } from 'react';
 import { MathTex } from '../../components/MathTex';
 import {
@@ -252,9 +253,7 @@ export function StokesTheoremCurlLoopViz() {
           <button className="btn btn-sm" onClick={() => V(!vectors)}>
             {vectors ? 'Hide vectors' : 'Show vectors'}
           </button>
-          <button className="btn btn-sm" onClick={orbit.resetView}>
-            Reset view
-          </button>
+          <OrbitViews camera={orbit} />
         </div>
         {vectors && (
           <p>

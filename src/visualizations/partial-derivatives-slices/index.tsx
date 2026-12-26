@@ -1,3 +1,4 @@
+import { OrbitViews } from '../shared/OrbitViews';
 import { useMemo, useRef, useState, useEffect } from 'react';
 import { MathTex } from '../../components/MathTex';
 import { clamp } from '../shared/plot';
@@ -32,7 +33,8 @@ export function PartialDerivativesSlicesViz() {
   const [turn, setTurn] = useState(0);
   const [compare, setCompare] = useState(false);
   const drag = useRef(false);
-  const { yaw, pitch, orbitHandlers, resetView } = useOrbitCamera({ yaw: 0.72, pitch: 0.44 });
+  const orbit = useOrbitCamera({ yaw: 0.72, pitch: 0.44 });
+  const { yaw, pitch, orbitHandlers } = orbit;
   const camera = { yaw, pitch, cx: 100, cy: 119, scale: 27, distance: Infinity };
   const { id } = meta;
   const alongX = direction === 'x';
@@ -123,9 +125,7 @@ export function PartialDerivativesSlicesViz() {
           >
             {compare ? 'One cut' : 'Both cuts'}
           </button>
-          <button className="btn btn-sm" onClick={resetView}>
-            Reset view
-          </button>
+          <OrbitViews camera={orbit} />
         </div>
         <div className="svg-stage-wrap">
           <svg

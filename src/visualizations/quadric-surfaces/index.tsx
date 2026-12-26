@@ -1,3 +1,4 @@
+import { OrbitViews } from '../shared/OrbitViews';
 import { useMemo, useRef, useState } from 'react';
 import { MathTex } from '../../components/MathTex';
 import { clamp } from '../shared/plot';
@@ -37,7 +38,8 @@ export function QuadricSurfacesViz() {
   const horizontal = direction === 'z';
   const limit = horizontal ? 2 : Math.floor(Math.min(2, a * 1.5) * 20 + 1e-8) / 20;
   const h = clamp(level, -limit, limit);
-  const { yaw, pitch, orbitHandlers, resetView } = useOrbitCamera({ yaw: 0.7, pitch: 0.35 });
+  const orbit = useOrbitCamera({ yaw: 0.7, pitch: 0.35 });
+  const { yaw, pitch, orbitHandlers } = orbit;
   const camera = useMemo(
     () => ({ cx: 103, cy: 112, yaw, pitch, distance: Infinity, scale: 22 }),
     [yaw, pitch],
@@ -96,9 +98,7 @@ export function QuadricSurfacesViz() {
               </button>
             ))}
           </div>
-          <button className="btn btn-sm" onClick={resetView}>
-            Reset view
-          </button>
+          <OrbitViews camera={orbit} />
         </div>
         <div>
           What will remain at {direction} = 0? Drag the surface to orbit or the flat trace to follow

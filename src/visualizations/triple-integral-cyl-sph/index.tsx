@@ -1,3 +1,4 @@
+import { OrbitViews } from '../shared/OrbitViews';
 import { useState } from 'react';
 import { MathTex } from '../../components/MathTex';
 import { Slider, ink, curve, active, first, second, tangent } from '../shared/LinkedPlot';
@@ -91,9 +92,7 @@ export function TripleIntegralCylSphViz() {
               {name}
             </button>
           ))}
-          <button className="btn btn-sm" onClick={orbit.resetView}>
-            Reset view
-          </button>
+          <OrbitViews camera={orbit} />
         </div>
         <p>
           {sphere

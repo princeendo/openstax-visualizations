@@ -1,3 +1,4 @@
+import { OrbitViews } from '../shared/OrbitViews';
 import { useState } from 'react';
 import { MathTex } from '../../components/MathTex';
 import { clamp, formatNum } from '../shared/plot';
@@ -35,10 +36,11 @@ export function DoubleIntegralRectViz() {
   const [all, setAll] = useState(false);
   const [col, setCol] = useState(1),
     [row, setRow] = useState(1);
-  const { yaw, pitch, orbitHandlers, resetView, setYaw } = useOrbitCamera({
+  const orbit = useOrbitCamera({
     yaw: -0.96,
     pitch: 0.46,
   });
+  const { yaw, pitch, orbitHandlers, setYaw } = orbit;
   const s = computeRectRiemann(preset, m, n, rule),
     i = Math.min(col, m - 1),
     j = Math.min(row, n - 1),
@@ -300,9 +302,7 @@ export function DoubleIntegralRectViz() {
             </label>
           ))}
         </div>
-        <button className="btn btn-sm" onClick={resetView}>
-          Reset view
-        </button>
+        <OrbitViews camera={orbit} />
       </div>
       <aside className="surface-card viz-guide-panel">
         <span className="eyebrow">Explore → Notice → Connect</span>

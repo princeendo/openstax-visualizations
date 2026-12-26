@@ -18,16 +18,18 @@ Verified in Chromium on the production build, including both FTC routes, the fir
 
 ## Shared interface and teaching tasks
 
+All four tasks passed [three independent review rounds](insight-review.md#shared-interface-and-teaching-tasks). The descriptions below preserve the original findings and acceptance checks.
+
 The [method-choice activity briefs](method-choice-activities.md) give worked examples and fresh problems for the optional “How would you start?” activities.
 
-- [ ] **Reflow narrow-screen plots.** Stack the linked views in Multivariable Limits and wrap the angle landmarks in Polar Coordinates. In a 390-pixel browser window, the former rendered some plot text at 3.6 CSS pixels, and the latter needed 417 pixels of document width with 375 available. Check that a student can read the path limit and reach 2π without horizontal scrolling in both themes.
-- [ ] **Move discovery answers behind a reveal.** Start with Product Rule. Ask which piece vanishes fastest, let the student shrink Δx, then identify the corner term. Give instructors immediate access to the explanation.
-- [ ] **Label essential controls and support keyboard exploration.** Name both Integration by Parts sliders and the Secant to Tangent zoom slider. Give pointer-driven orbit scenes keyboard-accessible front, side and top views. Check the browser accessibility tree and complete the selected experiment with the keyboard.
-- [ ] **Simplify catalog search and assignment.** Hide status filters whenever all three return the same results. Index exhibit titles so “squeeze” finds The Limit Laws. Give secondary exhibits shareable URLs and verify that reloading the link restores the selected exhibit.
+- [x] **Reflow narrow-screen plots.** Stack the linked views in Multivariable Limits and wrap the angle landmarks in Polar Coordinates. In a 390-pixel browser window, the former rendered some plot text at 3.6 CSS pixels, and the latter needed 417 pixels of document width with 375 available. Check that a student can read the path limit and reach 2π without horizontal scrolling in both themes.
+- [x] **Move discovery answers behind a reveal.** Start with Product Rule. Ask which piece vanishes fastest, let the student shrink Δx, then identify the corner term. Give instructors immediate access to the explanation.
+- [x] **Label essential controls and support keyboard exploration.** Name both Integration by Parts sliders and the Secant to Tangent zoom slider. Give pointer-driven orbit scenes keyboard-accessible front, side and top views. Check the browser accessibility tree and complete the selected experiment with the keyboard.
+- [x] **Simplify catalog search and assignment.** Hide status filters whenever all three return the same results. Index exhibit titles so “squeeze” finds The Limit Laws. Give secondary exhibits shareable URLs and verify that reloading the link restores the selected exhibit.
 
 For new teaching activities, prioritize ordinary limit laws (V1 §2.3), quotient rule (V1 §3.3), and scalar wire mass beside line-integral work (V3 §6.2). Their checkboxes are in the lists below. Preserve the independent point value in Limit Explorer, the one-sided slopes at the absolute-value corner, and the cancellation of shared edges in Green’s theorem as examples of how one action can reveal the mathematics.
 
-## Remaining exhibit tasks
+## Exhibit tasks by chapter
 
 ### Volume 1, chapter 1 · Functions and Graphs
 

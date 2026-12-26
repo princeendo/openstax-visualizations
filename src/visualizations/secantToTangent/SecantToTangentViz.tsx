@@ -479,6 +479,7 @@ function Exhibit({ derivative }: { derivative: boolean }) {
               min={0}
               max={1}
               step={0.02}
+              aria-label="Enlarge around P"
               value={lens}
               disabled={h === 0}
               aria-valuetext={`${formatNum(scale, 1)} times`}

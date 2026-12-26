@@ -1,3 +1,4 @@
+import { OrbitViews } from '../shared/OrbitViews';
 import { useMemo, useRef, useState } from 'react';
 import { MathTex } from '../../components/MathTex';
 import {
@@ -87,9 +88,7 @@ export function DivergenceTheoremFluxViz() {
             </button>
           ))}
           {step === 0 && (
-            <button className="btn btn-sm" onClick={orbit.resetView}>
-              Reset view
-            </button>
+            <OrbitViews camera={orbit} />
           )}
         </div>
         <p>

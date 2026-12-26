@@ -1,3 +1,4 @@
+import { OrbitViews } from '../shared/OrbitViews';
 import { useRef, useState } from 'react';
 import { MathTex } from '../../components/MathTex';
 import { ScreenArrow } from '../shared/ScreenArrow';
@@ -65,9 +66,7 @@ export function VectorFuncCalculusViz() {
               {v.label}
             </button>
           ))}
-          <button className="btn btn-sm" onClick={orbit.resetView}>
-            Reset view
-          </button>
+          <OrbitViews camera={orbit} />
         </div>
         <div>
           {integral

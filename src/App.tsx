@@ -14,7 +14,7 @@ function AppShell() {
       <main className="main-content">
         {route.kind === 'home' && <HomePage initialVolumeSlug={route.volumeSlug} />}
         {route.kind === 'section' && (
-          <SectionPage volumeSlug={route.volumeSlug} sectionSlug={route.sectionSlug} />
+          <SectionPage volumeSlug={route.volumeSlug} sectionSlug={route.sectionSlug} exhibitId={route.exhibitId} />
         )}
       </main>
       <Footer />

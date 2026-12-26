@@ -1,3 +1,4 @@
+import { cameraViews } from '../shared/cameraViews';
 import { clamp } from '../shared/plot';
 import { norm3, project3D, type Camera3D, type Vec3 } from '../shared/projection3d';
 
@@ -148,9 +149,7 @@ export function sampleGreatCircle3D(radius: number, plane: 'xy' | 'xz' | 'yz', s
 
 export const views = {
   '3D': { yaw: -1.05, pitch: 0.52 },
-  Front: { yaw: -Math.PI / 2, pitch: 0 },
-  Side: { yaw: 0, pitch: 0 },
-  Top: { yaw: -Math.PI / 2, pitch: Math.PI / 2 },
+  ...cameraViews,
 };
 
 /** Orthographic projections hide one coordinate exactly. Center the box unless

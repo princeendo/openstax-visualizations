@@ -263,6 +263,19 @@ export function ProductRuleGeometryViz() {
           </button>
         </div>
 
+        {box.id === 'square' && (
+          <div className="insight-callout">
+            <strong>Which piece vanishes fastest?</strong> Halve Step Δx with Divide at the left.
+            Compare the two strips and the corner. Then slide Divide all the way right and try again.
+            <details style={{ marginTop: '0.5rem' }}>
+              <summary style={{ cursor: 'pointer' }}>Reveal explanation</summary>
+              Each strip has area x · Δx. Halving Δx halves each strip, but the corner
+              shrinks in both directions. Its area (Δx)² falls to a quarter.
+              After dividing by Δx, each strip contributes x and the corner contributes Δx.
+              As Δx approaches zero, the two strips leave a slope of 2x.
+            </details>
+          </div>
+        )}
         <div className="svg-stage-wrap">
           <svg
             ref={svgRef}

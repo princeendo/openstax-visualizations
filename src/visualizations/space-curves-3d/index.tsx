@@ -1,3 +1,4 @@
+import { OrbitViews } from '../shared/OrbitViews';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { MathTex } from '../../components/MathTex';
 import { fitOrbit } from '../shared/fitOrbit';
@@ -34,7 +35,8 @@ export function SpaceCurves3DViz() {
   const [visible, setVisible] = useState<Plane[]>(floorOnly);
   const [play, setPlay] = useState(false);
   const dragging = useRef(false);
-  const { yaw, pitch, orbitHandlers, resetView } = useOrbitCamera({ yaw: 0.7, pitch: 0.4 });
+  const orbit = useOrbitCamera({ yaw: 0.7, pitch: 0.4 });
+  const { yaw, pitch, orbitHandlers } = orbit;
   const { id, tMin, tMax } = meta;
   const { point, speed } = evaluateSpaceCurve(id, t);
   const show = lifted ? visible : floorOnly;
@@ -174,9 +176,7 @@ export function SpaceCurves3DViz() {
               </button>
             ))}
           {lifted && (
-            <button className="btn btn-sm" onClick={resetView}>
-              Reset view
-            </button>
+            <OrbitViews camera={orbit} />
           )}
         </div>
         <div className="svg-stage-wrap">

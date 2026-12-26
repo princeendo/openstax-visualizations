@@ -1,3 +1,4 @@
+import { OrbitViews } from '../shared/OrbitViews';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { MathTex } from '../../components/MathTex';
 import { clamp } from '../shared/plot';
@@ -32,7 +33,8 @@ export function MotionTnbFrameViz() {
   const [level, setLevel] = useState(0);
   const [play, setPlay] = useState(false);
   const drag = useRef(false);
-  const { yaw, pitch, resetView, orbitHandlers } = useOrbitCamera({ yaw: -0.68, pitch: 0.54 });
+  const orbit = useOrbitCamera({ yaw: -0.68, pitch: 0.54 });
+  const { yaw, pitch, orbitHandlers } = orbit;
   const { id, tMax } = meta;
   const ev = evaluateMotionTnb(id, t);
   const points = useMemo(() => sampleMotionCurve(id, 0, tMax, meta.sampleSteps), [meta]);
@@ -106,9 +108,7 @@ export function MotionTnbFrameViz() {
               </button>
             ))}
           </div>
-          <button className="btn btn-sm" onClick={resetView}>
-            Reset view
-          </button>
+          <OrbitViews camera={orbit} />
         </div>
         <div>
           {id === 'helix'

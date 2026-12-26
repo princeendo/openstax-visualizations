@@ -512,6 +512,23 @@ export function PolarCoordinatesViz() {
               aria-valuetext={formatPi(theta)}
               onChange={(e) => chooseTheta(Number(e.target.value) * STEP)}
             />
+            <div className="preset-pills" role="group" aria-label="Angle landmarks" style={{ flexWrap: 'wrap' }}>
+              {Array.from({ length: Math.round(2 * preset.thetaMax / Math.PI) + 1 }, (_, i) => {
+                const angle = i * Math.PI / 2;
+                const selected = Math.abs(theta - angle) < 1e-8;
+                return (
+                  <button
+                    key={i}
+                    type="button"
+                    className={`btn btn-sm ${selected ? 'is-selected' : ''}`}
+                    aria-pressed={selected}
+                    onClick={() => chooseTheta(angle)}
+                  >
+                    {formatPi(angle)}
+                  </button>
+                );
+              })}
+            </div>
             <button
               type="button"
               className="btn btn-sm"

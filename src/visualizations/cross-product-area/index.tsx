@@ -1,3 +1,4 @@
+import { OrbitViews } from '../shared/OrbitViews';
 import { useState } from 'react';
 import { ScreenArrow } from '../shared/ScreenArrow';
 import { fitOrbit } from '../shared/fitOrbit';
@@ -144,9 +145,7 @@ export function CrossProductAreaViz() {
           <button className="btn btn-sm" disabled={isCollinear} onClick={lookAlong}>
             Along normal
           </button>
-          <button className="btn btn-sm" onClick={orbit.resetView}>
-            Reset view
-          </button>
+          <OrbitViews camera={orbit} />
         </div>
         <label>
           Slide v along u · {shift} copies
