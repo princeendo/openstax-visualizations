@@ -61,8 +61,8 @@ export function computeCriticalDamping(c: number): number {
 export function classifyDampingRegime(b: number, c: number): DampingRegime {
   const clamped = clampHomogeneousParams(b, c);
   const criticalB = computeCriticalDamping(clamped.c);
-  if (clamped.b <= 1e-6) return 'undamped';
-  if (Math.abs(clamped.b - criticalB) <= 1e-3) return 'critical';
+  if (clamped.b === 0) return 'undamped';
+  if (Math.abs(clamped.b - criticalB) <= 1e-12) return 'critical';
   return clamped.b < criticalB ? 'underdamped' : 'overdamped';
 }
 
@@ -86,7 +86,7 @@ export function computeCharacteristicRoots(b: number, c: number): Characteristic
   const regime = classifyDampingRegime(clamped.b, clamped.c);
   const halfB = -clamped.b / 2;
 
-  if (regime === 'critical' || Math.abs(discriminant) <= 1e-6) {
+  if (regime === 'critical') {
     return {
       b: clamped.b,
       c: clamped.c,
@@ -136,15 +136,14 @@ export function evaluateHomogeneousSolution(
   const decay = Math.exp(alpha * t);
   const k = v0 - alpha * y0;
 
-  if (disc < -1e-6) {
+  if (disc < -1e-11) {
     const omegaD = Math.sqrt(-disc) / 2;
     const sinTerm = omegaD * t < 1e-5 ? t : Math.sin(omegaD * t) / omegaD;
     const cosTerm = Math.cos(omegaD * t);
     const y = decay * (y0 * cosTerm + k * sinTerm);
     const yp =
       decay *
-      (alpha * (y0 * cosTerm + k * sinTerm) +
-        (-y0 * omegaD * Math.sin(omegaD * t) + k * cosTerm));
+      (alpha * (y0 * cosTerm + k * sinTerm) + (-y0 * omegaD * Math.sin(omegaD * t) + k * cosTerm));
     const amp = Math.hypot(y0, k / omegaD);
     return {
       t,
@@ -154,15 +153,14 @@ export function evaluateHomogeneousSolution(
     };
   }
 
-  if (disc > 1e-6) {
+  if (disc > 1e-11) {
     const s = Math.sqrt(disc) / 2;
     const sinhRatio = s * t < 1e-5 ? t : Math.sinh(s * t) / s;
     const coshTerm = Math.cosh(s * t);
     const y = decay * (y0 * coshTerm + k * sinhRatio);
     const yp =
       decay *
-      (alpha * (y0 * coshTerm + k * sinhRatio) +
-        (y0 * s * Math.sinh(s * t) + k * coshTerm));
+      (alpha * (y0 * coshTerm + k * sinhRatio) + (y0 * s * Math.sinh(s * t) + k * coshTerm));
     return {
       t,
       y,
@@ -255,7 +253,8 @@ export function evaluateParamsFromRootDrag(
 
   const regime = classifyDampingRegime(currentB, currentC);
   if (regime === 'overdamped' && clampedRe < -0.15) {
-    const candidateB = -clampedRe - currentC / clampedRe;
+    const real = clamp(rx, -B_MAX, -0.15);
+    const candidateB = -real - currentC / real;
     const critB = computeCriticalDamping(currentC);
     if (candidateB >= critB && candidateB <= B_MAX) {
       return { b: candidateB, c: currentC };
@@ -274,4 +273,10 @@ export function computeSettlingTime2Percent(b: number, c: number): number | null
   const dominantRe = Math.max(info.r1.re, info.r2.re);
   if (dominantRe >= -1e-6) return null;
   return Math.log(50) / -dominantRe;
+}
+
+// The critical solution has the sign of its linear factor.
+export function criticalCrossing(c: number, v: number) {
+  const slope = v + INITIAL_Y0 * Math.sqrt(c);
+  return slope < -1e-12 ? -INITIAL_Y0 / slope : null;
 }

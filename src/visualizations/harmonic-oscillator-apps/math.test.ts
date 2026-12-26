@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
   buildSpringCoilPath,
+  phaseCaption,
   evaluateOscillatorState,
   sampleOscillatorTrajectory,
   summarizeOscillator,
@@ -35,7 +36,7 @@ describe('harmonic-oscillator-apps math', () => {
     expect(s6.totalEnergy).toBeLessThan(s2.totalEnergy);
   });
 
-  test('satisfies Newton second law m x\'\' + c x\' + k x = 0 across damping regimes', () => {
+  test("satisfies Newton second law m x'' + c x' + k x = 0 across damping regimes", () => {
     const cases = [
       { m: 0.8, k: 5.0, c: 0.0, x0: 1.2 },
       { m: 1.2, k: 4.5, c: 0.6, x0: -1.5 },
@@ -66,4 +67,16 @@ describe('harmonic-oscillator-apps math', () => {
     expect(d.startsWith('M 80.0 20.0')).toBe(true);
     expect(d.endsWith('L 80.0 180.0')).toBe(true);
   });
+});
+
+test('captions distinguish equilibrium, oscillations and returns from rest', () => {
+  const p = { m: 1, k: 1, c: 3, x0: 1.5 };
+  expect(phaseCaption(p)).toContain('Overdamped');
+  expect(phaseCaption({ ...p, c: 2 })).toContain('Critical');
+  expect(phaseCaption({ ...p, c: 1.9995 })).toContain('Underdamped');
+  expect(phaseCaption({ ...p, x0: 0 })).toContain('At rest');
+  for (const c of [2, 3]) {
+    const states = sampleOscillatorTrajectory({ ...p, c });
+    expect(states.every((s) => s.x > 0 && s.v <= 0)).toBe(true);
+  }
 });

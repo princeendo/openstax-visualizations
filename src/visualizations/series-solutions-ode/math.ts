@@ -9,8 +9,8 @@ export const SERIES_VIEWPORT: ViewportBounds = {
 
 export const DEGREE_MIN = 1;
 export const DEGREE_MAX = 18;
-export const PROBE_X_MIN = -5.0;
-export const PROBE_X_MAX = 5.0;
+export const PROBE_X_MIN = -5.5;
+export const PROBE_X_MAX = 5.5;
 
 export type SeriesOdePresetId = 'harmonic' | 'airy' | 'gaussian';
 export type InitialConditionMode = 'even' | 'odd';
@@ -103,12 +103,7 @@ export function evaluatePartialSum(coeffs: ReadonlyArray<number>, x: number): nu
   return acc;
 }
 
-function odeSecondDerivative(
-  preset: SeriesOdePresetId,
-  x: number,
-  y: number,
-  yp: number,
-): number {
+function odeSecondDerivative(preset: SeriesOdePresetId, x: number, y: number, yp: number): number {
   if (preset === 'harmonic') return -y;
   if (preset === 'airy') return x * y;
   return -2 * x * yp - 2 * y;
@@ -117,7 +112,7 @@ function odeSecondDerivative(
 /**
  * Integrates the ODE with RK4 from x = 0 outward to targetX.
  */
-export function evaluateExactODEAt(
+export function evaluateRK4(
   preset: SeriesOdePresetId,
   mode: InitialConditionMode,
   targetX: number,
@@ -164,84 +159,36 @@ export function evaluateExactODEAt(
   return y;
 }
 
-export function sampleExactODECurve(
-  preset: SeriesOdePresetId,
-  mode: InitialConditionMode,
-  bounds: ViewportBounds = SERIES_VIEWPORT,
-  stepsPerSide = 140,
-): Array<{ x: number; y: number }> {
-  const { y0, v0 } = getInitialConditions(mode);
-
-  const march = (limitX: number): Array<{ x: number; y: number }> => {
-    const pts: Array<{ x: number; y: number }> = [];
-    const h = limitX / stepsPerSide;
-    let x = 0;
-    let y = y0;
-    let v = v0;
-    pts.push({ x, y });
-
-    for (let i = 0; i < stepsPerSide; i += 1) {
-      const k1y = v;
-      const k1v = odeSecondDerivative(preset, x, y, v);
-      const xMid = x + h * 0.5;
-      const k2y = v + k1v * h * 0.5;
-      const k2v = odeSecondDerivative(preset, xMid, y + k1y * h * 0.5, k2y);
-      const k3y = v + k2v * h * 0.5;
-      const k3v = odeSecondDerivative(preset, xMid, y + k2y * h * 0.5, k3y);
-      const xEnd = x + h;
-      const k4y = v + k3v * h;
-      const k4v = odeSecondDerivative(preset, xEnd, y + k3y * h, k4y);
-
-      y += (h / 6) * (k1y + 2 * k2y + 2 * k3y + k4y);
-      v += (h / 6) * (k1v + 2 * k2v + 2 * k3v + k4v);
-      x = xEnd;
-
-      pts.push({
-        x,
-        y: Math.abs(y) > 60 || !Number.isFinite(y) ? Number.NaN : y,
-      });
-    }
-    return pts;
-  };
-
-  const neg = march(bounds.xMin).slice(1).reverse();
-  const pos = march(bounds.xMax);
-  return [...neg, ...pos];
+export function analyticReference(preset: SeriesOdePresetId, mode: InitialConditionMode) {
+  if (preset === 'harmonic')
+    return mode === 'even'
+      ? { label: 'cos x', value: Math.cos }
+      : { label: 'sin x', value: Math.sin };
+  if (preset === 'gaussian' && mode === 'even')
+    return { label: 'exp(−x²)', value: (x: number) => Math.exp(-x * x) };
+  return null;
 }
-
-export function sampleSeriesCurve(
-  coeffs: ReadonlyArray<number>,
-  bounds: ViewportBounds = SERIES_VIEWPORT,
-  steps = 280,
-): Array<{ x: number; y: number }> {
-  const pts: Array<{ x: number; y: number }> = [];
-  for (let i = 0; i <= steps; i += 1) {
-    const x = bounds.xMin + (i / steps) * (bounds.xMax - bounds.xMin);
-    const y = evaluatePartialSum(coeffs, x);
-    pts.push({
-      x,
-      y: Math.abs(y) > 60 || !Number.isFinite(y) ? Number.NaN : y,
-    });
-  }
-  return pts;
+export function referenceAt(preset: SeriesOdePresetId, mode: InitialConditionMode, x: number) {
+  return analyticReference(preset, mode)?.value(x) ?? evaluateRK4(preset, mode, x);
 }
-
+export const SAMPLE_STEP = 0.05;
+export const TOLERANCE = 0.05;
 export function estimateAgreementHorizon(
   coeffs: ReadonlyArray<number>,
   preset: SeriesOdePresetId,
   mode: InitialConditionMode,
-  tolerance = 0.05,
-): number {
-  const maxCheck = SERIES_VIEWPORT.xMax;
-  const step = 0.05;
-  for (let r = step; r <= maxCheck; r += step) {
-    const errPos = Math.abs(evaluatePartialSum(coeffs, r) - evaluateExactODEAt(preset, mode, r));
-    const errNeg = Math.abs(evaluatePartialSum(coeffs, -r) - evaluateExactODEAt(preset, mode, -r));
-    if (errPos > tolerance || errNeg > tolerance) {
-      return Math.max(0, r - step);
-    }
+  tolerance = TOLERANCE,
+) {
+  for (let i = 1; i <= Math.round(PROBE_X_MAX / SAMPLE_STEP); i++) {
+    const r = i * SAMPLE_STEP;
+    if (
+      [r, -r].some(
+        (x) => Math.abs(evaluatePartialSum(coeffs, x) - referenceAt(preset, mode, x)) > tolerance,
+      )
+    )
+      return (i - 1) * SAMPLE_STEP;
   }
-  return maxCheck;
+  return PROBE_X_MAX;
 }
 
 export interface NonZeroCoeffItem {
@@ -255,7 +202,7 @@ export function extractFirstNonZeroCoeffs(
 ): NonZeroCoeffItem[] {
   const items: NonZeroCoeffItem[] = [];
   for (let i = 0; i < coeffs.length; i += 1) {
-    if (Math.abs(coeffs[i]) > 1e-12) {
+    if (coeffs[i] !== 0) {
       items.push({ index: i, value: coeffs[i] });
       if (items.length >= maxItems) break;
     }

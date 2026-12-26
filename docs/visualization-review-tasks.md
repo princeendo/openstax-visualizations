@@ -6,7 +6,7 @@ Checked tasks in chapters covered by the [insight review](insight-review.md) wer
 
 ## Priority corrections
 
-- [x] **V3 §7.2 · [Forced Oscillations, Beats & Resonance Blow-Up](../src/visualizations/nonhomogeneous-resonance/index.tsx)** — At ω = ω₀ = 2.50 and ζ = 0.01, the screen gives gain 9.60 and also claims ζ = 0 and unbounded growth. Reserve the unbounded message and linear envelope for exact undamped resonance. Positive damping needs the finite-response explanation. Check zero damping and the first nonzero slider step at the same driving frequency.
+- [x] **V3 §7.2 · [Forced Oscillations, Beats and Resonance](../src/visualizations/nonhomogeneous-resonance/index.tsx)** — At ω = ω₀ = 2.50 and ζ = 0.01, the screen gives gain 9.60 and also claims ζ = 0 and unbounded growth. Reserve the unbounded message and linear envelope for exact undamped resonance. Positive damping needs the finite-response explanation. Check zero damping and the first nonzero slider step at the same driving frequency.
 - [x] **V1 §5.3 / V2 §1.3 · [Fundamental Theorem of Calculus: A'(x) = f(x)](../src/visualizations/ftc-accumulation/index.tsx)** — Gaussian Bell at x = 2.80 reports A′ ≈ 0.004 and calls the point a peak or valley with zero slope. The Gaussian stays positive. Use a sign change to identify extrema, and say “increasing slowly” for a small positive derivative. Pair a sign-changing integrand with f(x) = x², whose accumulation curve has a horizontal tangent at zero and continues increasing.
 - [x] **V1 §1.2 · [Polynomial Roots & Function Families](../src/visualizations/function-families/index.tsx)** — The growth-race prompt groups 1/(1+x²) with fractional powers and says it beats x³ throughout 0 < x < 1. At x = 0.9 their values are about 0.552 and 0.729. Give the rational curve its own name and have students find its actual crossing. Derive the running commentary from the ranking displayed at the current x.
 - [x] **V3 §2.5 · [Lines, Planes & Normal Vectors in Space](../src/visualizations/lines-planes-3d/index.tsx)** — The prompt says n·v = 0 means the line never intersects the plane. It can also lie wholly in it. Keep n and v fixed and offer two offsets that produce these two outcomes. The intersection calculation already distinguishes them.
@@ -184,8 +184,8 @@ Reworked in the [insight review](insight-review.md) pilot.
 
 ### Volume 3, chapter 7 · Second-Order Differential Equations
 
-- [ ] **V3 §7.1 · [Second-Order Homogeneous ODEs & Characteristic Root Plane](../src/visualizations/second-order-homogeneous/index.tsx)** — Qualify “critical damping returns fastest without overshoot” with the initial conditions being compared. Show critical and overdamped trajectories with the same starting displacement and velocity, then vary the initial velocity.
-- [ ] **V3 §7.4 · [Power Series Solutions of ODEs: Recurrence Lock-On](../src/visualizations/series-solutions-ode/index.tsx)** — The legend calls the reference curve “Exact ODE solution,” although its samples come from Runge–Kutta integration. Label it a numerical reference and the shaded horizon a sampled error estimate. Use an analytic curve when offering an exact comparison.
+- [x] **V3 §7.1 · [Second-Order Homogeneous ODEs & Characteristic Root Plane](../src/visualizations/second-order-homogeneous/index.tsx)** — Qualify “critical damping returns fastest without overshoot” with the initial conditions being compared. Show critical and overdamped trajectories with the same starting displacement and velocity, then vary the initial velocity.
+- [x] **V3 §7.4 · [Power Series Solutions of ODEs and Sampled Error](../src/visualizations/series-solutions-ode/index.tsx)** — The legend calls the reference curve “Exact ODE solution,” although its samples come from Runge–Kutta integration. Label it a numerical reference and the shaded horizon a sampled error estimate. Use an analytic curve when offering an exact comparison.
 
 ## Verification baseline
 

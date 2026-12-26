@@ -760,28 +760,28 @@ export const VISUALIZATION_REGISTRY: Record<string, VisualizationMeta> = {
     id: 'second-order-homogeneous',
     title: 'Second-Order Homogeneous ODEs & Characteristic Root Plane',
     subtitle:
-      'Drag damping b from 0 upward and watch roots collide at critical damping b² = 4ac before splitting into underdamped spirals.',
+      'Compare two solutions with the same starting slope and watch the roots meet, then separate along the real axis as damping increases.',
     component: lazy(() => import('./second-order-homogeneous')),
   },
   'nonhomogeneous-resonance': {
     id: 'nonhomogeneous-resonance',
-    title: 'Forced Oscillations, Beats & Resonance Blow-Up',
+    title: 'Forced Oscillations, Beats and Resonance',
     subtitle:
-      'Sweep driving frequency ω toward natural frequency ω₀ to trigger rhythmic beats and unbounded resonance growth when damping vanishes.',
+      'Tune the drive and compare the first few oscillations with the motion 200 seconds later.',
     component: lazy(() => import('./nonhomogeneous-resonance')),
   },
   'harmonic-oscillator-apps': {
     id: 'harmonic-oscillator-apps',
     title: 'Spring-Mass-Damper Lab & Phase Portrait (x, v)',
     subtitle:
-      'Pull mass m, spring k, and dashpot c while watching a live mechanical rig sync with displacement x(t) and its phase spiral.',
+      'Pull the mass and track the same displacement on the spring, time graph and phase portrait.',
     component: lazy(() => import('./harmonic-oscillator-apps')),
   },
   'series-solutions-ode': {
     id: 'series-solutions-ode',
-    title: 'Power Series Solutions of ODEs: Recurrence Lock-On',
+    title: 'Power Series Solutions of ODEs and Sampled Error',
     subtitle:
-      'Step degree N upward to watch coefficient recurrence a_{n+2} build Airy waves and oscillators polynomial-term by polynomial-term.',
+      'Step through the coefficient recurrence and inspect the sampled error for harmonic, Airy and Gaussian solutions.',
     component: lazy(() => import('./series-solutions-ode')),
   },
 };

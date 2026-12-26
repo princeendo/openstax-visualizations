@@ -53,8 +53,8 @@ export function summarizeOscillator(params: OscillatorParams): OscillatorSummary
   const period = (2 * Math.PI) / omega0;
 
   let regime: OscillatorSummary['regime'] = 'underdamped';
-  if (c <= 1e-6) regime = 'undamped';
-  else if (Math.abs(c - criticalC) <= 1e-3) regime = 'critical';
+  if (c === 0) regime = 'undamped';
+  else if (Math.abs(c - criticalC) <= 1e-10) regime = 'critical';
   else if (c > criticalC) regime = 'overdamped';
 
   return { omega0, zeta, criticalC, period, regime };
@@ -76,7 +76,7 @@ export function evaluateOscillatorState(
   let x = 0;
   let v = 0;
 
-  if (disc < -1e-6) {
+  if (disc < -1e-10) {
     const omegaD = Math.sqrt(-disc) / 2;
     const sinRatio = omegaD * t < 1e-5 ? t : Math.sin(omegaD * t) / omegaD;
     const cosTerm = Math.cos(omegaD * t);
@@ -85,7 +85,7 @@ export function evaluateOscillatorState(
       decay *
       (alpha * (x0 * cosTerm + coeff * sinRatio) +
         (-x0 * omegaD * Math.sin(omegaD * t) + coeff * cosTerm));
-  } else if (disc > 1e-6) {
+  } else if (disc > 1e-10) {
     const s = Math.sqrt(disc) / 2;
     const sinhRatio = s * t < 1e-5 ? t : Math.sinh(s * t) / s;
     const coshTerm = Math.cosh(s * t);
@@ -159,9 +159,9 @@ export function buildSpringCoilPath(
   coils = 10,
   halfWidth = 16,
 ): string {
-  const lead = 12;
+  const lead = Math.min(12, (yBottom - yTop) * 0.16);
   const bodyTop = yTop + lead;
-  const bodyBottom = Math.max(bodyTop + 12, yBottom - lead);
+  const bodyBottom = yBottom - lead;
   const span = bodyBottom - bodyTop;
   const segments = coils * 2;
   const parts: string[] = [
@@ -179,4 +179,18 @@ export function buildSpringCoilPath(
   parts.push(`L ${xCenter.toFixed(1)} ${bodyBottom.toFixed(1)}`);
   parts.push(`L ${xCenter.toFixed(1)} ${yBottom.toFixed(1)}`);
   return parts.join(' ');
+}
+
+export function phaseCaption(params: OscillatorParams) {
+  if (params.x0 === 0) return 'At rest at equilibrium';
+  switch (summarizeOscillator(params).regime) {
+    case 'undamped':
+      return 'Undamped · closed orbit';
+    case 'underdamped':
+      return 'Underdamped · inward spiral';
+    case 'critical':
+      return 'Critical · return without crossing';
+    case 'overdamped':
+      return 'Overdamped · return without crossing';
+  }
 }

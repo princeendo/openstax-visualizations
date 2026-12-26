@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
   FORCE_F0,
+  responseWindow,
   OMEGA_0,
   classifyResonanceRegime,
   computePeakResponseGain,
@@ -67,4 +68,14 @@ describe('nonhomogeneous-resonance math', () => {
     expect(classifyResonanceRegime(OMEGA_0, 0.08)).toBe('damped-forced');
     expect(classifyResonanceRegime(1.0, 0)).toBe('undamped-forced');
   });
+});
+
+test('late windows distinguish linear growth from the finite first damping step', () => {
+  for (const z of [0, 0.01, 0.08]) {
+    const samples = responseWindow(OMEGA_0, z, 200);
+    expect(samples[0].t).toBeCloseTo(200, 8);
+    const peak = Math.max(...samples.map((s) => Math.abs(s.y)));
+    if (z === 0) expect(peak).toBeGreaterThan(54);
+    else expect(Math.abs(peak / evaluateSteadyStateGain(OMEGA_0, z) - 1)).toBeLessThan(0.01);
+  }
 });

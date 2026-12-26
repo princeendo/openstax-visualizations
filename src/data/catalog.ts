@@ -823,19 +823,19 @@ export const CALCULUS_VOLUMES: VolumeSpec[] = [
           status: 'interactive',
           visualizationIds: ['second-order-homogeneous'],
           intuitionPrompt:
-            'Raise damping b to watch characteristic roots collide at b² = 4ac and split across real vs. complex regimes.',
+            'Can critical damping still carry a mass past equilibrium if you give it an initial push?',
         }),
         s('7.2', 'Nonhomogeneous Linear Equations', '7-2-nonhomogeneous-linear-equations', {
           status: 'interactive',
           visualizationIds: ['nonhomogeneous-resonance'],
           intuitionPrompt:
-            'Tune forcing frequency ω toward ω₀ to watch rhythmic interference beats blow up into pure resonance.',
+            'When the driving frequency matches the natural frequency, what difference does one damping step make?',
         }),
         s('7.3', 'Applications', '7-3-applications', {
           status: 'interactive',
           visualizationIds: ['harmonic-oscillator-apps'],
           intuitionPrompt:
-            'Drive a live spring-mass-damper rig while tracking displacement x(t) and its (x, v) phase spiral.',
+            'Will the mass cross equilibrium? Predict how its phase path changes with damping.',
         }),
         s(
           '7.4',
@@ -845,7 +845,7 @@ export const CALCULUS_VOLUMES: VolumeSpec[] = [
             status: 'interactive',
             visualizationIds: ['series-solutions-ode'],
             intuitionPrompt:
-              'Step degree N upward to watch recurrence a_{n+2} lock onto Airy waves and oscillatory ODE solutions.',
+              'Which new powers change the curve, and how far does it agree with the reference?',
           },
         ),
       ]),

@@ -1,571 +1,312 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useMemo, useState, useId, useEffect, type PointerEvent } from 'react';
 import { MathTex } from '../../components/MathTex';
-import { PlotGrid } from '../shared/PlotGrid';
-import { buildPolylinePath, clamp, createPlotTransform, formatNum } from '../shared/plot';
+import { clamp, formatNum } from '../shared/plot';
 import {
+  SERIES_ODE_PRESETS,
   DEGREE_MAX,
   DEGREE_MIN,
-  PROBE_X_MAX,
+  SAMPLE_STEP,
+  TOLERANCE,
   PROBE_X_MIN,
-  SERIES_ODE_PRESETS,
-  SERIES_VIEWPORT,
+  PROBE_X_MAX,
   computeSeriesCoefficients,
-  estimateAgreementHorizon,
-  evaluateExactODEAt,
   evaluatePartialSum,
+  referenceAt,
+  analyticReference,
+  estimateAgreementHorizon,
   extractFirstNonZeroCoeffs,
   getSeriesPresetMeta,
-  sampleExactODECurve,
-  sampleSeriesCurve,
-  type InitialConditionMode,
   type SeriesOdePresetId,
+  type InitialConditionMode,
 } from './math';
 
-const SVG_WIDTH = 800;
-const SVG_HEIGHT = 550;
-
-interface DiscoveryPrompt {
-  id: string;
-  title: string;
-  description: string;
-  preset: SeriesOdePresetId;
-  mode: InitialConditionMode;
-  degree: number;
-  probeX: number;
-}
-
-const DISCOVERY_PROMPTS: DiscoveryPrompt[] = [
-  {
-    id: 'harmonic-even-jumps',
-    title: '1. Harmonic recurrence builds cos(x) two powers at a time',
-    description:
-      'With y(0) = 1, y\'(0) = 0 on y\'\' + y = 0, the recurrence a_{n+2} = -a_n/((n+2)(n+1)) leaves every odd coefficient zero—jumping the lock-on horizon outward only on even degrees.',
-    preset: 'harmonic',
-    mode: 'even',
-    degree: 6,
-    probeX: 3.1,
-  },
-  {
-    id: 'airy-non-elementary',
-    title: '2. Airy y\'\' - xy = 0 has no elementary closed form',
-    description:
-      'Power series solves y\'\' = xy effortlessly via a_{n+3} = a_n/((n+3)(n+2)). Watch S_N(x) capture oscillatory waves for x < 0 and rapid growth for x > 0.',
-    preset: 'airy',
-    mode: 'even',
-    degree: 12,
-    probeX: -2.8,
-  },
-  {
-    id: 'horizon-expansion',
-    title: '3. Stepping N upward extends the lock-on horizon smoothly',
-    description:
-      'Try Gaussian y\'\' + 2xy\' + 2y = 0 (whose even solution is e^{-x²}). Step N from 4 to 16 and watch the shaded agreement band widen past |x| = 2.5.',
-    preset: 'gaussian',
-    mode: 'even',
-    degree: 10,
-    probeX: 1.85,
-  },
-];
-
+const ink = 'var(--math-axis-label)',
+  ref = 'var(--math-curve)',
+  series = 'var(--math-secant)',
+  error = 'var(--math-tangent)',
+  probe = 'var(--math-parameter)',
+  area = 'var(--math-area)';
+const btn = (b: boolean) => 'btn btn-sm ' + (b ? 'is-selected' : '');
+const fmt = (n: number) =>
+  Math.abs(n) > 999 || (n !== 0 && Math.abs(n) < 0.001) ? n.toExponential(2) : formatNum(n, 4);
+const X = (x: number) => 209 + 30 * x;
+const E = (e: number) => 331 - 76 * Math.min(1, e / (2 * TOLERANCE));
+const count = Math.round(PROBE_X_MAX / SAMPLE_STEP);
 export function SeriesSolutionsOdeViz() {
-  const uid = useId().replace(/:/g, '');
-  const clipId = `series-clip-${uid}`;
-
-  const [preset, setPreset] = useState<SeriesOdePresetId>('airy');
-  const [mode, setMode] = useState<InitialConditionMode>('even');
-  const [degree, setDegree] = useState<number>(9);
-  const [probeX, setProbeX] = useState<number>(-2.6);
-  const [isAnimating, setIsAnimating] = useState<boolean>(false);
-  const [draggingProbe, setDraggingProbe] = useState<boolean>(false);
-  const [activePromptId, setActivePromptId] = useState<string>('');
-
-  const svgRef = useRef<SVGSVGElement | null>(null);
-  const presetMeta = useMemo(() => getSeriesPresetMeta(preset), [preset]);
-
-  const transform = useMemo(
-    () => createPlotTransform(SERIES_VIEWPORT, SVG_WIDTH, SVG_HEIGHT),
-    [],
-  );
-
-  useEffect(() => {
-    if (!isAnimating) return;
-    const timer = window.setInterval(() => {
-      setDegree((prev) => {
-        if (prev >= DEGREE_MAX) {
-          setIsAnimating(false);
-          return DEGREE_MAX;
-        }
-        return prev + 1;
-      });
-    }, 520);
-    return () => window.clearInterval(timer);
-  }, [isAnimating]);
-
+  const [preset, setPreset] = useState<SeriesOdePresetId>('airy'),
+    [mode, setMode] = useState<InitialConditionMode>('even');
+  const [degree, setDegree] = useState(9),
+    [x, setX] = useState(-2.6),
+    [play, setPlay] = useState(false);
+  const clip = useId();
+  const meta = getSeriesPresetMeta(preset),
+    analytic = analyticReference(preset, mode);
   const coeffs = useMemo(
     () => computeSeriesCoefficients(preset, mode, degree),
     [preset, mode, degree],
   );
-
-  const nonZeroCoeffs = useMemo(() => extractFirstNonZeroCoeffs(coeffs, 6), [coeffs]);
-
-  const exactPath = useMemo(() => {
-    const pts = sampleExactODECurve(preset, mode, SERIES_VIEWPORT, 150);
-    return buildPolylinePath(pts, transform);
-  }, [preset, mode, transform]);
-
-  const seriesPath = useMemo(() => {
-    const pts = sampleSeriesCurve(coeffs, SERIES_VIEWPORT, 300);
-    return buildPolylinePath(pts, transform);
-  }, [coeffs, transform]);
-
+  const terms = extractFirstNonZeroCoeffs(coeffs, 19);
   const horizon = useMemo(
-    () => estimateAgreementHorizon(coeffs, preset, mode, 0.05),
+    () => estimateAgreementHorizon(coeffs, preset, mode),
     [coeffs, preset, mode],
   );
-
-  const probeExactY = useMemo(
-    () => evaluateExactODEAt(preset, mode, probeX),
-    [preset, mode, probeX],
+  const samples = useMemo(
+    () =>
+      Array.from({ length: 2 * count + 1 }, (_, i) => {
+        const u = (i - count) * SAMPLE_STEP;
+        return { x: u, y: referenceAt(preset, mode, u) };
+      }),
+    [preset, mode],
   );
-  const probeSeriesY = useMemo(
-    () => evaluatePartialSum(coeffs, probeX),
-    [coeffs, probeX],
-  );
-  const probeError = Math.abs(probeSeriesY - probeExactY);
-
-  const updateProbeFromClientX = (clientX: number) => {
-    const svg = svgRef.current;
-    if (!svg) return;
-    const rect = svg.getBoundingClientRect();
-    const sx = ((clientX - rect.left) / rect.width) * SVG_WIDTH;
-    const wx = clamp(transform.toWorldX(sx), PROBE_X_MIN, PROBE_X_MAX);
-    setProbeX(Number(wx.toFixed(2)));
-    setActivePromptId('');
-  };
-
-  const handleSvgPointerDown = (event: React.PointerEvent<SVGSVGElement>) => {
-    event.currentTarget.setPointerCapture(event.pointerId);
-    setDraggingProbe(true);
-    updateProbeFromClientX(event.clientX);
-  };
-
-  const handleSvgPointerMove = (event: React.PointerEvent<SVGSVGElement>) => {
-    if (!draggingProbe) return;
-    updateProbeFromClientX(event.clientX);
-  };
-
-  const handleSvgPointerUp = (event: React.PointerEvent<SVGSVGElement>) => {
-    if (draggingProbe && event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
-    setDraggingProbe(false);
-  };
-
-  const selectPreset = (nextPreset: SeriesOdePresetId) => {
-    const meta = getSeriesPresetMeta(nextPreset);
-    setIsAnimating(false);
-    setPreset(nextPreset);
-    setDegree(meta.defaultDegree);
-    setProbeX(meta.defaultProbeX);
-    setActivePromptId('');
-  };
-
-  const toggleAnimate = () => {
-    setActivePromptId('');
-    if (isAnimating) {
-      setIsAnimating(false);
+  const ps = samples.map((q) => ({ ...q, s: evaluatePartialSum(coeffs, q.x) }));
+  const y = referenceAt(preset, mode, x),
+    s = evaluatePartialSum(coeffs, x),
+    gap = Math.abs(s - y);
+  const peak = Math.max(3, Math.abs(y), Math.abs(s));
+  const unit = peak > 999 ? 10 ** Math.floor(Math.log10(peak)) : 1;
+  const extent = Math.ceil(peak / unit) * unit;
+  const Y = (u: number) => 110 - (86 * u) / extent;
+  const top = ps.map((p) => X(p.x) + ',' + clamp(Y(p.y), -500, 700)).join(' ');
+  const poly = ps.map((p) => X(p.x) + ',' + clamp(Y(p.s), -500, 700)).join(' ');
+  useEffect(() => {
+    if (!play) return;
+    if (degree === DEGREE_MAX) {
+      setPlay(false);
       return;
     }
-    if (degree >= DEGREE_MAX) {
-      setDegree(DEGREE_MIN);
-    }
-    setIsAnimating(true);
-  };
-
-  const applyPrompt = (prompt: DiscoveryPrompt) => {
-    setIsAnimating(false);
-    setPreset(prompt.preset);
-    setMode(prompt.mode);
-    setDegree(prompt.degree);
-    setProbeX(prompt.probeX);
-    setActivePromptId(prompt.id);
-  };
-
-  const probeSx = transform.toScreenX(probeX);
-  const probeExactSy = transform.toScreenY(clamp(probeExactY, SERIES_VIEWPORT.yMin - 0.5, SERIES_VIEWPORT.yMax + 0.5));
-  const probeSeriesSy = transform.toScreenY(clamp(probeSeriesY, SERIES_VIEWPORT.yMin - 0.5, SERIES_VIEWPORT.yMax + 0.5));
-  const axisSy = transform.toScreenY(0);
-
-  const horizonLeftSx = transform.toScreenX(-horizon);
-  const horizonRightSx = transform.toScreenX(horizon);
-
-  const stripTop = Math.min(probeExactSy, probeSeriesSy);
-  const stripHeight = Math.abs(probeExactSy - probeSeriesSy);
-
-  const badgeX = clamp(probeSx + 14, 16, SVG_WIDTH - 226);
-  const badgeY = clamp((probeExactSy + probeSeriesSy) / 2 - 24, 52, SVG_HEIGHT - 74);
-
-  const insightCopy = useMemo(() => {
-    if (probeError < 0.01) {
-      return `Locked on! At x = ${formatNum(probeX, 2)}, degree N = ${degree} matches the true solution within ${formatNum(probeError, 4)}. Watch the shaded horizon |x| ≤ ${formatNum(horizon, 2)} expand as N grows.`;
-    }
-    return `At x = ${formatNum(probeX, 2)}, the degree-${degree} tail diverges from y(x) by ${formatNum(probeError, 2)}. Step N upward to pull the convergence horizon past the probe!`;
-  }, [probeX, degree, probeError, horizon]);
-
+    const timer = setTimeout(() => setDegree(degree + 1), 850);
+    return () => clearTimeout(timer);
+  }, [play, degree]);
+  function choose(n: number) {
+    setPlay(false);
+    setDegree(clamp(n, DEGREE_MIN, DEGREE_MAX));
+  }
+  function move(e: PointerEvent<SVGSVGElement>) {
+    if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+    const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(
+      e.currentTarget.getScreenCTM()!.inverse(),
+    );
+    setX(clamp(Math.round(((p.x - 209) / 30) * 100) / 100, PROBE_X_MIN, PROBE_X_MAX));
+  }
   return (
     <div className="viz-workspace">
       <div className="surface-card viz-stage-card">
-        <div className="viz-toolbar">
-          <div className="preset-pills" role="group" aria-label="Choose ODE preset">
-            {SERIES_ODE_PRESETS.map((item) => {
-              const active = preset === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={`btn btn-sm preset-chip ${active ? 'is-selected is-active' : ''}`}
-                  onClick={() => selectPreset(item.id)}
-                >
-                  {item.label}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="preset-pills">
+        <div className="preset-pills">
+          {SERIES_ODE_PRESETS.map((q, i) => (
             <button
-              type="button"
-              className={`btn btn-sm ${mode === 'even' ? 'is-selected' : ''}`}
+              key={i}
+              className={btn(preset === q.id)}
+              aria-pressed={preset === q.id}
               onClick={() => {
-                setMode('even');
-                setActivePromptId('');
+                setPreset(q.id);
+                setX(q.defaultProbeX);
+                choose(q.defaultDegree);
               }}
             >
-              y(0)=1, y&apos;(0)=0
+              {['Harmonic', 'Airy', 'Gaussian'][i]}
             </button>
-            <button
-              type="button"
-              className={`btn btn-sm ${mode === 'odd' ? 'is-selected' : ''}`}
-              onClick={() => {
-                setMode('odd');
-                setActivePromptId('');
-              }}
-            >
-              y(0)=0, y&apos;(0)=1
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm btn-primary"
-              onClick={toggleAnimate}
-            >
-              {isAnimating ? 'Pause' : 'Animate N'}
-            </button>
-          </div>
+          ))}
         </div>
-
+        <MathTex tex={meta.odeTex} />
+        <div className="preset-pills">
+          {(['even', 'odd'] as const).map((m, i) => (
+            <button
+              key={m}
+              className={btn(m === mode)}
+              aria-pressed={m === mode}
+              onClick={() => {
+                setMode(m);
+                setPlay(false);
+              }}
+            >
+              y(0) = {1 - i}, y′(0) = {i}
+            </button>
+          ))}
+        </div>
+        <p>
+          Will adding the next power change the curve? Watch the shaded band as you step through N.
+        </p>
+        <div style={{ color: ref }}>
+          ━ {analytic ? 'Analytic reference · ' + analytic.label : 'Numerical reference · RK4'}
+        </div>
+        <div style={{ color: series }}>┄ Partial sum through N = {degree}</div>
         <div className="svg-stage-wrap">
           <svg
-            ref={svgRef}
+            viewBox="0 0 390 360"
             className="viz-svg"
-            viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
-            style={{ cursor: draggingProbe ? 'grabbing' : 'ew-resize' }}
-            aria-label="Power series partial sum compared to exact RK4 ODE solution with draggable error probe"
-            onPointerDown={handleSvgPointerDown}
-            onPointerMove={handleSvgPointerMove}
-            onPointerUp={handleSvgPointerUp}
-            onPointerCancel={handleSvgPointerUp}
+            style={{ aspectRatio: '390 / 360', cursor: 'ew-resize', touchAction: 'none' }}
+            fill={ink}
+            fontSize={14}
+            onPointerDown={(e) => {
+              e.currentTarget.setPointerCapture(e.pointerId);
+              move(e);
+            }}
+            onPointerMove={move}
           >
-            <defs>
-              <clipPath id={clipId}>
-                <rect x={0} y={0} width={SVG_WIDTH} height={SVG_HEIGHT} />
-              </clipPath>
-            </defs>
-
+            <clipPath id={clip}>
+              <rect x={44} y={14} width={330} height={192} />
+            </clipPath>
             <rect
-              x={0}
-              y={0}
-              width={SVG_WIDTH}
-              height={SVG_HEIGHT}
-              fill="var(--math-canvas-bg)"
+              x={X(-horizon)}
+              y={14}
+              width={60 * horizon}
+              height={317}
+              fill={area}
+              fillOpacity={0.14}
             />
-
-            <g clipPath={`url(#${clipId})`}>
-              {/* Agreement horizon shaded band */}
-              {horizon > 0.05 && (
-                <rect
-                  x={horizonLeftSx}
-                  y={0}
-                  width={Math.max(0, horizonRightSx - horizonLeftSx)}
-                  height={SVG_HEIGHT}
-                  fill="var(--math-area)"
-                  fillOpacity={0.07}
-                />
-              )}
-
-              <PlotGrid transform={transform} xLabel="x" yLabel="y" />
-
-              {/* Exact RK4 reference solution */}
-              <path
-                d={exactPath}
-                fill="none"
-                stroke="var(--math-area)"
-                strokeWidth={4.2}
-                strokeOpacity={0.75}
-                strokeLinecap="round"
-              />
-
-              {/* Power series partial sum S_N(x) */}
-              <path
-                d={seriesPath}
-                fill="none"
-                stroke="var(--math-curve)"
-                strokeWidth="var(--math-curve-width)"
-                strokeLinecap="round"
-                style={{ filter: 'var(--math-glow)' }}
-              />
-
-              {/* Vertical error strip at xProbe */}
+            {[-horizon, horizon].map((u, i) => (
               <line
-                x1={probeSx}
-                y1={0}
-                x2={probeSx}
-                y2={SVG_HEIGHT}
-                stroke="var(--math-grid-major)"
-                strokeWidth={1}
+                key={i}
+                x1={X(u)}
+                x2={X(u)}
+                y1={14}
+                y2={331}
+                stroke={area}
                 strokeDasharray="3 4"
               />
-              {stripHeight > 2 && (
-                <rect
-                  x={probeSx - 5}
-                  y={stripTop}
-                  width={10}
-                  height={stripHeight}
-                  rx={3}
-                  fill="var(--math-delta-fill)"
-                  stroke="var(--math-delta-stroke)"
-                  strokeWidth={1}
-                />
-              )}
-              <line
-                x1={probeSx}
-                y1={probeExactSy}
-                x2={probeSx}
-                y2={probeSeriesSy}
-                stroke="var(--math-tangent)"
-                strokeWidth={2.6}
-              />
-
-              {/* Exact point on y(x) */}
-              <circle
-                cx={probeSx}
-                cy={probeExactSy}
-                r={5.5}
-                fill="var(--math-area)"
-                stroke="var(--math-handle-ring)"
-                strokeWidth={2}
-              />
-
-              {/* Series point on S_N(x) */}
-              <circle
-                cx={probeSx}
-                cy={probeSeriesSy}
-                r={5.5}
-                fill="var(--math-curve)"
-                stroke="var(--math-handle-ring)"
-                strokeWidth={2}
-              />
-
-              {/* Draggable probe handle on x-axis */}
-              <g style={{ filter: 'var(--math-glow)' }}>
-                <circle
-                  cx={probeSx}
-                  cy={axisSy}
-                  r={12}
-                  fill="var(--math-handle-p)"
-                  fillOpacity={0.2}
-                />
-                <circle
-                  cx={probeSx}
-                  cy={axisSy}
-                  r={6.5}
-                  fill="var(--math-handle-p)"
-                  stroke="var(--math-handle-ring)"
-                  strokeWidth={2}
-                />
-              </g>
-
-              {/* Floating error badge */}
-              <rect
-                x={badgeX}
-                y={badgeY}
-                width={210}
-                height={48}
-                rx={8}
-                fill="var(--math-callout-bg)"
-                stroke="var(--math-callout-border)"
-                strokeWidth={1.1}
-              />
-              <text
-                x={badgeX + 10}
-                y={badgeY + 19}
-                fill="var(--text-primary)"
-                fontSize={11.5}
-                fontWeight={700}
-                fontFamily="var(--font-mono)"
-              >
-                x = {formatNum(probeX, 2)} | S_{degree} = {formatNum(probeSeriesY, 3)}
+            ))}
+            <path
+              d="M44 110H374M209 14V206M44 255V331H374"
+              stroke={ink}
+              opacity={0.65}
+              fill="none"
+            />
+            {[-extent, 0, extent].map((v) => (
+              <text x={39} y={Y(v) + 5} key={v} textAnchor="end">
+                {Math.abs(v) > 999 ? v.toExponential(0).replace('+', '') : v}
               </text>
-              <text
-                x={badgeX + 10}
-                y={badgeY + 37}
-                fill="var(--math-tangent)"
-                fontSize={11}
-                fontWeight={600}
-                fontFamily="var(--font-mono)"
-              >
-                |S_{degree} - y| = {probeError < 100 ? formatNum(probeError, 4) : '> 100'}
-              </text>
-
-              {/* Top-left lock-on horizon pill */}
-              <rect
-                x={14}
-                y={14}
-                width={266}
-                height={30}
-                rx={8}
-                fill="var(--math-callout-bg)"
-                stroke="var(--math-callout-border)"
-                strokeWidth={1}
+            ))}
+            <g clipPath={'url(#' + clip + ')'}>
+              <polyline points={top} fill="none" stroke={ref} strokeWidth={3} />
+              <polyline
+                points={poly}
+                fill="none"
+                stroke={series}
+                strokeDasharray="6 4"
+                strokeWidth={2.7}
               />
-              <text
-                x={24}
-                y={33}
-                fill="var(--text-primary)"
-                fontSize={11.5}
-                fontWeight={600}
-                fontFamily="var(--font-mono)"
-              >
-                Lock-on horizon (err ≤ 0.05): |x| ≤ {formatNum(horizon, 2)}
-              </text>
             </g>
+            <line x1={X(x)} x2={X(x)} y1={14} y2={331} stroke={probe} strokeWidth={1.7} />
+            <line x1={X(x)} x2={X(x)} y1={Y(s)} y2={Y(y)} stroke={error} strokeWidth={6} />
+            <circle cx={X(x)} cy={Y(y)} fill={ref} r={5.5} />
+            <circle cx={X(x)} cy={Y(s)} fill={series} r={3.7} />
+            <text
+              x={209}
+              y={235}
+              textAnchor="middle"
+              stroke="var(--math-canvas-bg)"
+              strokeWidth={6}
+              paintOrder="stroke"
+            >
+              Sampled absolute error · capped at 0.10
+            </text>
+            <line x1={44} x2={374} y1={293} y2={293} stroke={ink} strokeDasharray="5 4" />
+            {[0, 0.05, 0.1].map((v) => (
+              <text x={38} y={E(v) + 5} key={v} textAnchor="end">
+                {v.toFixed(2)}
+              </text>
+            ))}
+            {ps.map((p, i) => (
+              <circle key={i} cx={X(p.x)} cy={E(Math.abs(p.y - p.s))} r={1.4} fill={error} />
+            ))}
+            <circle cx={X(x)} cy={E(gap)} fill={probe} r={5} stroke={ink} />
+            {[-5, -3, 0, 3, 5].map((u) => (
+              <text key={u} x={X(u)} y={351} textAnchor="middle">
+                {u}
+              </text>
+            ))}
+            <text x={372} y={351}>
+              x
+            </text>
           </svg>
         </div>
-
-        <div className="viz-legend">
-          <span className="legend-item">
-            <span className="legend-swatch" style={{ background: 'var(--math-area)' }} />
-            Exact ODE solution <MathTex tex="y(x)" />
-          </span>
-          <span className="legend-item">
-            <span className="legend-swatch" style={{ background: 'var(--math-curve)' }} />
-            Series partial sum <MathTex tex={String.raw`S_{${degree}}(x)`} />
-          </span>
-          <span className="legend-item">
-            <span className="legend-swatch" style={{ background: 'var(--math-tangent)' }} />
-            Error strip <MathTex tex={String.raw`|S_{${degree}} - y|`} />
-          </span>
+        <p style={{ color: area }}>
+          Sampled estimate · error ≤ 0.05 at grid points through |x| = {formatNum(horizon, 2)}
+        </p>
+        <div className="preset-pills">
+          <button className="btn btn-sm" disabled={degree === 1} onClick={() => choose(degree - 1)}>
+            − Power
+          </button>
+          <button
+            className="btn btn-sm"
+            disabled={degree === 18}
+            onClick={() => choose(degree + 1)}
+          >
+            + Power
+          </button>
+          <button
+            className="btn btn-sm"
+            onClick={() => {
+              if (degree === 18) setDegree(1);
+              setPlay(!play);
+            }}
+          >
+            {play ? 'Pause' : 'Animate N'}
+          </button>
         </div>
-
-        <div className="viz-controls-row" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
-          <div className="control-field">
-            <div className="control-label-row">
-              <span>
-                Polynomial Degree <MathTex tex="N" />
-              </span>
-              <span className="mono-val">N = {degree}</span>
-            </div>
-            <input
-              type="range"
-              className="range-slider"
-              aria-label="Polynomial degree N"
-              min={DEGREE_MIN}
-              max={DEGREE_MAX}
-              step={1}
-              value={degree}
-              onChange={(e) => {
-                setIsAnimating(false);
-                setDegree(Number(e.target.value));
-                setActivePromptId('');
-              }}
-            />
-          </div>
-
-          <div className="control-field">
-            <div className="control-label-row">
-              <span>
-                Probe <MathTex tex="x" />
-              </span>
-              <span className="mono-val">{formatNum(probeX, 2)}</span>
-            </div>
-            <input
-              type="range"
-              className="range-slider"
-              aria-label="Probe position x"
-              min={PROBE_X_MIN}
-              max={PROBE_X_MAX}
-              step={0.05}
-              value={probeX}
-              onChange={(e) => {
-                setProbeX(Number(e.target.value));
-                setActivePromptId('');
-              }}
-            />
-          </div>
+        <label>
+          Highest power N = {degree}
+          <input
+            type="range"
+            className="range-slider"
+            min={1}
+            max={18}
+            value={degree}
+            onChange={(e) => choose(+e.target.value)}
+          />
+        </label>
+        <label>
+          Probe x = {formatNum(x, 2)}
+          <input
+            type="range"
+            className="range-slider"
+            min={PROBE_X_MIN}
+            max={PROBE_X_MAX}
+            step={0.01}
+            value={x}
+            onChange={(e) => setX(+e.target.value)}
+          />
+        </label>
+        <div className="math-readout-box">
+          <span>
+            Reference ≈ {fmt(y)} · sum ≈ {fmt(s)}
+          </span>
+          <span>Absolute gap ≈ {fmt(gap)}</span>
         </div>
       </div>
-
       <aside className="surface-card viz-guide-panel">
-        <div>
-          <span className="eyebrow">Explore -&gt; Notice -&gt; Connect</span>
-          <h2 className="panel-heading">Power Series &amp; Recurrence</h2>
-        </div>
-
+        <span className="eyebrow">Explore → Notice → Connect</span>
+        <h2 className="panel-heading">Which powers survive?</h2>
+        <MathTex tex={meta.recurrenceTex} />
+        <p>
+          At N = {degree}, the new coefficient{' '}
+          {coeffs[degree] === 0
+            ? 'is zero. The polynomial stays the same.'
+            : 'is approximately ' + fmt(coeffs[degree]) + '.'}
+        </p>
         <div className="math-readout-box">
-          <div className="readout-row">
-            <span>ODE</span>
-            <MathTex tex={presetMeta.odeTex} />
-          </div>
-          <div className="readout-row">
-            <span>Recurrence</span>
-            <MathTex tex={presetMeta.recurrenceTex} />
-          </div>
-          <div className="readout-row">
-            <span>Non-zero Terms</span>
-            <span className="mono-val" style={{ textAlign: 'right', fontSize: '0.73rem' }}>
-              {nonZeroCoeffs
-                .map((c) => `a${c.index}=${formatNum(c.value, 3)}`)
-                .join(', ')}
+          <strong>Nonzero coefficients</strong>
+          {terms.map((q) => (
+            <span key={q.index}>
+              a<sub>{q.index}</sub> ≈ {fmt(q.value)}
             </span>
-          </div>
-          <div className="readout-row">
-            <span>Probe Error</span>
-            <span className="mono-val">
-              {probeError < 100 ? formatNum(probeError, 4) : '> 100'}
-            </span>
-          </div>
+          ))}
         </div>
-
-        <div className="insight-callout">{insightCopy}</div>
-
-        <div className="prompt-list">
-          {DISCOVERY_PROMPTS.map((prompt) => {
-            const active = activePromptId === prompt.id;
-            return (
-              <button
-                key={prompt.id}
-                type="button"
-                className={`prompt-card ${active ? 'is-active' : ''}`}
-                onClick={() => applyPrompt(prompt)}
-              >
-                <span className="prompt-title">{prompt.title}</span>
-                <span className="prompt-desc">{prompt.description}</span>
-              </button>
-            );
-          })}
+        <div className="insight-callout">
+          Drag across either plot. The vertical gap above becomes an error height below. The top
+          scale adjusts to keep both probe values visible.
         </div>
+        <p>
+          Starting at zero, we check both sides every 0.05 through ±5.5. Shading stops at the last
+          pair before either error exceeds 0.05. Values between samples may differ.
+        </p>
+        <p>
+          {analytic
+            ? 'The reference uses the analytic solution ' + analytic.label + '.'
+            : 'The reference uses fourth-order Runge–Kutta integration from x = 0. The measured gap includes numerical error.'}
+        </p>
       </aside>
     </div>
   );
 }
-
 export default SeriesSolutionsOdeViz;

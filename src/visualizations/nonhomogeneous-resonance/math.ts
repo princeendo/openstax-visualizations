@@ -190,3 +190,21 @@ export function computePeakResponseGain(zeta: number, omega0 = OMEGA_0, f0 = FOR
   const wPeak = omega0 * Math.sqrt(1 - 2 * safeZeta * safeZeta);
   return evaluateSteadyStateGain(wPeak, safeZeta, omega0, f0);
 }
+
+// Keep the same time resolution and window width when looking past the transient.
+export function responseWindow(omega: number, zeta: number, start: number) {
+  const dt = 0.025;
+  return solveForcedOscillationRK4(omega, zeta, start + T_MAX, dt).slice(-1 - T_MAX / dt);
+}
+
+// Keep actual local maxima of |y|. Joining these is a sampled trend, not an analytic envelope.
+export function matchedPeaks(zeta: number) {
+  const samples = solveForcedOscillationRK4(OMEGA_0, zeta, 228);
+  return samples.filter(
+    ({ y }, i) =>
+      i > 0 &&
+      i < samples.length - 1 &&
+      Math.abs(y) >= Math.abs(samples[i - 1].y) &&
+      Math.abs(y) > Math.abs(samples[i + 1].y),
+  );
+}

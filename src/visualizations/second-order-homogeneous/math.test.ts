@@ -50,7 +50,7 @@ describe('second-order-homogeneous math', () => {
     }
   });
 
-  test('solutions satisfy initial conditions and y\'\' + b y\' + c y = 0 across all regimes', () => {
+  test("solutions satisfy initial conditions and y'' + b y' + c y = 0 across all regimes", () => {
     const cases: Array<[number, number]> = [
       [0, 3.2],
       [0.9, 3.2],
@@ -103,4 +103,18 @@ describe('second-order-homogeneous math', () => {
     expect(b).toBeCloseTo(1.2, 6);
     expect(c).toBeCloseTo(0.36 + 3.24, 6);
   });
+});
+
+import { criticalCrossing } from './math';
+test('a shared push can reverse the no-crossing conclusion', () => {
+  for (const b of [2, 4]) {
+    const start = evaluateHomogeneousSolution(0, b, 1, 2, -5);
+    expect(start.yp).toBeCloseTo(-5, 11);
+    expect(start.y).toBe(2);
+  }
+  expect(criticalCrossing(1, -2)).toBeNull();
+  expect(criticalCrossing(1, -5)).toBeCloseTo(2 / 3, 11);
+  expect(evaluateHomogeneousSolution(1, 2, 1, 2, -5).y).toBeLessThan(0);
+  expect(evaluateHomogeneousSolution(1, 4, 1, 2, -5).y).toBeGreaterThan(0);
+  expect(evaluateParamsFromRootDrag(-4, 0, 4, 1).b).toBeCloseTo(4.25, 10);
 });

@@ -298,3 +298,14 @@ Two extra rounds checked restored playback in §4.5. An additional mobile check 
 | `divergence-theorem-flux` | 0+0, 0+0, 0+0 | complete |
 
 In §6.6 the first round identified prompts that disclosed results, a missing disk comparison and small projection labels. Both reviewers repeated their checks after the revisions. Extra rounds verified the magnified shared edges in §6.4 and the closed-form area readout in §6.7.
+
+### [Calculus Volume 3, Chapter 7 — Second-Order Differential Equations](insight-review/v3-ch7.md)
+
+| Exhibit | Rounds | Result |
+| --- | --- | --- |
+| `second-order-homogeneous` | 0+0, 0+0, 0+0 | complete |
+| `nonhomogeneous-resonance` | 2+1, 0+0, 0+0 | complete |
+| `harmonic-oscillator-apps` | 1+1, 0+0, 0+0 | complete |
+| `series-solutions-ode` | 0+0, 0+0, 0+0 | complete |
+
+In §§7.2 and 7.3 the first round caught presets that disclosed outcomes and labels that shrank on phones. In §7.2 the short time window and changing scale also obscured the effect of weak damping. Both reviewers checked the revisions in two further rounds.
